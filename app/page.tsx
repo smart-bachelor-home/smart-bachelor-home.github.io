@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BedDouble, Bell, Building2, CalendarDays, CheckCircle2, ClipboardList,
-  Download, FileText, Home, KeyRound, LayoutDashboard, LogOut, MapPin,
+  Download, FileText, Home, KeyRound, LogOut, MapPin,
   MessageCircle, Pencil, Phone, Plus, Printer, Receipt, ScrollText,
   Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound,
   Users, UtensilsCrossed, Wifi, Wrench, X,
@@ -13,7 +13,7 @@ import type {
   Payment, Ticket,
 } from "@/lib/types";
 import {
-  arrangeBoarders, bnNum, compareBoarderLocation, floorLabel, floorOf,
+  arrangeBoarders, bnNum, compareBoarderLocation, compareBoarderSerial, floorLabel, floorOf,
   fmtDate, fmtDateTime, money, monthLabel, normalizeRoomName, todayISO, uid,
 } from "@/lib/utils";
 
@@ -88,7 +88,7 @@ function migrateState(raw: unknown): AppState | null {
 }
 
 type View = "home" | "editor" | "portal";
-type Tab = "overview" | "flats" | "boarders" | "ledger" | "notices" | "tickets" | "audit" | "settings";
+type Tab = "overview" | "flats" | "ledger" | "notices" | "tickets" | "audit" | "settings";
 
 const inputCls =
   "w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-[15px] outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-100";
@@ -263,6 +263,7 @@ export default function Page() {
 
   // ---------- Boarder actions (the one main add option) ----------
   const [boarderModal, setBoarderModal] = useState<Boarder | "new" | null>(null);
+  const [detailBoarderId, setDetailBoarderId] = useState<string | null>(null);
 
   const saveBoarder = (b: Boarder) => {
     const existing = state.boarders.find((x) => x.id === b.id);
@@ -470,15 +471,6 @@ export default function Page() {
   }), [ledgerRows, state.payments, state.months]);
 
   const allMonthRows = month ? state.entries.filter((e) => e.monthId === month.id) : [];
-  const kpi = {
-    boarders: activeBoarders.length,
-    flats: flatNumbers.length,
-    running: allMonthRows.reduce((s, e) => s + e.runningRent, 0),
-    wifi: allMonthRows.reduce((s, e) => s + e.wifiBill, 0),
-    dining: allMonthRows.reduce((s, e) => s + diningOf(e), 0),
-    paid: allMonthRows.reduce((s, e) => s + paidOf(e), 0),
-    due: allMonthRows.reduce((s, e) => s + dueOf(e), 0),
-  };
 
   const ledgerCSV = (): string => {
     if (!month) return "";
@@ -782,9 +774,8 @@ export default function Page() {
   }
 
   const tabs: { id: Tab; label: string; icon: typeof Home }[] = [
-    { id: "overview", label: "ড্যাশবোর্ড", icon: LayoutDashboard },
-    { id: "flats", label: "ফ্ল্যাট ও রুম", icon: Building2 },
-    { id: "boarders", label: "বর্ডার", icon: Users },
+    { id: "overview", label: "বর্ডার তালিকা", icon: Users },
+    { id: "flats", label: "ফ্ল্যাট/রুম অনুযায়ী", icon: Building2 },
     { id: "ledger", label: "মাসিক হিসাব", icon: ClipboardList },
     { id: "notices", label: "নোটিশ", icon: Bell },
     { id: "tickets", label: "অভিযোগ", icon: Wrench },
@@ -816,15 +807,13 @@ export default function Page() {
 
       <main className="mx-auto max-w-6xl px-4 py-6 pb-16">
         {tab === "overview" && (
-          <Overview
-            state={state} month={month} kpi={kpi} arrangement={arrangement}
-            boarderById={boarderById} dueOf={dueOf}
+          <MainBoarderList
+            state={state} actor={actor} month={month}
+            paidOf={paidOf} diningOf={diningOf} dueOf={dueOf}
             lastBackupAt={lastBackupAt}
             onAddBoarder={() => setBoarderModal("new")}
-            goLedgerFlat={(flat: string) => { setLedgerFlat(flat); setLedgerFloor("all"); setTab("ledger"); }}
-            goLedger={() => setTab("ledger")}
+            onOpenBoarder={(b: Boarder) => setDetailBoarderId(b.id)}
             goTab={(t: Tab) => setTab(t)}
-            onPayment={(e: BillingEntry) => setPaymentFor(e)}
           />
         )}
         {tab === "flats" && (
@@ -833,14 +822,6 @@ export default function Page() {
             onAddBoarder={() => setBoarderModal("new")}
             onEditBoarder={(b: Boarder) => setBoarderModal(b)}
             goLedgerFlat={(flat: string) => { setLedgerFlat(flat); setLedgerFloor("all"); setTab("ledger"); }}
-          />
-        )}
-        {tab === "boarders" && (
-          <BoardersView
-            state={state} actor={actor}
-            onAdd={() => setBoarderModal("new")}
-            onEdit={(b: Boarder) => setBoarderModal(b)}
-            onCheckout={checkoutBoarder} onDelete={deleteBoarder}
           />
         )}
         {tab === "ledger" && month && (
@@ -938,6 +919,18 @@ export default function Page() {
         )}
       </main>
 
+      {detailBoarderId && boarderById(detailBoarderId) && (
+        <BoarderDetail
+          boarder={boarderById(detailBoarderId)} state={state} actor={actor} month={month}
+          paidOf={paidOf} diningOf={diningOf} dueOf={dueOf}
+          onClose={() => setDetailBoarderId(null)}
+          onEdit={(b: Boarder) => { setDetailBoarderId(null); setBoarderModal(b); }}
+          onCheckout={(b: Boarder) => { checkoutBoarder(b); setDetailBoarderId(null); }}
+          onDelete={(b: Boarder) => { deleteBoarder(b); setDetailBoarderId(null); }}
+          onPayment={(e: BillingEntry) => { setDetailBoarderId(null); setPaymentFor(e); }}
+          onReceipt={(p: Payment) => setReceipt(p)}
+        />
+      )}
       {boarderModal && (
         <BoarderForm
           initial={boarderModal === "new" ? null : boarderModal}
@@ -987,7 +980,12 @@ export default function Page() {
 
 // ================= Sub-views =================
 
-function Overview({ state, month, kpi, arrangement, boarderById, dueOf, lastBackupAt, onAddBoarder, goLedgerFlat, goLedger, goTab, onPayment }: any) {
+/** Admin main page: serial boarder list — flat number → room (A/B/C) → name,
+ *  with ক্রমিক নং and this month's account summary. Click a boarder for detail. */
+function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBackupAt, onAddBoarder, onOpenBoarder, goTab }: any) {
+  const [search, setSearch] = useState("");
+  const [dueOnly, setDueOnly] = useState(false);
+  const [showLeft, setShowLeft] = useState(false);
   const hasData = state.boarders.length > 0 || state.payments.length > 0;
   const backupStale = hasData && (!lastBackupAt ||
     Date.now() - new Date(lastBackupAt).getTime() > 7 * 24 * 3600 * 1000);
@@ -995,35 +993,52 @@ function Overview({ state, month, kpi, arrangement, boarderById, dueOf, lastBack
     { label: "সেটিংসে ঠিকানা, ফোন ও WhatsApp বসান", done: !!(state.settings.phone || state.settings.whatsapp), go: () => goTab("settings") },
     { label: "বর্ডার পোর্টালের PIN সেট করুন (Super Admin)", done: !!state.settings.pin, go: () => goTab("settings") },
     { label: "বর্ডার যোগ করুন — ফ্ল্যাট নম্বর, রুম (A/B/C) ও তাঁর নিজের ভাড়াসহ", done: state.boarders.length > 0, go: onAddBoarder },
-    { label: "মাসিক হিসাবে মিল রেট ও ওয়াইফাই বিল বসান", done: !!(month && (month.mealRate > 0 || month.wifiAmount > 0)), go: goLedger },
+    { label: "মাসিক হিসাবে মিল রেট ও ওয়াইফাই বিল বসান", done: !!(month && (month.mealRate > 0 || month.wifiAmount > 0)), go: () => goTab("ledger") },
   ];
   const setupDone = setupSteps.every((x) => x.done);
-  const dueList = month
-    ? state.entries
-        .filter((e: BillingEntry) => e.monthId === month.id && dueOf(e) > 0)
-        .sort((a: BillingEntry, b: BillingEntry) => dueOf(b) - dueOf(a))
-        .slice(0, 8)
-    : [];
-  const cards = [
-    { label: "বর্তমান বর্ডার", value: bnNum(kpi.boarders) },
-    { label: "ফ্ল্যাট", value: bnNum(kpi.flats) },
-    { label: "মোট রানিং ভাড়া", value: money(kpi.running) },
-    { label: "মোট ওয়াইফাই বিল", value: money(kpi.wifi) },
-    { label: "মোট ডাইনিং চার্জ", value: money(kpi.dining) },
-    { label: "মোট আদায়", value: money(kpi.paid) },
-    { label: kpi.due < 0 ? "মোট অগ্রিম" : "মোট বর্তমান বকেয়া", value: money(kpi.due) },
-  ];
+
+  const entryOf = (boarderId: string): BillingEntry | undefined =>
+    month ? state.entries.find((e: BillingEntry) => e.monthId === month.id && e.boarderId === boarderId) : undefined;
+
+  const q = search.trim().toLowerCase();
+  const all = state.boarders
+    .filter((b: Boarder) => showLeft || b.status === "active")
+    .sort(compareBoarderSerial);
+  const list = all.filter((b: Boarder) => {
+    const e = entryOf(b.id);
+    if (dueOnly && (!e || dueOf(e) <= 0)) return false;
+    if (!q) return true;
+    return b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q) ||
+      b.mobile.includes(q) || b.flatNumber.includes(q) || b.roomName.toLowerCase() === q;
+  });
+  const activeCount = state.boarders.filter((b: Boarder) => b.status === "active").length;
+  const totalDue = month
+    ? state.entries.filter((e: BillingEntry) => e.monthId === month.id)
+        .reduce((sum: number, e: BillingEntry) => sum + Math.max(dueOf(e), 0), 0)
+    : 0;
+
+  const dueBadge = (e?: BillingEntry) => {
+    if (!e) return <span className="text-slate-400">—</span>;
+    const due = dueOf(e);
+    return (
+      <span className={`rounded-full px-2.5 py-1 text-sm font-bold ${due > 0 ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>
+        {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
+      </span>
+    );
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">ড্যাশবোর্ড</h1>
-          {month && <p className="text-slate-600">{monthLabel(month.year, month.month)}-এর হিসাব</p>}
+          <h1 className="text-2xl font-bold text-slate-900">বর্ডার তালিকা</h1>
+          <p className="text-slate-600">
+            মোট বর্ডার <b className="text-slate-900">{bnNum(activeCount)} জন</b>
+            {month && <> · {monthLabel(month.year, month.month)}-এর হিসাব · মোট বকেয়া <b className="text-red-700">{money(totalDue)}</b></>}
+          </p>
+          <p className="text-sm text-slate-500">ফ্ল্যাট নম্বর → রুম (A/B/C) → নাম অনুযায়ী সিরিয়ালি সাজানো। নামে চাপ দিলে বিস্তারিত হিসাব খুলবে।</p>
         </div>
-        <div className="flex gap-2">
-          <button className={btnGhost} onClick={goLedger}><ClipboardList size={18} /> মাসিক হিসাব</button>
-          <button className={btnPrimary} onClick={onAddBoarder}><Plus size={18} /> বর্ডার যোগ করুন</button>
-        </div>
+        <button className={btnPrimary} onClick={onAddBoarder}><Plus size={18} /> বর্ডার যোগ করুন</button>
       </div>
 
       {backupStale && (
@@ -1064,93 +1079,273 @@ function Overview({ state, month, kpi, arrangement, boarderById, dueOf, lastBack
         </div>
       )}
 
-      {dueList.length > 0 && (
-        <div className={cardCls}>
-          <h2 className="mb-3 font-bold text-slate-900">যাঁদের বকেয়া বাকি ({monthLabel(month.year, month.month)})</h2>
-          <ul className="divide-y divide-slate-100">
-            {dueList.map((e: BillingEntry) => (
-              <li key={e.id} className="flex flex-wrap items-center gap-3 py-2.5">
-                <span className="min-w-[140px] flex-1">
-                  <b className="text-slate-900">{boarderById(e.boarderId)?.name}</b>
-                  <span className="block text-sm text-slate-500">ফ্ল্যাট {e.flatSnapshot} · রুম {e.roomSnapshot}</span>
-                </span>
-                <b className="text-red-700">{money(dueOf(e))}</b>
-                {!month.locked && (
-                  <button className="min-h-[40px] rounded-lg bg-teal-800 px-3 py-2 text-sm font-bold text-white"
-                    onClick={() => onPayment(e)}>+ আদায়</button>
-                )}
-              </li>
-            ))}
-          </ul>
+      {all.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-[220px] flex-1">
+            <input className={inputCls} value={search} onChange={(e) => setSearch(e.target.value)}
+              placeholder="নাম, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="বর্ডার খুঁজুন" />
+          </div>
+          <label className="flex min-h-[44px] items-center gap-2 font-medium text-slate-700">
+            <input type="checkbox" className="h-5 w-5 accent-teal-800" checked={dueOnly}
+              onChange={(e) => setDueOnly(e.target.checked)} />
+            শুধু বকেয়া আছে যাঁদের
+          </label>
+          <button className={btnGhost} onClick={() => setShowLeft(!showLeft)}>
+            {showLeft ? "শুধু বর্তমান বর্ডার" : "চলে যাওয়া বর্ডারও দেখান"}
+          </button>
+          <span className="text-sm text-slate-500">{bnNum(list.length)} জন দেখাচ্ছে</span>
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-        {cards.map((c) => (
-          <div key={c.label} className={cardCls}>
-            <p className="text-sm text-slate-500">{c.label}</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{c.value}</p>
-          </div>
-        ))}
-      </div>
-
-      {arrangement.length === 0 ? (
+      {all.length === 0 ? (
         <div className={`${cardCls} py-12 text-center`}>
-          <Building2 size={40} className="mx-auto text-teal-800" />
+          <Users size={40} className="mx-auto text-teal-800" />
           <h2 className="mt-3 text-lg font-bold text-slate-900">এখনো কোনো বর্ডার যোগ করা হয়নি</h2>
           <p className="mx-auto mt-1 max-w-md text-slate-600">
             শুধু বর্ডার যোগ করুন — ফ্ল্যাট নম্বর আর রুম (A/B/C) বসালেই
-            তলা, ফ্ল্যাট, রুম অনুযায়ী সব নিজে থেকে সাজিয়ে যাবে।
-            হিসাব শূন্য থেকে শুরু হবে।
+            এই তালিকায় সিরিয়ালি সাজিয়ে যাবে। হিসাব শূন্য থেকে শুরু হবে।
           </p>
           <button className={`${btnPrimary} mt-5`} onClick={onAddBoarder}>
             <Plus size={18} /> বর্ডার যোগ করুন
           </button>
         </div>
+      ) : list.length === 0 ? (
+        <div className={`${cardCls} py-10 text-center`}>
+          <p className="text-slate-600">খোঁজার সঙ্গে মিলে এমন কেউ নেই।</p>
+        </div>
       ) : (
-        arrangement.map((floorGroup: any) => (
-          <section key={floorGroup.floor}>
-            <h2 className="mb-3 text-lg font-bold text-slate-900">
-              {floorGroup.floor > 0 ? floorLabel(floorGroup.floor) : "তলা জানা নেই"}
-              <span className="ml-2 text-sm font-medium text-slate-500">{bnNum(floorGroup.count)} জন বর্ডার</span>
-            </h2>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {floorGroup.flats.map((flat: any) => {
-                const flatDue = month
-                  ? state.entries
-                      .filter((e: BillingEntry) => e.monthId === month.id && e.flatSnapshot === flat.flatNumber)
-                      .reduce((sum: number, e: BillingEntry) => sum + Math.max(dueOf(e), 0), 0)
-                  : 0;
+        <>
+          {/* Mobile: one card per boarder, বকেয়া সবসময় চোখে পড়ে */}
+          <div className="space-y-3 md:hidden">
+            {list.map((b: Boarder, i: number) => {
+              const e = entryOf(b.id);
+              return (
+                <button key={b.id} onClick={() => onOpenBoarder(b)}
+                  className={`${cardCls} w-full text-left transition hover:border-teal-700`}>
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b3b4f] font-bold text-white">
+                      {bnNum(i + 1)}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <b className="text-slate-900">{b.name}</b>
+                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{b.code}</span>
+                      {b.status === "left" && <span className="ml-1.5 text-xs font-semibold text-slate-500">চলে গেছেন</span>}
+                      <span className="block text-sm text-slate-500">
+                        ফ্ল্যাট {b.flatNumber} · রুম {b.roomName}
+                        {floorOf(b.flatNumber) > 0 && ` (${floorLabel(floorOf(b.flatNumber))})`}
+                        {b.mobile && ` · ${b.mobile}`}
+                      </span>
+                    </span>
+                    {dueBadge(e)}
+                  </div>
+                  <span className="mt-2 block text-sm text-slate-600">
+                    ভাড়া {money(e ? e.runningRent : b.rent)}
+                    {e && <> · ওয়াইফাই {money(e.wifiBill)} · ডাইনিং {money(diningOf(e))} · আদায় {money(paidOf(e))}</>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Desktop: serial table */}
+          <div className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
+            <table className="w-full min-w-[980px] border-collapse text-[15px]">
+              <thead>
+                <tr className="bg-[#0b3b4f] text-left text-white">
+                  {["ক্রমিক নং", "নাম", "ফ্ল্যাট নম্বর", "রুম", "রানিং মাস (ভাড়া)", "ওয়াইফাই বিল", "ডাইনিং চার্জ", "আদায়", "বর্তমান বকেয়া"].map((h) => (
+                    <th key={h} className="px-3 py-3 font-semibold">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((b: Boarder, i: number) => {
+                  const e = entryOf(b.id);
+                  return (
+                    <tr key={b.id} onClick={() => onOpenBoarder(b)}
+                      className="cursor-pointer border-t border-slate-100 align-top hover:bg-teal-50/60">
+                      <td className="px-3 py-3 font-bold text-slate-900">{bnNum(i + 1)}</td>
+                      <td className="px-3 py-3">
+                        <b className="text-slate-900">{b.name}</b>
+                        <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{b.code}</span>
+                        {b.status === "left" && <span className="ml-1.5 text-xs font-semibold text-slate-500">চলে গেছেন</span>}
+                        {b.mobile && <span className="block text-sm text-slate-500">{b.mobile}</span>}
+                      </td>
+                      <td className="px-3 py-3 font-semibold">{b.flatNumber}</td>
+                      <td className="px-3 py-3 font-semibold">{b.roomName}</td>
+                      <td className="px-3 py-3">{money(e ? e.runningRent : b.rent)}</td>
+                      <td className="px-3 py-3">{e ? money(e.wifiBill) : "—"}</td>
+                      <td className="px-3 py-3">{e ? money(diningOf(e)) : "—"}</td>
+                      <td className="px-3 py-3">{e ? money(paidOf(e)) : "—"}</td>
+                      <td className="px-3 py-3">{dueBadge(e)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      <p className="text-sm text-slate-500">
+        হিসাবের ঘরগুলো {month ? monthLabel(month.year, month.month) : "চলতি মাস"}-এর।
+        বর্ডারে চাপ দিলে তাঁর সব মাসের সম্পূর্ণ হিসাব ও আদায়ের ইতিহাস খুলবে।
+      </p>
+    </div>
+  );
+}
+
+/** Boarder detail: info, every month's full account, payment history with
+ *  receipts, and actions (আদায় / বদলান / চেক-আউট / মুছুন). */
+function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, onClose, onEdit, onCheckout, onDelete, onPayment, onReceipt }: any) {
+  const b: Boarder = boarder;
+  const myEntries = state.entries
+    .filter((e: BillingEntry) => e.boarderId === b.id)
+    .sort((a: BillingEntry, c: BillingEntry) => {
+      const ma = state.months.find((m: BillingMonth) => m.id === a.monthId);
+      const mc = state.months.find((m: BillingMonth) => m.id === c.monthId);
+      return (mc?.year || 0) - (ma?.year || 0) || (mc?.month || 0) - (ma?.month || 0);
+    });
+  const myPayments = state.payments
+    .filter((p: Payment) => p.boarderId === b.id)
+    .sort((a: Payment, c: Payment) => c.date.localeCompare(a.date));
+  const totalPaid = myPayments.reduce((s: number, p: Payment) => s + p.amount, 0);
+  const currentEntry = month
+    ? myEntries.find((e: BillingEntry) => e.monthId === month.id) : undefined;
+  const currentDue = myEntries.length ? dueOf(myEntries[0]) : 0;
+
+  return (
+    <Modal title={`${b.name} — বিস্তারিত`} onClose={onClose} wide>
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-slate-600">
+              {b.code} · ফ্ল্যাট {b.flatNumber} · রুম {b.roomName}
+              {floorOf(b.flatNumber) > 0 && ` (${floorLabel(floorOf(b.flatNumber))})`}
+              {b.status === "left" && " · চলে গেছেন"}
+            </p>
+            <p className="mt-1 text-sm text-slate-600">
+              {b.mobile && <>মোবাইল: {b.mobile}<br /></>}
+              {b.emergency && <>জরুরি যোগাযোগ: {b.emergency}<br /></>}
+              যোগদান: {fmtDate(b.joinDate)}
+              {b.leaveDate && <> · চলে গেছেন: {fmtDate(b.leaveDate)}</>}
+              <br />মাসিক ভাড়া {money(b.rent)}
+              {b.wifi && " · ওয়াইফাই"}
+              {b.dining && " · ডাইনিং"}
+              {b.deposit > 0 && ` · জামানত ${money(b.deposit)}`}
+            </p>
+            {b.remarks && <p className="mt-1 text-sm text-slate-500">মন্তব্য: {b.remarks}</p>}
+          </div>
+          <div className="text-right">
+            <p className="text-sm text-slate-500">{currentDue < 0 ? "অগ্রিম আছে" : "বর্তমান বকেয়া"}</p>
+            <p className={`text-2xl font-bold ${currentDue > 0 ? "text-red-700" : "text-emerald-700"}`}>
+              {money(currentDue)}
+            </p>
+            <p className="text-sm text-slate-500">মোট পরিশোধ {money(totalPaid)}</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {currentEntry && month && !month.locked && b.status === "active" && (
+            <button className={btnPrimary} onClick={() => onPayment(currentEntry)}>
+              + আদায় নিন
+            </button>
+          )}
+          <button className={btnGhost} onClick={() => onEdit(b)}>
+            <Pencil size={16} /> তথ্য বদলান
+          </button>
+          {b.status === "active" && (
+            <button className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-white px-4 py-2.5 font-semibold text-amber-800 hover:bg-amber-50"
+              onClick={() => onCheckout(b)}>
+              চেক-আউট
+            </button>
+          )}
+          {actor === "Super Admin" && (
+            <button className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-4 py-2.5 font-semibold text-red-700 hover:bg-red-50"
+              onClick={() => onDelete(b)}>
+              <Trash2 size={16} /> মুছুন
+            </button>
+          )}
+        </div>
+
+        <div>
+          <h3 className="mb-2 font-bold text-slate-900">মাসে মাসে সম্পূর্ণ হিসাব</h3>
+          {myEntries.length === 0 ? (
+            <p className="text-slate-600">এখনো কোনো মাসের হিসাব তৈরি হয়নি।</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[760px] border-collapse text-[15px]">
+                <thead>
+                  <tr className="bg-[#0b3b4f] text-left text-white">
+                    {["মাস", "পূর্বের বকেয়া", "রানিং মাস", "ওয়াইফাই", "ডাইনিং", "আদায়", "বর্তমান বকেয়া", "স্বাক্ষর"].map((h) => (
+                      <th key={h} className="px-3 py-2.5 font-semibold">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {myEntries.map((e: BillingEntry) => {
+                    const m = state.months.find((x: BillingMonth) => x.id === e.monthId);
+                    const due = dueOf(e);
+                    return (
+                      <tr key={e.id} className="border-t border-slate-100">
+                        <td className="px-3 py-2.5 font-medium">
+                          {m ? monthLabel(m.year, m.month) : "—"}
+                          <span className="block text-xs text-slate-500">ফ্ল্যাট {e.flatSnapshot} · রুম {e.roomSnapshot}</span>
+                        </td>
+                        <td className="px-3 py-2.5">{money(e.previousDue)}</td>
+                        <td className="px-3 py-2.5">{money(e.runningRent)}</td>
+                        <td className="px-3 py-2.5">{money(e.wifiBill)}</td>
+                        <td className="px-3 py-2.5">{money(diningOf(e))} <span className="text-sm text-slate-500">({bnNum(e.mealCount)} মিল)</span></td>
+                        <td className="px-3 py-2.5">{money(paidOf(e))}</td>
+                        <td className={`px-3 py-2.5 font-bold ${due > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                          {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {e.signature
+                            ? <span className="signature-font text-lg">{e.signature}</span>
+                            : <span className="text-slate-400">—</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div>
+          <h3 className="mb-2 flex items-center gap-2 font-bold text-slate-900">
+            <Receipt size={18} className="text-teal-800" /> আদায়ের ইতিহাস
+          </h3>
+          {myPayments.length === 0 ? (
+            <p className="text-slate-600">এখনো কোনো আদায়ের রেকর্ড নেই।</p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {myPayments.map((p: Payment) => {
+                const m = state.months.find((x: BillingMonth) => x.id === p.monthId);
                 return (
-                  <button key={flat.flatNumber} onClick={() => goLedgerFlat(flat.flatNumber)}
-                    className={`${cardCls} text-left transition hover:border-teal-700`}>
-                    <div className="flex items-center justify-between">
-                      <span className="rounded-lg bg-[#0b3b4f] px-3 py-1 text-lg font-bold text-white">
-                        ফ্ল্যাট {flat.flatNumber}
+                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                    <span className="text-slate-700">
+                      {fmtDate(p.date)} · {p.method === "cash" ? "নগদ" : p.method === "bkash" ? "বিকাশ" : "নগদ (Nagad)"}
+                      {p.trxId && ` · TrxID ${p.trxId}`}
+                      <span className="block text-sm text-slate-500">
+                        {m ? monthLabel(m.year, m.month) : ""} · গ্রহণ করেছেন {p.receivedBy}
                       </span>
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${flatDue > 0 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>
-                        {flatDue > 0 ? `বকেয়া ${money(flatDue)}` : "সব পরিশোধিত"}
-                      </span>
-                    </div>
-                    <p className="mt-2 font-medium text-slate-800">
-                      {bnNum(flat.rooms.length)}টি রুম · {bnNum(flat.count)} জন বর্ডার
-                    </p>
-                    <ul className="mt-2 space-y-0.5 text-sm text-slate-600">
-                      {flat.rooms.map((room: any) => (
-                        <li key={room.roomName}>
-                          <b className="text-slate-800">রুম {room.roomName}:</b>{" "}
-                          {room.boarders.map((b: Boarder) => b.name).join(", ")}
-                        </li>
-                      ))}
-                    </ul>
-                  </button>
+                    </span>
+                    <span className="flex items-center gap-3">
+                      <b className="text-emerald-700">{money(p.amount)}</b>
+                      <button onClick={() => onReceipt(p)}
+                        className="min-h-[40px] rounded-lg border border-teal-800 px-3 py-1.5 text-sm font-bold text-teal-900">
+                        রশিদ {p.receiptNo}
+                      </button>
+                    </span>
+                  </li>
                 );
               })}
-            </div>
-          </section>
-        ))
-      )}
-    </div>
+            </ul>
+          )}
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -1161,7 +1356,7 @@ function FlatsView({ arrangement, onAddBoarder, onEditBoarder, goLedgerFlat }: a
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">ফ্ল্যাট ও রুম</h1>
+          <h1 className="text-2xl font-bold text-slate-900">ফ্ল্যাট/রুম অনুযায়ী</h1>
           <p className="text-slate-600">
             বর্ডারের ফ্ল্যাট নম্বর ও রুম (A/B/C) অনুযায়ী নিজে থেকে সাজানো।
             ফ্ল্যাট নম্বরের প্রথম সংখ্যা থেকেই তলা — যেমন 603 মানে ৬ষ্ঠ তলা।
@@ -1236,77 +1431,6 @@ function FlatsView({ arrangement, onAddBoarder, onEditBoarder, goLedgerFlat }: a
             </div>
           </section>
         ))
-      )}
-    </div>
-  );
-}
-
-function BoardersView({ state, actor, onAdd, onEdit, onCheckout, onDelete }: any) {
-  const [showLeft, setShowLeft] = useState(false);
-  const [search, setSearch] = useState("");
-  const q = search.trim().toLowerCase();
-  const list = state.boarders
-    .filter((b: Boarder) => showLeft || b.status === "active")
-    .filter((b: Boarder) => !q || b.name.toLowerCase().includes(q) ||
-      b.code.toLowerCase().includes(q) || b.mobile.includes(q) ||
-      b.flatNumber.includes(q) || b.roomName.toLowerCase() === q)
-    .sort(compareBoarderLocation);
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-slate-900">বর্ডারগণ</h1>
-        <div className="flex gap-2">
-          <button className={btnGhost} onClick={() => setShowLeft(!showLeft)}>
-            {showLeft ? "শুধু বর্তমান বর্ডার" : "চলে যাওয়া বর্ডারও দেখান"}
-          </button>
-          <button className={btnPrimary} onClick={onAdd}><Plus size={18} /> বর্ডার যোগ করুন</button>
-        </div>
-      </div>
-      <input className={inputCls} value={search} onChange={(e) => setSearch(e.target.value)}
-        placeholder="নাম, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="বর্ডার খুঁজুন" />
-      {list.length === 0 ? (
-        <div className={`${cardCls} py-12 text-center`}>
-          <Users size={40} className="mx-auto text-teal-800" />
-          <h2 className="mt-3 text-lg font-bold text-slate-900">এখনো কোনো বর্ডার যোগ করা হয়নি</h2>
-          <p className="mt-1 text-slate-600">বর্ডার যোগ করার সময় ফ্ল্যাট নম্বর, রুম (A/B/C) আর তাঁর নিজের ভাড়া বসান — তলা ও ফ্ল্যাট অনুযায়ী নিজে থেকে সাজিয়ে যাবে।</p>
-          <button className={`${btnPrimary} mt-5`} onClick={onAdd}><Plus size={18} /> বর্ডার যোগ করুন</button>
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {list.map((b: Boarder) => (
-            <div key={b.id} className={cardCls}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <b className="text-slate-900">{b.name}</b>
-                  <p className="text-sm text-slate-500">{b.code}
-                    {b.flatNumber && ` · ফ্ল্যাট ${b.flatNumber} · রুম ${b.roomName} (${floorLabel(floorOf(b.flatNumber))})`}
-                    {b.status === "left" && " · চলে গেছেন"}
-                  </p>
-                </div>
-                <span className="rounded-full bg-teal-50 px-2.5 py-1 text-sm font-bold text-teal-900">{money(b.rent)}</span>
-              </div>
-              <p className="mt-2 text-sm text-slate-600">
-                {b.mobile && <>মোবাইল: {b.mobile}<br /></>}
-                যোগদান: {fmtDate(b.joinDate)}
-                {b.wifi && " · ওয়াইফাই"}
-                {b.dining && " · ডাইনিং"}
-                {b.deposit > 0 && ` · জামানত ${money(b.deposit)}`}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button className="rounded-lg border border-slate-300 px-3 py-2 min-h-[40px] text-sm font-semibold text-slate-700"
-                  onClick={() => onEdit(b)}>বদলান</button>
-                {b.status === "active" && (
-                  <button className="rounded-lg border border-amber-300 px-3 py-2 min-h-[40px] text-sm font-semibold text-amber-800"
-                    onClick={() => onCheckout(b)}>চেক-আউট</button>
-                )}
-                {actor === "Super Admin" && (
-                  <button className="rounded-lg border border-red-200 px-3 py-2 min-h-[40px] text-sm font-semibold text-red-700"
-                    onClick={() => onDelete(b)}>মুছুন</button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
       )}
     </div>
   );

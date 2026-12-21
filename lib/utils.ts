@@ -102,3 +102,16 @@ export function arrangeBoarders<T extends { flatNumber: string; roomName: string
   }
   return floors.sort((a, b) => b.floor - a.floor);
 }
+
+/** Serial order for the main boarder list: flat number ascending,
+ *  then room (A→B→C), then name — so 100 boarders read in sequence. */
+export function compareBoarderSerial(
+  a: { flatNumber: string; roomName: string; name: string },
+  b: { flatNumber: string; roomName: string; name: string }
+): number {
+  return (
+    natural(a.flatNumber, b.flatNumber) ||
+    natural(a.roomName, b.roomName) ||
+    natural(a.name, b.name)
+  );
+}
