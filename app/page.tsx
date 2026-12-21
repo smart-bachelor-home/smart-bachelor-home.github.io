@@ -14,8 +14,9 @@ import type {
   Payment, Ticket,
 } from "@/lib/types";
 import {
-  arrangeBoarders, bnNum, compareBoarderLocation, compareBoarderSerial, floorLabel, floorOf,
-  fmtDate, fmtDateTime, money, monthLabel, normalizeRoomName, todayISO, uid,
+  arrangeBoarders, bnNum, compareBoarderLocation, compareBoarderSerial, diningCharge,
+  floorLabel, floorOf, fmtDate, fmtDateTime, ledgerDue, money, monthLabel,
+  normalizeRoomName, todayISO, uid,
 } from "@/lib/utils";
 
 const STORAGE_KEY = "smart-bachelor-home-v1";
@@ -33,6 +34,11 @@ const waLink = (num: string): string => {
   return `https://wa.me/${d}`;
 };
 const ACTORS: Actor[] = ["Super Admin", "Editor 1", "Editor 2"];
+
+/** Cash is "ক্যাশ" so it never reads like the "নগদ (Nagad)" mobile wallet.
+ *  Stored method values ("cash"/"bkash"/"nagad") are unchanged. */
+const methodLabel = (m: Payment["method"]): string =>
+  m === "cash" ? "ক্যাশ" : m === "bkash" ? "বিকাশ" : "নগদ (Nagad)";
 
 function initialState(): AppState {
   const now = new Date();
@@ -300,10 +306,17 @@ export default function Page() {
       .reduce((sum, p) => sum + p.amount, 0);
   const diningOf = (entry: BillingEntry) => {
     const m = state.months.find((x) => x.id === entry.monthId);
-    return entry.mealCount * (m ? m.mealRate : 0);
+    return diningCharge(entry.mealCount, m ? m.mealRate : 0, entry.diningEnabled);
   };
-  const dueOf = (entry: BillingEntry) =>
-    entry.previousDue + entry.runningRent + entry.wifiBill + diningOf(entry) - paidOf(entry);
+  const dueOf = (entry: BillingEntry) => {
+    const m = state.months.find((x) => x.id === entry.monthId);
+    return ledgerDue({
+      previousDue: entry.previousDue, runningRent: entry.runningRent,
+      wifiBill: entry.wifiBill, mealCount: entry.mealCount,
+      mealRate: m ? m.mealRate : 0, diningEnabled: entry.diningEnabled,
+      paid: paidOf(entry),
+    });
+  };
 
   /** Ensure every active boarder has a ledger entry for the given month. */
   const ensureEntries = (s: AppState, m: BillingMonth): AppState => {
@@ -321,16 +334,20 @@ export default function Page() {
           const paid = s.payments
             .filter((p) => p.monthId === prevEntry.monthId && p.boarderId === b.id)
             .reduce((sum, p) => sum + p.amount, 0);
-          previousDue =
-            prevEntry.previousDue + prevEntry.runningRent + prevEntry.wifiBill +
-            prevEntry.mealCount * prevMonths[0].mealRate - paid;
+          previousDue = ledgerDue({
+            previousDue: prevEntry.previousDue, runningRent: prevEntry.runningRent,
+            wifiBill: prevEntry.wifiBill, mealCount: prevEntry.mealCount,
+            mealRate: prevMonths[0].mealRate, diningEnabled: prevEntry.diningEnabled,
+            paid,
+          });
         }
       }
       s.entries.push({
         id: uid(), monthId: m.id, boarderId: b.id,
         flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
         previousDue, runningRent: b.rent,
-        wifiBill: b.wifi ? m.wifiAmount : 0, mealCount: 0, remarks: "",
+        wifiBill: b.wifi ? m.wifiAmount : 0, mealCount: 0, diningEnabled: b.dining,
+        remarks: "",
         signature: "", signerRole: "", signedAt: "",
       });
     }
@@ -359,6 +376,7 @@ export default function Page() {
               ? {
                   ...e, runningRent: b.rent,
                   wifiBill: b.wifi ? month.wifiAmount : 0,
+                  diningEnabled: b.dining,
                   flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
                 }
               : e);
@@ -419,15 +437,19 @@ export default function Page() {
     }, { summary });
   };
 
-  const saveMonthSettings = (patch: Partial<BillingMonth>) => {
+  const saveMonthSettings = (patch: Partial<BillingMonth>, confirmed = false) => {
     if (!month) return;
     if (month.locked && patch.locked === undefined) { showToast("এই মাস লক করা আছে।"); return; }
     const rateChanged =
       (patch.mealRate !== undefined && patch.mealRate !== month.mealRate) ||
       (patch.wifiAmount !== undefined && patch.wifiAmount !== month.wifiAmount);
     const hasEntries = state.entries.some((e) => e.monthId === month.id);
-    if (rateChanged && hasEntries &&
-        !confirm("মিল রেট/ওয়াইফাই বিল বদলালে এই মাসের সবার হিসাব এখনই বদলে যাবে। নিশ্চিত তো?")) return;
+    // Confirmation happens inline in the ledger (a native confirm() that
+    // gets dismissed used to abort the save silently — rates stayed ০).
+    if (rateChanged && hasEntries && !confirmed) {
+      showToast("মিল রেট/ওয়াইফাই বদলালে সবার হিসাব বদলাবে — নিচে নিশ্চিত করে সংরক্ষণ করুন।");
+      return;
+    }
     commit((s) => {
       s.months = s.months.map((m) => (m.id === month.id ? { ...m, ...patch } : m));
       if (patch.wifiAmount !== undefined) {
@@ -439,11 +461,36 @@ export default function Page() {
       }
       return s;
     }, {
-      summary: `${monthLabel(month.year, month.month)} সেটিংস হালনাগাদ`,
+      summary: `${monthLabel(month.year, month.month)} মাসিক সেটিংস: মিল রেট ${money(patch.mealRate ?? month.mealRate)} · ওয়াইফাই ${money(patch.wifiAmount ?? month.wifiAmount)}`,
       oldValue: `মিল রেট ${money(month.mealRate)} · ওয়াইফাই ${money(month.wifiAmount)}`,
       newValue: `মিল রেট ${money(patch.mealRate ?? month.mealRate)} · ওয়াইফাই ${money(patch.wifiAmount ?? month.wifiAmount)}`,
     });
-    showToast("সেটিংস সংরক্ষিত হয়েছে।");
+    showToast(`সেটিংস সংরক্ষিত হয়েছে — মিল রেট ${money(patch.mealRate ?? month.mealRate)}, ওয়াইফাই ${money(patch.wifiAmount ?? month.wifiAmount)}। সবার হিসাবে এখনই যোগ হয়েছে।`);
+  };
+
+  /** One-tap Wi-Fi/dining on/off for a boarder from the ledger row, so a
+   *  ০ charge is never a mystery: the badge says it is off and turns it on. */
+  const toggleBoarderService = (entry: BillingEntry, service: "wifi" | "dining") => {
+    if (!month || month.locked) { showToast("এই মাস লক করা আছে।"); return; }
+    const b = boarderById(entry.boarderId);
+    if (!b) return;
+    const turningOn = service === "wifi" ? !b.wifi : !b.dining;
+    commit((s) => {
+      s.boarders = s.boarders.map((x) =>
+        x.id === b.id ? { ...x, [service]: turningOn } : x);
+      s.entries = s.entries.map((e) =>
+        e.id === entry.id
+          ? service === "wifi"
+            ? { ...e, wifiBill: turningOn ? month.wifiAmount : 0 }
+            : { ...e, diningEnabled: turningOn }
+          : e);
+      return s;
+    }, {
+      summary: `${b.name} — ${service === "wifi" ? "ওয়াইফাই" : "ডাইনিং"} ${turningOn ? "চালু" : "বন্ধ"} করা হয়েছে (${monthLabel(month.year, month.month)})`,
+    });
+    showToast(turningOn
+      ? `${b.name}-এর ${service === "wifi" ? `ওয়াইফাই চালু হয়েছে — বিল ${money(month.wifiAmount)} যোগ হয়েছে` : "ডাইনিং চালু হয়েছে — মিল সংখ্যা × মিল রেট যোগ হবে"}।`
+      : `${b.name}-এর ${service === "wifi" ? "ওয়াইফাই" : "ডাইনিং"} বন্ধ করা হয়েছে — এই মাসে চার্জ ৳০ থাকবে।`);
   };
 
   const rollover = () => {
@@ -507,7 +554,7 @@ export default function Page() {
       return s;
     }, {
       summary: `আদায়: ${boarderById(entry.boarderId)?.name || ""} ${money(amount)}`,
-      newValue: method === "cash" ? "নগদ" : method === "bkash" ? "বিকাশ" : "নগদ (Nagad)",
+      newValue: methodLabel(method),
     });
     setPaymentFor(null);
     setTimeout(() => { if (created) setReceipt(created); }, 50);
@@ -911,6 +958,10 @@ export default function Page() {
               <p className="relative mt-1 text-sm leading-relaxed text-teal-50/95">
                 আপনার ভূমিকা বেছে নিন। কে কী বদলালেন, তা পরিবর্তনের খাতায় লেখা থাকবে।
               </p>
+              <p className="relative mx-auto mt-3 max-w-sm rounded-xl bg-white/10 px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-teal-50 ring-1 ring-white/20">
+                এখানে পাসওয়ার্ড নেই — এটা শুধু ভূমিকা বাছাই। সব তথ্য এই ব্রাউজারেই থাকে,
+                তাই অন্য কেউ এই ব্রাউজার খুললে হিসাব দেখতে পাবেন। নিয়মিত ব্যাকআপ নিন।
+              </p>
             </div>
             <div className="stagger space-y-3 p-5 sm:p-6">
               {ACTORS.map((a) => (
@@ -1012,7 +1063,7 @@ export default function Page() {
             setMonthId={setMonthId} boarderById={boarderById}
             paidOf={paidOf} diningOf={diningOf} dueOf={dueOf}
             onUpdateEntry={updateEntry}
-            onSaveSettings={saveMonthSettings}
+            onSaveSettings={saveMonthSettings} onToggleService={toggleBoarderService}
             onRollover={rollover} onAddMonth={addMonthManual} onToggleLock={toggleLock}
             onPayment={(e: BillingEntry) => setPaymentFor(e)}
             onSignature={(e: BillingEntry) => setSignatureFor(e)}
@@ -1246,7 +1297,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
           sub={month ? monthLabel(month.year, month.month) : ""}
           tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
         <StatCard icon={Building2} label="ফ্ল্যাট" value={`${bnNum(flatCount)}টি`}
-          sub="বর্ডার যোগ করলেই সাজিয়ে যাবে"
+          sub={flatCount > 0 ? `${bnNum(activeCount)} জন বর্ডার আছেন` : "বর্ডার যোগ করলেই সাজিয়ে যাবে"}
           tile="from-sky-500 to-blue-600 shadow-blue-500/35" glow="bg-sky-300/30" />
       </div>
 
@@ -1473,6 +1524,87 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
   );
 }
 
+/** Month-by-month account list shared by boarder detail + portal.
+ *  Small screens get one card per month (signature always visible);
+ *  wider screens get the full table. */
+function MonthlyEntries({ entries, state, paidOf, diningOf, dueOf, showFlat }: any) {
+  const rows = entries.map((e: BillingEntry) => ({
+    e,
+    m: state.months.find((x: BillingMonth) => x.id === e.monthId),
+    due: dueOf(e),
+  }));
+  const sig = (e: BillingEntry) => e.signature
+    ? <span className="signature-font text-lg leading-tight">{e.signature}</span>
+    : <span className="text-slate-400">—</span>;
+  return (
+    <>
+      <div className="space-y-3 md:hidden">
+        {rows.map(({ e, m, due }: any) => (
+          <div key={e.id} className="rounded-2xl border border-slate-100 bg-gradient-to-br from-white to-teal-50/50 p-4 shadow-sm ring-1 ring-slate-900/[0.04]">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <b className="text-[16px] text-slate-900">{m ? monthLabel(m.year, m.month) : "—"}</b>
+                {showFlat && <span className="block text-[13px] font-medium text-slate-500">ফ্ল্যাট {e.flatSnapshot} · রুম {e.roomSnapshot}</span>}
+              </div>
+              <span className={`whitespace-nowrap rounded-full px-3 py-1 text-sm font-bold ring-1 ${due > 0 ? "bg-red-50 text-red-700 ring-red-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}`}>
+                {due < 0 ? `অগ্রিম ${money(due)}` : due === 0 ? "পরিশোধিত" : `বকেয়া ${money(due)}`}
+              </span>
+            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[14px]">
+              {[
+                ["পূর্বের বকেয়া", money(e.previousDue)],
+                ["রানিং মাস", money(e.runningRent)],
+                ["ওয়াইফাই", money(e.wifiBill)],
+                [`ডাইনিং (${bnNum(e.mealCount)} মিল)`, money(diningOf(e))],
+                ["আদায়", money(paidOf(e))],
+              ].map(([k, v]) => (
+                <div key={k} className="flex items-baseline justify-between gap-2">
+                  <dt className="font-medium text-slate-500">{k}</dt>
+                  <dd className="font-bold text-slate-900">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-3 flex items-baseline justify-between gap-2 border-t border-dashed border-slate-200 pt-2.5">
+              <span className="text-[13px] font-bold uppercase tracking-wide text-slate-500">স্বাক্ষর</span>
+              {sig(e)}
+            </p>
+          </div>
+        ))}
+      </div>
+      <div className={`hidden md:block ${tableWrapCls}`}>
+        <table className="w-full min-w-[680px] border-collapse text-[15px]">
+          <thead>
+            <tr className={theadCls}>
+              {["মাস", "পূর্বের বকেয়া", "রানিং মাস", "ওয়াইফাই", "ডাইনিং", "আদায়", "বর্তমান বকেয়া", "স্বাক্ষর"].map((h) => (
+                <th key={h} className="whitespace-nowrap px-3 py-2.5 font-semibold">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ e, m, due }: any) => (
+              <tr key={e.id} className="border-t border-slate-100">
+                <td className="px-3 py-2.5 font-medium">
+                  {m ? monthLabel(m.year, m.month) : "—"}
+                  {showFlat && <span className="block text-xs text-slate-500">ফ্ল্যাট {e.flatSnapshot} · রুম {e.roomSnapshot}</span>}
+                </td>
+                <td className="px-3 py-2.5">{money(e.previousDue)}</td>
+                <td className="px-3 py-2.5">{money(e.runningRent)}</td>
+                <td className="px-3 py-2.5">{money(e.wifiBill)}</td>
+                <td className="px-3 py-2.5">{money(diningOf(e))} <span className="text-sm text-slate-500">({bnNum(e.mealCount)} মিল)</span></td>
+                <td className="px-3 py-2.5">{money(paidOf(e))}</td>
+                <td className={`px-3 py-2.5 font-bold ${due > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                  {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
+                </td>
+                <td className="px-3 py-2.5">{sig(e)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 /** Boarder detail: info, every month's full account, payment history with
  *  receipts, and actions (আদায় / বদলান / চেক-আউট / মুছুন). */
 function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, onClose, onEdit, onCheckout, onDelete, onPayment, onReceipt }: any) {
@@ -1542,13 +1674,13 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
             <Pencil size={16} /> তথ্য বদলান
           </button>
           {b.status === "active" && (
-            <button className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-white px-4 py-2.5 font-semibold text-amber-800 hover:bg-amber-50"
+            <button className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-5 py-2.5 font-bold text-amber-900 shadow-sm transition hover:bg-amber-100 active:scale-[0.98]"
               onClick={() => onCheckout(b)}>
               চেক-আউট
             </button>
           )}
           {actor === "Super Admin" && (
-            <button className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-4 py-2.5 font-semibold text-red-700 hover:bg-red-50"
+            <button className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]"
               onClick={() => onDelete(b)}>
               <Trash2 size={16} /> মুছুন
             </button>
@@ -1563,44 +1695,8 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
           {myEntries.length === 0 ? (
             <p className="text-slate-600">এখনো কোনো মাসের হিসাব তৈরি হয়নি।</p>
           ) : (
-            <div className={tableWrapCls}>
-              <table className="w-full min-w-[760px] border-collapse text-[15px]">
-                <thead>
-                  <tr className={theadCls}>
-                    {["মাস", "পূর্বের বকেয়া", "রানিং মাস", "ওয়াইফাই", "ডাইনিং", "আদায়", "বর্তমান বকেয়া", "স্বাক্ষর"].map((h) => (
-                      <th key={h} className="px-3 py-2.5 font-semibold">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {myEntries.map((e: BillingEntry) => {
-                    const m = state.months.find((x: BillingMonth) => x.id === e.monthId);
-                    const due = dueOf(e);
-                    return (
-                      <tr key={e.id} className="border-t border-slate-100">
-                        <td className="px-3 py-2.5 font-medium">
-                          {m ? monthLabel(m.year, m.month) : "—"}
-                          <span className="block text-xs text-slate-500">ফ্ল্যাট {e.flatSnapshot} · রুম {e.roomSnapshot}</span>
-                        </td>
-                        <td className="px-3 py-2.5">{money(e.previousDue)}</td>
-                        <td className="px-3 py-2.5">{money(e.runningRent)}</td>
-                        <td className="px-3 py-2.5">{money(e.wifiBill)}</td>
-                        <td className="px-3 py-2.5">{money(diningOf(e))} <span className="text-sm text-slate-500">({bnNum(e.mealCount)} মিল)</span></td>
-                        <td className="px-3 py-2.5">{money(paidOf(e))}</td>
-                        <td className={`px-3 py-2.5 font-bold ${due > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                          {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {e.signature
-                            ? <span className="signature-font text-lg">{e.signature}</span>
-                            : <span className="text-slate-400">—</span>}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <MonthlyEntries entries={myEntries} state={state} paidOf={paidOf}
+              diningOf={diningOf} dueOf={dueOf} showFlat />
           )}
         </div>
 
@@ -1618,7 +1714,7 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
                 return (
                   <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                     <span className="text-slate-700">
-                      {fmtDate(p.date)} · {p.method === "cash" ? "নগদ" : p.method === "bkash" ? "বিকাশ" : "নগদ (Nagad)"}
+                      {fmtDate(p.date)} · {methodLabel(p.method)}
                       {p.trxId && ` · TrxID ${p.trxId}`}
                       <span className="block text-sm text-slate-500">
                         {m ? monthLabel(m.year, m.month) : ""} · গ্রহণ করেছেন {p.receivedBy}
@@ -1730,7 +1826,7 @@ function FlatsView({ arrangement, onAddBoarder, onEditBoarder, goLedgerFlat }: a
   );
 }
 
-function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, ledgerFloor, setLedgerFloor, ledgerFlat, setLedgerFlat, setMonthId, boarderById, paidOf, diningOf, dueOf, onUpdateEntry, onSaveSettings, onRollover, onAddMonth, onToggleLock, onPayment, onSignature, onDownload, onCSV, onShare, paymentsOf, onReceipt, showToast }: any) {
+function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, ledgerFloor, setLedgerFloor, ledgerFlat, setLedgerFlat, setMonthId, boarderById, paidOf, diningOf, dueOf, onUpdateEntry, onSaveSettings, onToggleService, onRollover, onAddMonth, onToggleLock, onPayment, onSignature, onDownload, onCSV, onShare, paymentsOf, onReceipt, showToast }: any) {
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
   const displayRows = rows.filter((e: BillingEntry) => {
@@ -1754,6 +1850,46 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
   }, [month.id, month.mealRate, month.wifiAmount, month.dueDate]);
 
   const sortedMonths = [...state.months].sort((a: BillingMonth, b: BillingMonth) => b.year - a.year || b.month - a.month);
+  // Rate changes re-price everyone's ledger, so they need one explicit
+  // in-page confirmation — visible, never a silently dismissed dialog.
+  const [pendingSettings, setPendingSettings] = useState<Partial<BillingMonth> | null>(null);
+  const requestSaveSettings = () => {
+    const patch: Partial<BillingMonth> = {
+      mealRate: Math.max(0, Number(mealRate) || 0),
+      wifiAmount: Math.max(0, Number(wifiAmount) || 0),
+      dueDate,
+    };
+    const rateChanged = patch.mealRate !== month.mealRate || patch.wifiAmount !== month.wifiAmount;
+    if (rateChanged && rows.length > 0) { setPendingSettings(patch); return; }
+    setPendingSettings(null);
+    onSaveSettings(patch, true);
+  };
+  /** Badge shown when Wi-Fi/dining is off for this boarder, so a ৳০
+   *  charge explains itself; one tap turns the service on. */
+  const serviceBadges = (e: BillingEntry) => {
+    const b = boarderById(e.boarderId);
+    if (!b) return null;
+    const off: { service: "wifi" | "dining"; label: string }[] = [];
+    if (!b.wifi) off.push({ service: "wifi", label: "ওয়াইফাই বন্ধ আছে" });
+    if (e.diningEnabled === false || !b.dining) off.push({ service: "dining", label: "ডাইনিং বন্ধ আছে" });
+    if (!off.length && !(e.mealCount > 0 && month.mealRate === 0)) return null;
+    return (
+      <span className="mt-1.5 flex flex-wrap gap-1.5">
+        {off.map((o) => (
+          <button key={o.service} disabled={month.locked}
+            onClick={() => onToggleService(e, o.service)}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-bold text-amber-900 ring-1 ring-amber-300 transition hover:bg-amber-200 active:scale-[0.97] disabled:opacity-50">
+            <AlertTriangle size={13} /> {o.label} — চালু করুন
+          </button>
+        ))}
+        {e.mealCount > 0 && month.mealRate === 0 && e.diningEnabled !== false && (
+          <span className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-rose-100 px-2.5 py-1 text-[13px] font-bold text-rose-900 ring-1 ring-rose-300">
+            <AlertTriangle size={13} /> মিল রেট বসানো হয়নি — ওপরে সেটিংসে বসান
+          </span>
+        )}
+      </span>
+    );
+  };
   const numCell = (entry: BillingEntry, field: "previousDue" | "runningRent" | "wifiBill" | "mealCount") => (
     <input
       type="number" inputMode="numeric"
@@ -1840,12 +1976,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
           </Field>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button className={btnPrimary} disabled={month.locked}
-            onClick={() => onSaveSettings({
-              mealRate: Math.max(0, Number(mealRate) || 0),
-              wifiAmount: Math.max(0, Number(wifiAmount) || 0),
-              dueDate,
-            })}>
+          <button className={btnPrimary} disabled={month.locked} onClick={requestSaveSettings}>
             সেটিংস সংরক্ষণ করুন
           </button>
           <button className={btnGhost} onClick={onRollover}>
@@ -1855,6 +1986,25 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
             {month.locked ? "মাস আনলক করুন" : "মাস লক করুন"}
           </button>
         </div>
+        {pendingSettings && (
+          <div className="mt-4 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50 p-4 shadow-sm" role="alert">
+            <p className="flex items-start gap-2 font-semibold text-amber-950">
+              <AlertTriangle size={19} className="mt-0.5 shrink-0 text-amber-600" />
+              <span>
+                মিল রেট {money(month.mealRate)} → {money(pendingSettings.mealRate ?? month.mealRate)} এবং
+                ওয়াইফাই {money(month.wifiAmount)} → {money(pendingSettings.wifiAmount ?? month.wifiAmount)} বসালে
+                এই মাসের <b>সবার হিসাব এখনই বদলে যাবে</b> (ডাইনিং = মিল সংখ্যা × মিল রেট, ওয়াইফাই চালু থাকা সবার বিলে যোগ হবে)।
+              </span>
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button className={btnAccent}
+                onClick={() => { const patch = pendingSettings; setPendingSettings(null); onSaveSettings(patch, true); }}>
+                <Check size={16} /> হ্যাঁ, সংরক্ষণ করুন
+              </button>
+              <button className={btnGhost} onClick={() => setPendingSettings(null)}>বাতিল</button>
+            </div>
+          </div>
+        )}
         <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4">
           <Field label="অন্য মাস যোগ — বছর">
             <input className={inputCls} type="number" value={newYear} onChange={(e) => setNewYear(e.target.value)} />
@@ -1930,6 +2080,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                         <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[13px] font-bold text-white">ফ্ল্যাট {e.flatSnapshot}</span>
                         <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-bold text-amber-900 ring-1 ring-amber-200">রুম {e.roomSnapshot}</span>
                       </p>
+                      {serviceBadges(e)}
                     </div>
                   </div>
                   <span className={`whitespace-nowrap rounded-full px-3 py-1 text-sm font-bold ring-1 ${due > 0 ? "bg-red-50 text-red-700 ring-red-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}`}>
@@ -2003,6 +2154,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                         <span>
                           <b className="text-slate-900">{b?.name || "—"}</b>
                           <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b?.code}</span>
+                          {serviceBadges(e)}
                         </span>
                       </span>
                     </td>
@@ -2296,7 +2448,7 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="মাধ্যম">
             <select className={inputCls} value={method} onChange={(e) => setMethod(e.target.value as Payment["method"])}>
-              <option value="cash">নগদ</option>
+              <option value="cash">ক্যাশ</option>
               <option value="bkash">বিকাশ</option>
               <option value="nagad">নগদ (Nagad)</option>
             </select>
@@ -2346,8 +2498,8 @@ function SignatureForm({ entry, actor, boarder, onClose, onSave }: {
         <div className="flex flex-wrap gap-2">
           <button className={`${btnPrimary} flex-1`} onClick={() => onSave(text.trim())}>স্বাক্ষর সংরক্ষণ করুন</button>
           {entry.signature && (
-            <button className="rounded-lg border border-red-200 px-4 py-2.5 font-semibold text-red-700"
-              onClick={() => onSave("")}>মুছে ফেলুন</button>
+            <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]"
+              onClick={() => onSave("")}><Trash2 size={16} /> মুছে ফেলুন</button>
           )}
           <button className={btnGhost} onClick={onClose}>বাতিল</button>
         </div>
@@ -2359,13 +2511,13 @@ function SignatureForm({ entry, actor, boarder, onClose, onSave }: {
 function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete, showToast }: any) {
   const entry = state.entries.find(
     (e: BillingEntry) => e.monthId === payment.monthId && e.boarderId === payment.boarderId);
-  const methodLabel = payment.method === "cash" ? "নগদ" : payment.method === "bkash" ? "বিকাশ" : "নগদ (Nagad)";
+  const receiptMethod = methodLabel(payment.method);
   const receiptText =
     `স্মার্ট ব্যাচেলর হোম\nটাকা প্রাপ্তির রশিদ\nরশিদ নং: ${payment.receiptNo}\n` +
     `নাম: ${boarder?.name || ""} (${boarder?.code || ""})\n` +
     `ফ্ল্যাট: ${entry?.flatSnapshot || ""} · রুম: ${entry?.roomSnapshot || ""}\n` +
     `মাস: ${month ? monthLabel(month.year, month.month) : ""}\n` +
-    `পরিমাণ: ${money(payment.amount)} (${methodLabel}${payment.trxId ? ", TrxID " + payment.trxId : ""})\n` +
+    `পরিমাণ: ${money(payment.amount)} (${receiptMethod}${payment.trxId ? ", TrxID " + payment.trxId : ""})\n` +
     `তারিখ: ${fmtDate(payment.date)} · গ্রহণ করেছেন: ${payment.receivedBy}`;
 
   const share = async () => {
@@ -2402,7 +2554,7 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
             ["ফ্ল্যাট / রুম", `ফ্ল্যাট ${entry?.flatSnapshot || "—"} · রুম ${entry?.roomSnapshot || "—"}`],
             ["মাস", month ? monthLabel(month.year, month.month) : "—"],
             ["পরিমাণ", money(payment.amount)],
-            ["মাধ্যম", methodLabel + (payment.trxId ? ` · TrxID ${payment.trxId}` : "")],
+            ["মাধ্যম", receiptMethod + (payment.trxId ? ` · TrxID ${payment.trxId}` : "")],
             ["তারিখ", fmtDate(payment.date)],
             ["গ্রহণ করেছেন", payment.receivedBy],
           ].map(([k, v]) => (
@@ -2428,8 +2580,8 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
           <Share2 size={16} /> শেয়ার করুন
         </button>
         {actor === "Super Admin" && (
-          <button className="rounded-lg border border-red-200 px-4 py-2.5 font-semibold text-red-700" onClick={onDelete}>
-            মুছুন
+          <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
+            <Trash2 size={16} /> মুছুন
           </button>
         )}
       </div>
@@ -2869,41 +3021,8 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
         {myEntries.length === 0 ? (
           <p className="text-slate-600">এখনো কোনো মাসের হিসাব তৈরি হয়নি।</p>
         ) : (
-          <div className={tableWrapCls}>
-            <table className="w-full min-w-[720px] border-collapse text-[15px]">
-              <thead>
-                <tr className={theadCls}>
-                  {["মাস", "পূর্বের বকেয়া", "রানিং মাস", "ওয়াইফাই", "ডাইনিং", "আদায়", "বর্তমান বকেয়া", "স্বাক্ষর"].map((h) => (
-                    <th key={h} className="px-3 py-2.5 font-semibold">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {myEntries.map((e: BillingEntry) => {
-                  const m = state.months.find((x: BillingMonth) => x.id === e.monthId);
-                  const due = dueOf(e);
-                  return (
-                    <tr key={e.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2.5 font-medium">{m ? monthLabel(m.year, m.month) : "—"}</td>
-                      <td className="px-3 py-2.5">{money(e.previousDue)}</td>
-                      <td className="px-3 py-2.5">{money(e.runningRent)}</td>
-                      <td className="px-3 py-2.5">{money(e.wifiBill)}</td>
-                      <td className="px-3 py-2.5">{money(diningOf(e))} <span className="text-sm text-slate-500">({bnNum(e.mealCount)} মিল)</span></td>
-                      <td className="px-3 py-2.5">{money(paidOf(e))}</td>
-                      <td className={`px-3 py-2.5 font-bold ${due > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                        {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {e.signature
-                          ? <span className="signature-font text-lg">{e.signature}</span>
-                          : <span className="text-slate-400">—</span>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <MonthlyEntries entries={myEntries} state={state} paidOf={paidOf}
+            diningOf={diningOf} dueOf={dueOf} />
         )}
       </div>
 
@@ -2919,7 +3038,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             {myPayments.map((p: Payment) => (
               <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                 <span className="text-slate-700">
-                  {fmtDate(p.date)} · {p.method === "cash" ? "নগদ" : p.method === "bkash" ? "বিকাশ" : "নগদ (Nagad)"}
+                  {fmtDate(p.date)} · {methodLabel(p.method)}
                   {p.trxId && ` · TrxID ${p.trxId}`}
                   <span className="block text-sm text-slate-500">রশিদ {p.receiptNo} · গ্রহণ করেছেন {p.receivedBy}</span>
                 </span>

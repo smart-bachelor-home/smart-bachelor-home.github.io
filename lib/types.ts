@@ -50,6 +50,9 @@ export interface BillingEntry {
   runningRent: number;
   wifiBill: number;
   mealCount: number;
+  /** Snapshot of the boarder's dining toggle for this month.
+   *  Undefined on legacy entries = dining charge applies. */
+  diningEnabled?: boolean;
   remarks: string;
   signature: string;
   signerRole: string;

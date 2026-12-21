@@ -5,8 +5,25 @@ const BN_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮"
 export const bnNum = (n: number | string): string =>
   String(n).replace(/[0-9]/g, (d) => BN_DIGITS[Number(d)]);
 
+/** Money in Bengali digits everywhere (৳৫,০০০) — same digit style as
+ *  counts and dates, so the whole UI reads consistently. */
 export const money = (n: number): string =>
-  "৳" + Math.abs(n).toLocaleString("en-IN");
+  "৳" + bnNum(Math.abs(n).toLocaleString("en-IN"));
+
+/** Dining charge = meal count × meal rate, only when dining is on for
+ *  that month's entry (undefined = legacy entry, charge applies). */
+export const diningCharge = (
+  mealCount: number, mealRate: number, diningEnabled?: boolean
+): number => (diningEnabled === false ? 0 : mealCount * mealRate);
+
+/** Ledger formula: বর্তমান বকেয়া = পূর্বের বকেয়া + রানিং মাস +
+ *  ওয়াইফাই বিল + ডাইনিং চার্জ − আদায় (negative = অগ্রিম). */
+export const ledgerDue = (args: {
+  previousDue: number; runningRent: number; wifiBill: number;
+  mealCount: number; mealRate: number; diningEnabled?: boolean; paid: number;
+}): number =>
+  args.previousDue + args.runningRent + args.wifiBill +
+  diningCharge(args.mealCount, args.mealRate, args.diningEnabled) - args.paid;
 
 export const MONTHS_BN = [
   "জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
