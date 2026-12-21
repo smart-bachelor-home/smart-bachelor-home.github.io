@@ -1,0 +1,31 @@
+@import url("https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Hind Siliguri", "Noto Sans Bengali", sans-serif;
+  --color-teal-deep: #0b3b4f;
+  --color-teal-main: #0e6b7a;
+  --color-teal-soft: #e6f3f5;
+  --color-navy: #10243e;
+}
+
+html { scroll-behavior: smooth; }
+body {
+  font-family: var(--font-sans);
+  background: #f3f6f8;
+  color: #16283a;
+}
+
+.signature-font {
+  font-family: "Segoe Script", "Brush Script MT", cursive;
+  font-style: italic;
+}
+
+input, select, textarea { font-family: inherit; }
+
+@media print {
+  body { background: #fff; }
+  .no-print { display: none !important; }
+  .print-area { box-shadow: none !important; border: none !important; }
+  @page { size: A4 landscape; margin: 10mm; }
+}

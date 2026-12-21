@@ -1,0 +1,54 @@
+export const uid = () =>
+  Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
+
+const BN_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
+export const bnNum = (n: number | string): string =>
+  String(n).replace(/[0-9]/g, (d) => BN_DIGITS[Number(d)]);
+
+export const money = (n: number): string =>
+  "৳" + Math.abs(n).toLocaleString("en-IN");
+
+export const MONTHS_BN = [
+  "জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
+  "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর",
+];
+
+export const monthLabel = (year: number, month: number): string =>
+  `${MONTHS_BN[month - 1]} ${bnNum(year)}`;
+
+/** Floor is derived from the room number: 6xx = ৬ষ্ঠ তলা, 5xx = ৫ম, 4xx = ৪র্থ.
+ *  Four-digit numbers take the first two digits (1001 = ১০ম তলা). */
+export function floorOf(roomNumber: string): number {
+  const digits = roomNumber.replace(/\D/g, "");
+  if (!digits) return 0;
+  if (digits.length >= 4) return parseInt(digits.slice(0, 2), 10);
+  return parseInt(digits[0], 10);
+}
+
+const ORDINALS: Record<number, string> = {
+  1: "১ম", 2: "২য়", 3: "৩য়", 4: "৪র্থ", 5: "৫ম", 6: "৬ষ্ঠ",
+  7: "৭ম", 8: "৮ম", 9: "৯ম", 10: "১০ম", 11: "১১শ", 12: "১২শ",
+};
+export const floorLabel = (floor: number): string =>
+  `${ORDINALS[floor] || bnNum(floor)} তলা`;
+
+export const todayISO = (): string => new Date().toISOString().slice(0, 10);
+
+export const fmtDate = (iso: string): string => {
+  if (!iso) return "—";
+  const d = new Date(iso.length <= 10 ? iso + "T00:00:00" : iso);
+  if (isNaN(d.getTime())) return iso;
+  return `${bnNum(d.getDate())} ${MONTHS_BN[d.getMonth()]} ${bnNum(d.getFullYear())}`;
+};
+
+export const fmtDateTime = (iso: string): string => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const h = d.getHours();
+  const period = h < 12 ? "সকাল" : h < 17 ? "দুপুর" : h < 20 ? "সন্ধ্যা" : "রাত";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${fmtDate(iso.slice(0, 10))}, ${period} ${bnNum(h12)}:${bnNum(
+    String(d.getMinutes()).padStart(2, "0")
+  )}`;
+};
