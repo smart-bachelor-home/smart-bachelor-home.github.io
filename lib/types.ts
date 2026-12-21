@@ -5,29 +5,13 @@ export interface Settings {
   phone: string;
   whatsapp: string;
   pin: string; // common boarder PIN, set by Super Admin (empty = not set yet)
+  vacancyInfo: string; // editor-written public vacancy note (empty = ask to contact)
 }
 
-export interface Room {
-  id: string;
-  number: string;
-  name: string;
-  type: string;
-  wholeRoom: boolean;
-  attachedBath: boolean;
-  balcony: boolean;
-  furnished: string;
-  notes: string;
-  archived: boolean;
-}
-
-export interface Seat {
-  id: string;
-  roomId: string;
-  label: string;
-  rent: number;
-  boarderId: string | null;
-}
-
+/** Boarder-centric model: a boarder carries their flat number (e.g. 603)
+ *  and room name inside the flat (A/B/C). Floor → flat → room → boarder
+ *  arrangement is derived from these two fields; there is no separate
+ *  room/seat inventory to maintain. */
 export interface Boarder {
   id: string;
   code: string;
@@ -36,14 +20,14 @@ export interface Boarder {
   emergency: string;
   joinDate: string;
   leaveDate: string;
+  flatNumber: string;
+  roomName: string;
   rent: number;
   wifi: boolean;
   dining: boolean;
   deposit: number;
   status: "active" | "left";
   remarks: string;
-  roomId: string | null;
-  seatId: string | null;
 }
 
 export interface BillingMonth {
@@ -60,8 +44,8 @@ export interface BillingEntry {
   id: string;
   monthId: string;
   boarderId: string;
+  flatSnapshot: string;
   roomSnapshot: string;
-  seatSnapshot: string;
   previousDue: number;
   runningRent: number;
   wifiBill: number;
@@ -95,7 +79,7 @@ export interface Notice {
 export interface Ticket {
   id: string;
   boarderId: string;
-  roomNumber: string;
+  locationSnapshot: string;
   category: string;
   description: string;
   status: "pending" | "ongoing" | "resolved";
@@ -116,8 +100,6 @@ export interface AuditEntry {
 export interface AppState {
   version: number;
   settings: Settings;
-  rooms: Room[];
-  seats: Seat[];
   boarders: Boarder[];
   months: BillingMonth[];
   entries: BillingEntry[];

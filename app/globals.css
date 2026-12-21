@@ -26,6 +26,12 @@ input, select, textarea { font-family: inherit; }
 @media print {
   body { background: #fff; }
   .no-print { display: none !important; }
-  .print-area { box-shadow: none !important; border: none !important; }
+  /* Receipt print: only the receipt area, not the page behind the modal. */
+  body:has(.print-area) * { visibility: hidden; }
+  body:has(.print-area) .print-area, body:has(.print-area) .print-area * { visibility: visible; }
+  .print-area {
+    position: absolute; inset: 0 auto auto 0; width: 100%;
+    box-shadow: none !important; border: none !important;
+  }
   @page { size: A4 landscape; margin: 10mm; }
 }

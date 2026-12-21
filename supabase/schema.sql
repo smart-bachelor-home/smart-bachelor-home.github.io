@@ -1,6 +1,7 @@
 -- স্মার্ট ব্যাচেলর হোম — Supabase schema (পরবর্তী ধাপ: multi-device)
 -- Supabase Dashboard → SQL Editor-এ পুরো ফাইলটি চালান।
 -- Editor অ্যাকাউন্ট: Authentication-এ ব্যবহারকারী তৈরি করে editors টেবিলে সারি যোগ করুন।
+-- বর্ডার-কেন্দ্রিক মডেল: boarders.flat_number + room_name থেকেই তলা/ফ্ল্যাট/রুম সাজানো হয়।
 -- Boarder পোর্টাল: প্রত্যেক বর্ডারের জন্য auth ব্যবহারকারী তৈরি করে boarders.auth_user_id বসান।
 
 create extension if not exists pgcrypto;
@@ -14,28 +15,6 @@ create table if not exists public.editors (
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.rooms (
-  id uuid primary key default gen_random_uuid(),
-  room_number text not null unique,
-  name text not null default '',
-  type text not null default 'সাধারণ রুম',
-  whole_room boolean not null default false,
-  attached_bath boolean not null default false,
-  balcony boolean not null default false,
-  furnished text not null default '',
-  notes text not null default '',
-  is_active boolean not null default true,
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.seats (
-  id uuid primary key default gen_random_uuid(),
-  room_id uuid not null references public.rooms (id) on delete cascade,
-  label text not null,
-  rent numeric(12,2) not null default 0 check (rent >= 0),
-  created_at timestamptz not null default now()
-);
-
 create table if not exists public.boarders (
   id uuid primary key default gen_random_uuid(),
   boarder_id text not null unique,
@@ -43,8 +22,8 @@ create table if not exists public.boarders (
   full_name text not null,
   phone text not null default '',
   emergency_contact text not null default '',
-  room_id uuid references public.rooms (id) on delete set null,
-  seat_id uuid unique references public.seats (id) on delete set null,
+  flat_number text not null default '',
+  room_name text not null default '',
   monthly_rent numeric(12,2) not null default 0 check (monthly_rent >= 0),
   wifi boolean not null default true,
   dining boolean not null default true,
@@ -73,8 +52,8 @@ create table if not exists public.billing_entries (
   id uuid primary key default gen_random_uuid(),
   month_id uuid not null references public.billing_months (id) on delete cascade,
   boarder_id uuid not null references public.boarders (id) on delete cascade,
-  room_number_snapshot text not null default '',
-  seat_label_snapshot text not null default '',
+  flat_number_snapshot text not null default '',
+  room_name_snapshot text not null default '',
   previous_due numeric(12,2) not null default 0,
   running_rent numeric(12,2) not null default 0,
   wifi_bill numeric(12,2) not null default 0,
@@ -123,7 +102,7 @@ create table if not exists public.notices (
 create table if not exists public.issue_tickets (
   id uuid primary key default gen_random_uuid(),
   boarder_id uuid not null references public.boarders (id) on delete cascade,
-  room_number text not null default '',
+  location_snapshot text not null default '',
   category text not null default 'রক্ষণাবেক্ষণ',
   description text not null,
   status text not null default 'pending' check (status in ('pending', 'ongoing', 'resolved')),
@@ -136,14 +115,13 @@ create table if not exists public.settings (
   id int primary key check (id = 1),
   address text not null default '',
   phone text not null default '',
-  whatsapp text not null default ''
+  whatsapp text not null default '',
+  vacancy_info text not null default ''
 );
 insert into public.settings (id) values (1) on conflict (id) do nothing;
 
 -- ---------- Row Level Security ----------
 alter table public.editors enable row level security;
-alter table public.rooms enable row level security;
-alter table public.seats enable row level security;
 alter table public.boarders enable row level security;
 alter table public.billing_months enable row level security;
 alter table public.billing_entries enable row level security;
@@ -176,7 +154,7 @@ do $$
 declare t text;
 begin
   foreach t in array array[
-    'rooms','seats','boarders','billing_months','billing_entries',
+    'boarders','billing_months','billing_entries',
     'payments','notices','issue_tickets','settings'
   ] loop
     execute format('drop policy if exists editor_all on public.%I', t);
@@ -195,14 +173,8 @@ create policy audit_editor on public.audit_logs
   for all to authenticated
   using (public.is_editor()) with check (public.is_editor());
 
--- Public: রুম/সিটের খালি অবস্থা ও যোগাযোগের তথ্য (কোনো ব্যক্তিগত তথ্য নয়)
-drop policy if exists public_rooms on public.rooms;
-create policy public_rooms on public.rooms
-  for select to anon, authenticated using (is_active);
+-- Public: যোগাযোগ ও খালি সিটের তথ্য (কোনো ব্যক্তিগত তথ্য নয়)
 
-drop policy if exists public_seats on public.seats;
-create policy public_seats on public.seats
-  for select to anon, authenticated using (true);
 
 drop policy if exists public_settings on public.settings;
 create policy public_settings on public.settings
