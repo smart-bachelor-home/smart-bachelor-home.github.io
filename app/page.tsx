@@ -40,6 +40,15 @@ const ACTORS: Actor[] = ["Super Admin", "Editor 1", "Editor 2"];
 const methodLabel = (m: Payment["method"]): string =>
   m === "cash" ? "ক্যাশ" : m === "bkash" ? "বিকাশ" : "নগদ (Nagad)";
 
+/** Dining is never a fixed charge: always show the multiplication behind it
+ *  (মিল সংখ্যা × মিল রেট) wherever the charge appears, so a figure like
+ *  ৳১,০০০ never looks like a preset amount. Both numbers are editor-entered:
+ *  meal count per boarder, meal rate in the month settings. */
+const diningBreakdown = (e: BillingEntry, mealRate: number): string =>
+  e.diningEnabled === false
+    ? "ডাইনিং বন্ধ"
+    : `${bnNum(e.mealCount)} মিল × ${money(mealRate)}`;
+
 function initialState(): AppState {
   const now = new Date();
   return {
@@ -1450,12 +1459,13 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
                     {[
                       ["ভাড়া", money(e ? e.runningRent : b.rent)],
                       ["ওয়াইফাই", e ? money(e.wifiBill) : "—"],
-                      ["ডাইনিং", e ? money(diningOf(e)) : "—"],
+                      ["ডাইনিং", e ? money(diningOf(e)) : "—", e ? diningBreakdown(e, month?.mealRate || 0) : ""],
                       ["আদায়", e ? money(paidOf(e)) : "—"],
-                    ].map(([k, v]) => (
+                    ].map(([k, v, sub]) => (
                       <span key={k} className="min-w-0">
                         <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-400">{k}</span>
                         <span className="block truncate text-[13px] font-bold text-slate-800">{v}</span>
+                        {sub ? <span className="block truncate text-[10px] font-semibold text-slate-500">{sub}</span> : null}
                       </span>
                     ))}
                   </span>
@@ -1505,7 +1515,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
                       </td>
                       <td className="px-3 py-3">{money(e ? e.runningRent : b.rent)}</td>
                       <td className="px-3 py-3">{e ? money(e.wifiBill) : "—"}</td>
-                      <td className="px-3 py-3">{e ? money(diningOf(e)) : "—"}</td>
+                      <td className="px-3 py-3">{e ? <>{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, month?.mealRate || 0)}</span></> : "—"}</td>
                       <td className="px-3 py-3">{e ? money(paidOf(e)) : "—"}</td>
                       <td className="px-3 py-3">{dueBadge(e)}</td>
                     </tr>
@@ -1555,7 +1565,7 @@ function MonthlyEntries({ entries, state, paidOf, diningOf, dueOf, showFlat }: a
                 ["পূর্বের বকেয়া", money(e.previousDue)],
                 ["রানিং মাস", money(e.runningRent)],
                 ["ওয়াইফাই", money(e.wifiBill)],
-                [`ডাইনিং (${bnNum(e.mealCount)} মিল)`, money(diningOf(e))],
+                [`ডাইনিং (${diningBreakdown(e, m?.mealRate || 0)})`, money(diningOf(e))],
                 ["আদায়", money(paidOf(e))],
               ].map(([k, v]) => (
                 <div key={k} className="flex items-baseline justify-between gap-2">
@@ -1590,7 +1600,7 @@ function MonthlyEntries({ entries, state, paidOf, diningOf, dueOf, showFlat }: a
                 <td className="px-3 py-2.5">{money(e.previousDue)}</td>
                 <td className="px-3 py-2.5">{money(e.runningRent)}</td>
                 <td className="px-3 py-2.5">{money(e.wifiBill)}</td>
-                <td className="px-3 py-2.5">{money(diningOf(e))} <span className="text-sm text-slate-500">({bnNum(e.mealCount)} মিল)</span></td>
+                <td className="px-3 py-2.5">{money(diningOf(e))} <span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, m?.mealRate || 0)}</span></td>
                 <td className="px-3 py-2.5">{money(paidOf(e))}</td>
                 <td className={`px-3 py-2.5 font-bold ${due > 0 ? "text-red-700" : "text-emerald-700"}`}>
                   {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
@@ -2094,7 +2104,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                   <Field label="মিল সংখ্যা">{numCell(e, "mealCount")}</Field>
                 </div>
                 <p className="mt-3 flex flex-wrap gap-2 text-[15px]">
-                  <span className="rounded-xl bg-orange-50 px-3 py-1.5 font-semibold text-orange-900 ring-1 ring-orange-100">ডাইনিং চার্জ <b>{money(diningOf(e))}</b></span>
+                  <span className="rounded-xl bg-orange-50 px-3 py-1.5 font-semibold text-orange-900 ring-1 ring-orange-100">ডাইনিং চার্জ <b>{money(diningOf(e))}</b> <span className="font-medium text-orange-700">({diningBreakdown(e, month.mealRate)})</span></span>
                   <span className="rounded-xl bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-900 ring-1 ring-emerald-100">আদায় <b>{money(paidOf(e))}</b></span>
                 </p>
                 {pays.map((pay: Payment) => (
@@ -2166,7 +2176,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                     <td className="px-3 py-2.5">{numCell(e, "runningRent")}</td>
                     <td className="px-3 py-2.5">{numCell(e, "wifiBill")}</td>
                     <td className="px-3 py-2.5">{numCell(e, "mealCount")}</td>
-                    <td className="px-3 py-2.5 font-medium">{money(diningOf(e))}</td>
+                    <td className="px-3 py-2.5 font-medium">{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, month.mealRate)}</span></td>
                     <td className="px-3 py-2.5">
                       <b className="text-slate-900">{money(paidOf(e))}</b>
                       {pays.map((p: Payment) => (
@@ -2983,7 +2993,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
                 ["পূর্বের বকেয়া", money(e.previousDue)],
                 ["রানিং মাসের ভাড়া", money(e.runningRent)],
                 ["ওয়াইফাই বিল", money(e.wifiBill)],
-                [`ডাইনিং চার্জ (${bnNum(e.mealCount)} মিল)`, money(diningOf(e))],
+                [`ডাইনিং চার্জ (${diningBreakdown(e, m?.mealRate || 0)})`, money(diningOf(e))],
                 ["আপনি দিয়েছেন", money(paidOf(e))],
               ].map(([k, v]) => (
                 <div key={k} className="flex justify-between border-b border-dashed border-slate-200 pb-1.5">
