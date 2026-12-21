@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BedDouble, Bell, Building2, CalendarDays, CheckCircle2, ClipboardList,
-  Download, FileText, Home, KeyRound, LogOut, MapPin,
-  MessageCircle, Pencil, Phone, Plus, Printer, Receipt, ScrollText,
-  Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound,
-  Users, UtensilsCrossed, Wifi, Wrench, X,
+  AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, Building2, CalendarDays,
+  Check, CheckCircle2, ChevronRight, ClipboardList, Crown, Download, FileText,
+  HandCoins, Home, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
+  Phone, Plus, Printer, Receipt, ScrollText, Search, Settings as SettingsIcon,
+  Share2, ShieldCheck, Sparkles, Trash2, TrendingUp, UserRound, Users,
+  UtensilsCrossed, Wallet, Wifi, Wrench, X,
 } from "lucide-react";
 import type {
   Actor, AppState, AuditEntry, BillingEntry, BillingMonth, Boarder,
@@ -91,13 +92,88 @@ type View = "home" | "editor" | "portal";
 type Tab = "overview" | "flats" | "ledger" | "notices" | "tickets" | "audit" | "settings";
 
 const inputCls =
-  "w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-[15px] outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-100";
-const labelCls = "mb-1 block text-sm font-medium text-slate-700";
+  "w-full min-h-[48px] rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-[15px] font-medium text-slate-900 shadow-[inset_0_1px_2px_rgba(15,40,60,0.05)] outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:opacity-60";
+const labelCls = "mb-1.5 block text-sm font-bold text-slate-700";
 const btnPrimary =
-  "inline-flex items-center justify-center gap-2 rounded-lg bg-teal-800 px-4 py-2.5 font-semibold text-white transition hover:bg-teal-900 disabled:opacity-50";
+  "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-700 via-emerald-600 to-teal-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:shadow-xl hover:shadow-emerald-700/30 hover:brightness-110 active:scale-[0.98] disabled:opacity-50 disabled:shadow-none";
+const btnAccent =
+  "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 font-bold text-white shadow-lg shadow-orange-500/30 transition hover:shadow-xl hover:shadow-orange-500/35 hover:brightness-110 active:scale-[0.98] disabled:opacity-50";
 const btnGhost =
-  "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50";
-const cardCls = "rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5";
+  "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 font-bold text-slate-700 shadow-sm transition hover:border-teal-300 hover:text-teal-800 hover:shadow active:scale-[0.98] disabled:opacity-50";
+const cardCls =
+  "rounded-3xl border border-white/70 bg-white/95 p-5 shadow-[0_12px_40px_-18px_rgba(8,47,73,0.30)] ring-1 ring-slate-900/[0.04] sm:p-6";
+const tableWrapCls =
+  "overflow-x-auto rounded-3xl border border-white/70 bg-white shadow-[0_16px_44px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]";
+const theadCls =
+  "bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] text-left text-white";
+
+/** Colourful initial avatar for a boarder (colour picked from the name). */
+const AVATAR_GRADIENTS = [
+  "from-teal-500 to-emerald-600", "from-sky-500 to-blue-600",
+  "from-violet-500 to-purple-600", "from-amber-500 to-orange-600",
+  "from-rose-500 to-pink-600", "from-cyan-500 to-teal-600",
+  "from-indigo-500 to-violet-600", "from-emerald-500 to-green-600",
+];
+function Avatar({ name, size = "md" }: { name: string; size?: "sm" | "md" | "lg" }) {
+  const clean = (name || "?").trim();
+  const initial = clean ? [...clean][0] : "?";
+  let hash = 0;
+  for (const ch of clean) hash = (hash * 31 + ch.codePointAt(0)!) % 997;
+  const dim = size === "lg" ? "h-14 w-14 text-2xl" : size === "sm" ? "h-9 w-9 text-base" : "h-11 w-11 text-lg";
+  return (
+    <span aria-hidden className={`flex ${dim} shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length]} font-bold text-white shadow-md shadow-slate-900/15 ring-2 ring-white`}>
+      {initial}
+    </span>
+  );
+}
+
+/** KPI / stat card with a colourful icon tile. */
+function StatCard({ icon: Icon, label, value, sub, tile, glow }: any) {
+  return (
+    <div className="card-lift relative overflow-hidden rounded-3xl border border-white/70 bg-white/95 p-4 shadow-[0_12px_36px_-18px_rgba(8,47,73,0.32)] ring-1 ring-slate-900/[0.04] sm:p-5">
+      <span aria-hidden className={`pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full ${glow} blur-2xl`} />
+      <div className="relative flex items-start gap-3.5">
+        <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${tile} text-white shadow-lg`}>
+          <Icon size={23} />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-[13px] font-bold uppercase tracking-wide text-slate-500">{label}</span>
+          <span className="block truncate text-[26px] font-bold leading-tight text-slate-900">{value}</span>
+          {sub && <span className="block text-[13px] font-medium text-slate-500">{sub}</span>}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** Page heading with a gradient icon chip. */
+function PageTitle({ icon: Icon, title, sub, chip = "from-teal-600 to-emerald-600" }: any) {
+  return (
+    <div className="flex items-start gap-3.5">
+      <span className={`mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${chip} text-white shadow-lg shadow-teal-700/25`}>
+        <Icon size={24} />
+      </span>
+      <div className="min-w-0">
+        <h1 className="text-[26px] font-bold leading-tight tracking-tight text-slate-900 sm:text-3xl">{title}</h1>
+        {sub && <div className="mt-0.5 text-[15px] text-slate-600">{sub}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** Friendly empty state. */
+function EmptyState({ icon: Icon, title, text, children }: any) {
+  return (
+    <div className={`${cardCls} animate-rise py-12 text-center`}>
+      <span className="mx-auto flex h-[72px] w-[72px] items-center justify-center rounded-[22px] bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-xl shadow-emerald-600/30">
+        <Icon size={34} />
+      </span>
+      <h2 className="mt-4 text-xl font-bold text-slate-900">{title}</h2>
+      {text && <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">{text}</p>}
+      {children}
+    </div>
+  );
+}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -112,15 +188,15 @@ function Modal({ title, onClose, children, wide }: {
   title: string; onClose: () => void; children: React.ReactNode; wide?: boolean;
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4">
-      <div className={`max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-bold text-slate-900">{title}</h3>
-          <button onClick={onClose} aria-label="বন্ধ করুন" className="rounded-full p-1.5 text-slate-500 hover:bg-slate-100">
-            <X size={20} />
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#06202e]/60 p-0 backdrop-blur-[3px] sm:items-center sm:p-4">
+      <div className={`animate-pop max-h-[94vh] w-full overflow-y-auto rounded-t-[26px] bg-[#fbfdfd] shadow-2xl ring-1 ring-white/40 sm:rounded-[26px] ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] px-5 py-4 text-white sm:px-6">
+          <h3 className="min-w-0 truncate text-lg font-bold">{title}</h3>
+          <button onClick={onClose} aria-label="বন্ধ করুন" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 transition hover:bg-white/30 active:scale-95">
+            <X size={19} />
           </button>
         </div>
-        {children}
+        <div className="p-5 sm:p-6">{children}</div>
       </div>
     </div>
   );
@@ -575,23 +651,26 @@ export default function Page() {
 
 
   const header = (
-    <header className="no-print sticky top-0 z-40 bg-[#0b3b4f] text-white shadow">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-        <button onClick={() => { setView("home"); }} className="flex items-center gap-2.5 text-left">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15">
-            <Building2 size={22} />
+    <header className="no-print sticky top-0 z-40 overflow-hidden bg-gradient-to-r from-[#07263d] via-[#0a4152] to-[#0c6e5f] text-white shadow-[0_10px_36px_-12px_rgba(4,40,50,0.65)]">
+      <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+      <span aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-emerald-400/25 blur-3xl" />
+      <span aria-hidden className="pointer-events-none absolute -left-10 -bottom-24 h-48 w-48 rounded-full bg-amber-400/20 blur-3xl" />
+      <div className="relative mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+        <button onClick={() => { setView("home"); }} className="flex items-center gap-3 text-left">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow-lg shadow-orange-500/40 ring-2 ring-white/30">
+            <Building2 size={24} />
           </span>
           <span>
-            <span className="block text-base font-bold leading-tight sm:text-lg">স্মার্ট ব্যাচেলর হোম</span>
-            <span className="hidden text-xs text-teal-100 sm:block">পরিচালিত ব্যাচেলর আবাসন</span>
+            <span className="block text-[17px] font-bold leading-tight tracking-tight sm:text-xl">স্মার্ট ব্যাচেলর হোম</span>
+            <span className="hidden text-xs font-medium text-teal-100/90 sm:block">পরিচালিত ব্যাচেলর আবাসন · থাকা · ডাইনিং · ওয়াইফাই</span>
           </span>
         </button>
-        <div className="flex gap-2">
-          <button onClick={() => setView("portal")} className="min-h-[40px] rounded-lg bg-white/10 px-2.5 py-2 text-[13px] font-semibold hover:bg-white/20 sm:px-3 sm:text-sm">
-            বর্ডার পোর্টাল
+        <div className="flex shrink-0 gap-2">
+          <button onClick={() => setView("portal")} className="glass inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold transition hover:bg-white/25 active:scale-[0.97] sm:px-4 sm:text-sm">
+            <UserRound size={16} /> <span className="hidden xs:inline sm:inline">বর্ডার পোর্টাল</span><span className="sm:hidden">পোর্টাল</span>
           </button>
-          <button onClick={() => setView("editor")} className="min-h-[40px] rounded-lg bg-white px-2.5 py-2 text-[13px] font-bold text-[#0b3b4f] hover:bg-teal-50 sm:px-3 sm:text-sm">
-            এডিটর লগইন
+          <button onClick={() => setView("editor")} className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-[13px] font-bold text-[#0a4152] shadow-md transition hover:bg-teal-50 active:scale-[0.97] sm:px-4 sm:text-sm">
+            <KeyRound size={16} /> এডিটর লগইন
           </button>
         </div>
       </div>
@@ -612,100 +691,162 @@ export default function Page() {
   ) : null;
 
   const toastEl = toast ? (
-    <div className="no-print fixed bottom-5 left-1/2 z-[60] w-[92%] max-w-md -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-3 text-center font-medium text-white shadow-xl">
-      {toast}
+    <div className="animate-toast no-print fixed bottom-5 left-1/2 z-[60] flex w-[92%] max-w-md -translate-x-1/2 items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] px-5 py-3.5 text-center font-bold text-white shadow-2xl ring-1 ring-white/25">
+      <CheckCircle2 size={19} className="shrink-0 text-emerald-300" /> {toast}
     </div>
   ) : null;
 
   // ---------- Public landing ----------
   if (view === "home") {
     const facilities = [
-      { icon: BedDouble, title: "থাকার ব্যবস্থা", text: "পরিষ্কার ও আরামদায়ক ফ্ল্যাট ও রুম, একক ও শেয়ার — দুই ধরনের ব্যবস্থাই রয়েছে।" },
-      { icon: UtensilsCrossed, title: "ডাইনিং ব্যবস্থা", text: "প্রতিদিনের খাবারের ব্যবস্থা, মিল অনুযায়ী স্বচ্ছ হিসাব।" },
-      { icon: Wifi, title: "হাই-স্পিড ওয়াইফাই", text: "পড়াশোনা ও কাজের জন্য দ্রুতগতির ইন্টারনেট সংযোগ।" },
-      { icon: ShieldCheck, title: "নিরাপত্তা ও পরিচ্ছন্নতা", text: "নিরাপদ পরিবেশ ও নিয়মিত পরিচ্ছন্নতা বজায় রাখা হয়।" },
+      { icon: BedDouble, title: "থাকার ব্যবস্থা", text: "পরিষ্কার ও আরামদায়ক ফ্ল্যাট ও রুম — একক ও শেয়ার, দুই ধরনের ব্যবস্থাই রয়েছে।", tile: "from-teal-500 to-emerald-600", glow: "bg-emerald-400/25" },
+      { icon: UtensilsCrossed, title: "ডাইনিং ব্যবস্থা", text: "প্রতিদিনের খাবারের ব্যবস্থা, মিল অনুযায়ী সম্পূর্ণ স্বচ্ছ হিসাব।", tile: "from-amber-500 to-orange-600", glow: "bg-orange-400/25" },
+      { icon: Wifi, title: "হাই-স্পিড ওয়াইফাই", text: "পড়াশোনা ও কাজের জন্য দ্রুতগতির ইন্টারনেট সংযোগ।", tile: "from-sky-500 to-blue-600", glow: "bg-sky-400/25" },
+      { icon: ShieldCheck, title: "নিরাপত্তা ও পরিচ্ছন্নতা", text: "নিরাপদ পরিবেশ ও নিয়মিত পরিচ্ছন্নতা বজায় রাখা হয়।", tile: "from-violet-500 to-purple-600", glow: "bg-violet-400/25" },
     ];
     return (
       <div className="min-h-screen">
         {header}{storageBanner}
         <main className="mx-auto max-w-6xl px-4 pb-16">
-          <section className="py-10 text-center sm:py-14">
-            <h1 className="text-3xl font-bold text-[#10243e] sm:text-4xl">স্মার্ট ব্যাচেলর হোমে স্বাগতম</h1>
-            <p className="mx-auto mt-3 max-w-2xl text-slate-600">
-              থাকা, খাওয়া আর ওয়াইফাই — সব সুবিধা এক ঠিকানায়। মাসিক হিসাব সম্পূর্ণ স্বচ্ছ,
-              প্রত্যেক বর্ডার নিজের হিসাব নিজেই দেখতে পারেন।
-            </p>
-            <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <button className={btnPrimary} onClick={() => setView("portal")}>
-                <UserRound size={18} /> বর্ডার পোর্টাল
-              </button>
-              <button className={btnGhost} onClick={() => setView("editor")}>
-                <KeyRound size={18} /> এডিটর লগইন
-              </button>
+          {/* Hero */}
+          <section className="animate-rise relative mt-5 overflow-hidden rounded-[30px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-11 text-center text-white shadow-[0_28px_60px_-24px_rgba(6,60,60,0.65)] sm:px-10 sm:py-16">
+            <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
+            <span aria-hidden className="animate-float pointer-events-none absolute -left-14 -top-14 h-52 w-52 rounded-full bg-teal-300/25 blur-3xl" />
+            <span aria-hidden className="animate-float pointer-events-none absolute -bottom-20 -right-10 h-64 w-64 rounded-full bg-amber-400/30 blur-3xl" />
+            <span aria-hidden className="pointer-events-none absolute right-[12%] top-8 hidden text-white/20 lg:block"><Home size={120} strokeWidth={0.7} /></span>
+            <div className="relative">
+              <span className="glass inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-bold text-teal-50">
+                <Sparkles size={15} className="text-amber-300" /> পরিচালিত ব্যাচেলর আবাসন
+              </span>
+              <h1 className="mx-auto mt-5 max-w-2xl text-4xl font-bold leading-[1.15] tracking-tight sm:text-5xl">
+                স্মার্ট ব্যাচেলর হোমে <span className="bg-gradient-to-r from-amber-300 to-orange-300 bg-clip-text text-transparent">স্বাগতম</span>
+              </h1>
+              <p className="mx-auto mt-4 max-w-2xl text-[17px] leading-relaxed text-teal-50/95">
+                থাকা, খাওয়া আর ওয়াইফাই — সব সুবিধা এক ঠিকানায়। মাসিক হিসাব সম্পূর্ণ স্বচ্ছ,
+                প্রত্যেক বর্ডার নিজের হিসাব নিজেই দেখতে পারেন।
+              </p>
+              <div className="mt-8 flex flex-wrap justify-center gap-3">
+                <button className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-7 py-3 text-[16px] font-bold text-white shadow-xl shadow-orange-600/35 transition hover:brightness-110 active:scale-[0.98]" onClick={() => setView("portal")}>
+                  <UserRound size={19} /> বর্ডার পোর্টাল <ArrowRight size={17} />
+                </button>
+                <button className="glass inline-flex min-h-[52px] items-center gap-2 rounded-2xl px-7 py-3 text-[16px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => setView("editor")}>
+                  <KeyRound size={19} /> এডিটর লগইন
+                </button>
+              </div>
+              <div className="mx-auto mt-9 grid max-w-lg grid-cols-3 gap-2.5 text-center sm:gap-3">
+                {[
+                  { icon: BedDouble, label: "থাকা" },
+                  { icon: UtensilsCrossed, label: "ডাইনিং" },
+                  { icon: Wifi, label: "ওয়াইফাই" },
+                ].map((x) => (
+                  <span key={x.label} className="glass flex items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-sm font-bold">
+                    <x.icon size={16} className="text-amber-300" /> {x.label}
+                  </span>
+                ))}
+              </div>
             </div>
           </section>
 
-          <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Facilities */}
+          <section className="stagger mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {facilities.map((f) => (
-              <div key={f.title} className={cardCls}>
-                <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-800">
-                  <f.icon size={22} />
+              <div key={f.title} className="card-lift relative overflow-hidden rounded-3xl border border-white/70 bg-white/95 p-6 shadow-[0_14px_40px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]">
+                <span aria-hidden className={`pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full ${f.glow} blur-2xl`} />
+                <span className={`relative mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br ${f.tile} text-white shadow-lg`}>
+                  <f.icon size={27} />
                 </span>
-                <h2 className="font-bold text-slate-900">{f.title}</h2>
-                <p className="mt-1 text-sm text-slate-600">{f.text}</p>
+                <h2 className="relative text-lg font-bold text-slate-900">{f.title}</h2>
+                <p className="relative mt-1.5 leading-relaxed text-slate-600">{f.text}</p>
               </div>
             ))}
           </section>
 
-          <section className={`${cardCls} mt-6`}>
-            <h2 className="mb-3 flex items-center gap-2 text-lg font-bold text-slate-900">
-              <BedDouble size={20} className="text-teal-800" /> খালি সিট
-            </h2>
-            {state.settings.vacancyInfo ? (
-              <p className="whitespace-pre-wrap text-slate-700">{state.settings.vacancyInfo}</p>
-            ) : (
-              <p className="text-slate-600">
-                খালি সিট আছে কিনা জানতে নিচের নম্বরে যোগাযোগ করুন।
-              </p>
-            )}
-          </section>
+          {/* Vacancy + contact */}
+          <section className="mt-6 grid gap-4 lg:grid-cols-2">
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-500 via-orange-500 to-rose-500 p-6 text-white shadow-[0_20px_48px_-20px_rgba(234,88,12,0.65)] sm:p-7">
+              <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+              <span aria-hidden className="pointer-events-none absolute -bottom-14 -right-8 text-white/15"><BedDouble size={150} strokeWidth={0.8} /></span>
+              <div className="relative">
+                <h2 className="flex items-center gap-2.5 text-xl font-bold">
+                  <span className="glass flex h-10 w-10 items-center justify-center rounded-xl"><BedDouble size={20} /></span>
+                  খালি সিট
+                </h2>
+                {state.settings.vacancyInfo ? (
+                  <p className="mt-3 whitespace-pre-wrap text-[16px] leading-relaxed text-white/95">{state.settings.vacancyInfo}</p>
+                ) : (
+                  <p className="mt-3 text-[16px] leading-relaxed text-white/95">
+                    খালি সিট আছে কিনা জানতে যোগাযোগ করুন — আসন সীমিত, আগে যোগাযোগ করলেই ভালো।
+                  </p>
+                )}
+                {(state.settings.phone || state.settings.whatsapp) && (
+                  <div className="mt-5 flex flex-wrap gap-2.5">
+                    {state.settings.phone && (
+                      <a href={`tel:${state.settings.phone}`} className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-white px-5 py-2.5 font-bold text-orange-600 shadow-md transition hover:bg-orange-50 active:scale-[0.98]">
+                        <Phone size={17} /> কল করুন
+                      </a>
+                    )}
+                    {state.settings.whatsapp && (
+                      <a href={waLink(state.settings.whatsapp)} target="_blank" rel="noreferrer" className="glass inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 py-2.5 font-bold text-white transition hover:bg-white/25 active:scale-[0.98]">
+                        <MessageCircle size={17} /> WhatsApp
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
 
-          <section className={`${cardCls} mt-6`}>
-            <h2 className="mb-3 text-lg font-bold text-slate-900">যোগাযোগ</h2>
-            <div className="space-y-2 text-slate-700">
-              {state.settings.address && (
-                <p className="flex items-center gap-2"><MapPin size={18} className="text-teal-800" /> {state.settings.address}</p>
-              )}
-              {state.settings.phone && (
-                <p className="flex items-center gap-2"><Phone size={18} className="text-teal-800" />
-                  <a className="font-semibold text-teal-900" href={`tel:${state.settings.phone}`}>{state.settings.phone}</a></p>
-              )}
-              {state.settings.whatsapp && (
-                <p className="flex items-center gap-2"><MessageCircle size={18} className="text-teal-800" />
-                  <a className="font-semibold text-teal-900" target="_blank" rel="noreferrer"
-                     href={waLink(state.settings.whatsapp)}>
-                    WhatsApp: {state.settings.whatsapp}</a></p>
-              )}
-              {!state.settings.address && !state.settings.phone && !state.settings.whatsapp && (
-                <p className="text-slate-600">যোগাযোগের তথ্য শীঘ্রই যোগ করা হবে।</p>
-              )}
+            <div className={`${cardCls} card-lift`}>
+              <h2 className="mb-4 flex items-center gap-2.5 text-xl font-bold text-slate-900">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-emerald-600 text-white shadow-md shadow-emerald-600/30">
+                  <MapPin size={20} />
+                </span>
+                যোগাযোগ
+              </h2>
+              <div className="space-y-3">
+                {state.settings.address && (
+                  <p className="flex items-start gap-3 rounded-2xl bg-teal-50/80 px-4 py-3 font-medium text-slate-800">
+                    <MapPin size={19} className="mt-0.5 shrink-0 text-teal-700" /> {state.settings.address}
+                  </p>
+                )}
+                {state.settings.phone && (
+                  <a href={`tel:${state.settings.phone}`} className="flex items-center gap-3 rounded-2xl bg-sky-50 px-4 py-3 font-bold text-sky-900 transition hover:bg-sky-100">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow"><Phone size={17} /></span>
+                    {state.settings.phone}
+                    <ChevronRight size={17} className="ml-auto text-sky-400" />
+                  </a>
+                )}
+                {state.settings.whatsapp && (
+                  <a href={waLink(state.settings.whatsapp)} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 font-bold text-emerald-900 transition hover:bg-emerald-100">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow"><MessageCircle size={17} /></span>
+                    WhatsApp: {state.settings.whatsapp}
+                    <ChevronRight size={17} className="ml-auto text-emerald-400" />
+                  </a>
+                )}
+                {!state.settings.address && !state.settings.phone && !state.settings.whatsapp && (
+                  <p className="rounded-2xl bg-slate-50 px-4 py-3 text-slate-600">যোগাযোগের তথ্য শীঘ্রই যোগ করা হবে।</p>
+                )}
+              </div>
             </div>
           </section>
         </main>
-        <footer className="border-t border-slate-200 py-6 pb-24 text-center text-sm text-slate-500 sm:pb-6">
-          স্মার্ট ব্যাচেলর হোম
+        <footer className="no-print bg-gradient-to-r from-[#07263d] via-[#0a4152] to-[#0c6e5f] py-8 pb-28 text-center text-white sm:pb-8">
+          <p className="flex items-center justify-center gap-2 text-lg font-bold">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 shadow"><Building2 size={17} /></span>
+            স্মার্ট ব্যাচেলর হোম
+          </p>
+          <p className="mt-1 text-sm text-teal-100/85">পরিচালিত ব্যাচেলর আবাসন · থাকা · ডাইনিং · ওয়াইফাই</p>
         </footer>
         {(state.settings.phone || state.settings.whatsapp) && (
-          <div className="no-print fixed inset-x-0 bottom-0 z-40 flex gap-2 border-t border-slate-200 bg-white/95 p-3 backdrop-blur sm:hidden">
+          <div className="no-print fixed inset-x-0 bottom-0 z-40 flex gap-2.5 border-t border-white/60 bg-white/90 p-3 shadow-[0_-10px_30px_-14px_rgba(8,47,73,0.4)] backdrop-blur sm:hidden">
             {state.settings.phone && (
               <a href={`tel:${state.settings.phone}`}
-                 className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-lg bg-teal-800 font-bold text-white">
+                 className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-teal-700 to-emerald-600 font-bold text-white shadow-lg shadow-emerald-700/30">
                 <Phone size={18} /> কল করুন
               </a>
             )}
             {state.settings.whatsapp && (
               <a href={waLink(state.settings.whatsapp)} target="_blank" rel="noreferrer"
-                 className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-600 font-bold text-white">
+                 className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-green-600 font-bold text-white shadow-lg shadow-emerald-600/30">
                 <MessageCircle size={18} /> WhatsApp
               </a>
             )}
@@ -750,19 +891,40 @@ export default function Page() {
 
   // ---------- Editor ----------
   if (!actor) {
+    const actorStyles: Record<Actor, { tile: string; ring: string; note: string }> = {
+      "Super Admin": { tile: "from-amber-500 to-orange-600", ring: "hover:border-amber-400 hover:bg-amber-50/70", note: "সব ক্ষমতা — PIN, মুছে ফেলা, আনলক" },
+      "Editor 1": { tile: "from-teal-500 to-emerald-600", ring: "hover:border-teal-400 hover:bg-teal-50/70", note: "বর্ডার, হিসাব ও আদায় ব্যবস্থাপনা" },
+      "Editor 2": { tile: "from-sky-500 to-blue-600", ring: "hover:border-sky-400 hover:bg-sky-50/70", note: "বর্ডার, হিসাব ও আদায় ব্যবস্থাপনা" },
+    };
     return (
       <div className="min-h-screen">
         {header}{storageBanner}
-        <main className="mx-auto max-w-md px-4 py-12">
-          <div className={cardCls}>
-            <h1 className="mb-1 text-xl font-bold text-slate-900">এডিটর লগইন</h1>
-            <p className="mb-5 text-sm text-slate-600">আপনার ভূমিকা বেছে নিন। কে কী বদলালেন, তা হিসাবের খাতায় লেখা থাকবে।</p>
-            <div className="space-y-3">
+        <main className="mx-auto max-w-md px-4 py-10 sm:py-14">
+          <div className="animate-rise overflow-hidden rounded-[28px] border border-white/70 bg-white/95 shadow-[0_24px_56px_-22px_rgba(8,47,73,0.45)] ring-1 ring-slate-900/[0.04]">
+            <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-6 py-7 text-center text-white">
+              <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
+              <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-amber-400/30 blur-3xl" />
+              <span className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
+                <KeyRound size={30} />
+              </span>
+              <h1 className="relative mt-4 text-2xl font-bold">এডিটর লগইন</h1>
+              <p className="relative mt-1 text-sm leading-relaxed text-teal-50/95">
+                আপনার ভূমিকা বেছে নিন। কে কী বদলালেন, তা পরিবর্তনের খাতায় লেখা থাকবে।
+              </p>
+            </div>
+            <div className="stagger space-y-3 p-5 sm:p-6">
               {ACTORS.map((a) => (
-                <button key={a} className="flex w-full items-center justify-between rounded-xl border border-slate-200 px-4 py-3.5 text-left font-semibold text-slate-800 transition hover:border-teal-700 hover:bg-teal-50"
+                <button key={a}
+                  className={`group flex w-full items-center gap-3.5 rounded-2xl border-2 border-slate-100 bg-slate-50/60 px-4 py-3.5 text-left transition active:scale-[0.99] ${actorStyles[a].ring}`}
                   onClick={() => { setActor(a); setTab("overview"); }}>
-                  {a}
-                  <ShieldCheck size={20} className="text-teal-800" />
+                  <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${actorStyles[a].tile} text-white shadow-lg`}>
+                    {a === "Super Admin" ? <Crown size={23} /> : <ShieldCheck size={23} />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[17px] font-bold text-slate-900">{a}</span>
+                    <span className="block truncate text-[13px] font-medium text-slate-500">{actorStyles[a].note}</span>
+                  </span>
+                  <ChevronRight size={19} className="shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-teal-700" />
                 </button>
               ))}
             </div>
@@ -786,22 +948,39 @@ export default function Page() {
   return (
     <div className="min-h-screen">
       {header}{storageBanner}
-      <div className="no-print border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-2.5">
-          <p className="text-sm text-slate-600">লগইন করেছেন: <b className="text-slate-900">{actor}</b></p>
-          <button className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-900"
+      <div className="no-print sticky top-[68px] z-30 border-b border-white/60 bg-white/85 shadow-[0_10px_30px_-18px_rgba(8,47,73,0.45)] backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pt-3">
+          <p className="flex items-center gap-2 text-sm text-slate-600">
+            <span className={`flex h-8 w-8 items-center justify-center rounded-xl text-white shadow ${actor === "Super Admin" ? "bg-gradient-to-br from-amber-500 to-orange-600" : "bg-gradient-to-br from-teal-500 to-emerald-600"}`}>
+              {actor === "Super Admin" ? <Crown size={16} /> : <ShieldCheck size={16} />}
+            </span>
+            <span>লগইন করেছেন: <b className="text-slate-900">{actor}</b></span>
+          </p>
+          <button className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-bold text-slate-600 shadow-sm transition hover:border-red-200 hover:text-red-700 active:scale-[0.97]"
             onClick={() => { setActor(null); setView("home"); }}>
-            <LogOut size={16} /> লগআউট
+            <LogOut size={15} /> লগআউট
           </button>
         </div>
-        <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2">
-          {tabs.map((t) => (
-            <button key={t.id} onClick={() => setTab(t.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                tab === t.id ? "bg-teal-800 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
-              <t.icon size={16} /> {t.label}
-            </button>
-          ))}
+        <nav className="mx-auto flex max-w-6xl gap-1.5 overflow-x-auto px-4 py-3" aria-label="অ্যাডমিন মেনু">
+          {tabs.map((t) => {
+            const badge = t.id === "tickets"
+              ? state.tickets.filter((x) => x.status === "pending").length
+              : t.id === "overview" ? activeBoarders.length : 0;
+            return (
+              <button key={t.id} onClick={() => setTab(t.id)}
+                className={`relative inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold transition active:scale-[0.97] ${
+                  tab === t.id
+                    ? "bg-gradient-to-r from-teal-700 to-emerald-600 text-white shadow-lg shadow-emerald-700/30"
+                    : "text-slate-600 hover:bg-teal-50 hover:text-teal-900"}`}>
+                <t.icon size={16} /> {t.label}
+                {badge > 0 && (
+                  <span className={`rounded-full px-1.5 py-px text-[11px] font-bold leading-4 ${tab === t.id ? "bg-white/25 text-white" : t.id === "tickets" ? "bg-red-100 text-red-700" : "bg-teal-100 text-teal-800"}`}>
+                    {bnNum(badge)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
       </div>
 
@@ -872,22 +1051,29 @@ export default function Page() {
           />
         )}
         {tab === "audit" && (
-          <div className={cardCls}>
-            <h2 className="mb-4 text-lg font-bold text-slate-900">পরিবর্তনের খাতা</h2>
+          <div className="animate-rise space-y-5">
+            <PageTitle icon={ScrollText} title="পরিবর্তনের খাতা" chip="from-violet-500 to-purple-600"
+              sub="কে কখন কী বদলালেন — সবকিছুর রেকর্ড এখানে থাকে।" />
             {state.audit.length === 0 ? (
-              <p className="text-slate-600">এখনো কোনো পরিবর্তন হয়নি।</p>
+              <EmptyState icon={ScrollText} title="এখনো কোনো পরিবর্তন হয়নি"
+                text="বর্ডার যোগ, আদায় বা সেটিংস বদলালেই এখানে রেকর্ড জমা হবে।" />
             ) : (
-              <ul className="divide-y divide-slate-100">
-                {state.audit.map((a) => (
-                  <li key={a.id} className="py-3">
-                    <p className="font-medium text-slate-900">{a.summary}</p>
-                    <p className="text-sm text-slate-500">
-                      {a.actor} · {fmtDateTime(a.at)}
-                      {(a.oldValue || a.newValue) && <> · {a.oldValue || "—"} → {a.newValue || "—"}</>}
-                    </p>
-                  </li>
-                ))}
-              </ul>
+              <div className={cardCls}>
+                <ul className="relative space-y-1">
+                  {state.audit.map((a) => (
+                    <li key={a.id} className="flex gap-3.5 rounded-2xl px-3 py-3 transition hover:bg-violet-50/60">
+                      <Avatar name={a.actor} size="sm" />
+                      <div className="min-w-0">
+                        <p className="font-bold leading-snug text-slate-900">{a.summary}</p>
+                        <p className="mt-0.5 text-sm text-slate-500">
+                          <span className="font-semibold text-violet-700">{a.actor}</span> · {fmtDateTime(a.at)}
+                          {(a.oldValue || a.newValue) && <> · {a.oldValue || "—"} → {a.newValue || "—"}</>}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         )}
@@ -1017,37 +1203,63 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
         .reduce((sum: number, e: BillingEntry) => sum + Math.max(dueOf(e), 0), 0)
     : 0;
 
+  const totalPaidMonth = month
+    ? state.payments.filter((p: Payment) => p.monthId === month.id)
+        .reduce((sum: number, p: Payment) => sum + p.amount, 0)
+    : 0;
+  const dueCount = month
+    ? state.entries.filter((e: BillingEntry) => e.monthId === month.id && dueOf(e) > 0).length
+    : 0;
+  const flatCount = new Set(state.boarders.filter((b: Boarder) => b.status === "active")
+    .map((b: Boarder) => b.flatNumber).filter(Boolean)).size;
+
   const dueBadge = (e?: BillingEntry) => {
     if (!e) return <span className="text-slate-400">—</span>;
     const due = dueOf(e);
     return (
-      <span className={`rounded-full px-2.5 py-1 text-sm font-bold ${due > 0 ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>
-        {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
+      <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-sm font-bold ring-1 ${
+        due > 0 ? "bg-red-50 text-red-700 ring-red-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}`}>
+        {due > 0 && <AlertTriangle size={13} />}
+        {due < 0 ? `অগ্রিম ${money(due)}` : due === 0 ? "পরিশোধিত" : money(due)}
       </span>
     );
   };
 
   return (
-    <div className="space-y-5">
+    <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">বর্ডার তালিকা</h1>
-          <p className="text-slate-600">
-            মোট বর্ডার <b className="text-slate-900">{bnNum(activeCount)} জন</b>
-            {month && <> · {monthLabel(month.year, month.month)}-এর হিসাব · মোট বকেয়া <b className="text-red-700">{money(totalDue)}</b></>}
-          </p>
-          <p className="text-sm text-slate-500">ফ্ল্যাট নম্বর → রুম (A/B/C) → নাম অনুযায়ী সিরিয়ালি সাজানো। নামে চাপ দিলে বিস্তারিত হিসাব খুলবে।</p>
-        </div>
-        <button className={btnPrimary} onClick={onAddBoarder}><Plus size={18} /> বর্ডার যোগ করুন</button>
+        <PageTitle icon={Users} title="বর্ডার তালিকা"
+          sub={<>{month ? <>{monthLabel(month.year, month.month)}-এর হিসাব · </> : null}ফ্ল্যাট নম্বর → রুম (A/B/C) → নাম অনুযায়ী সিরিয়ালি সাজানো। বর্ডারে চাপ দিলে বিস্তারিত হিসাব খুলবে।</>} />
+        <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}>
+          <Plus size={20} /> বর্ডার যোগ করুন
+        </button>
+      </div>
+
+      <div className="stagger grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard icon={Users} label="মোট বর্ডার" value={`${bnNum(activeCount)} জন`}
+          sub={`${bnNum(flatCount)}টি ফ্ল্যাটে আছেন`}
+          tile="from-teal-500 to-emerald-600 shadow-emerald-600/35" glow="bg-emerald-300/30" />
+        <StatCard icon={AlertTriangle} label="মোট বকেয়া" value={money(totalDue)}
+          sub={dueCount > 0 ? `${bnNum(dueCount)} জনের বকেয়া আছে` : "কারো বকেয়া নেই"}
+          tile="from-rose-500 to-red-600 shadow-red-500/35" glow="bg-rose-300/30" />
+        <StatCard icon={HandCoins} label="এ মাসে আদায়" value={money(totalPaidMonth)}
+          sub={month ? monthLabel(month.year, month.month) : ""}
+          tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
+        <StatCard icon={Building2} label="ফ্ল্যাট" value={`${bnNum(flatCount)}টি`}
+          sub="বর্ডার যোগ করলেই সাজিয়ে যাবে"
+          tile="from-sky-500 to-blue-600 shadow-blue-500/35" glow="bg-sky-300/30" />
       </div>
 
       {backupStale && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4">
-          <p className="font-medium text-amber-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 shadow-[0_12px_32px_-18px_rgba(217,119,6,0.55)] sm:p-5">
+          <p className="flex items-start gap-2.5 font-medium text-amber-900">
+            <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-600" />
+            <span>
             {lastBackupAt
               ? `শেষ ব্যাকআপ নিয়েছেন ${fmtDate(lastBackupAt.slice(0, 10))}।`
               : "এখনো কোনো ব্যাকআপ নেওয়া হয়নি।"}{" "}
             তথ্য এই ব্রাউজারেই থাকে — ব্রাউজার মুছে গেলে হিসাব হারিয়ে যাবে।
+            </span>
           </p>
           <button className={btnPrimary} onClick={() => goTab("settings")}>
             <Download size={16} /> ব্যাকআপ নিন
@@ -1055,64 +1267,103 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
         </div>
       )}
 
-      {!setupDone && (
-        <div className={cardCls}>
-          <h2 className="mb-1 font-bold text-slate-900">প্রথম সেটআপ — ধাপে ধাপে</h2>
-          <p className="mb-3 text-sm text-slate-600">এই ক্রমে বসালে সব ঠিকমতো কাজ করবে।</p>
-          <ol className="space-y-2">
-            {setupSteps.map((step, i) => (
-              <li key={step.label} className="flex items-center gap-3">
-                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
-                  step.done ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>
-                  {step.done ? "✓" : bnNum(i + 1)}
+      {!setupDone && (() => {
+        const doneCount = setupSteps.filter((x) => x.done).length;
+        const stepIcons = [Phone, KeyRound, UserRound, ClipboardList];
+        const stepTiles = [
+          "from-sky-500 to-blue-600", "from-violet-500 to-purple-600",
+          "from-amber-500 to-orange-600", "from-teal-500 to-emerald-600",
+        ];
+        return (
+          <div className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-5 text-white shadow-[0_24px_52px_-22px_rgba(6,60,60,0.65)] sm:p-7">
+            <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+            <span aria-hidden className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-amber-400/25 blur-3xl" />
+            <div className="relative">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-xl font-bold sm:text-2xl">
+                    <Sparkles size={22} className="text-amber-300" /> প্রথম সেটআপ — ধাপে ধাপে
+                  </h2>
+                  <p className="mt-1 text-teal-50/90">এই ক্রমে বসালে সব ঠিকমতো কাজ করবে।</p>
+                </div>
+                <span className="glass rounded-full px-3.5 py-1.5 text-sm font-bold">
+                  {bnNum(doneCount)}/{bnNum(setupSteps.length)} ধাপ শেষ
                 </span>
-                <span className={`flex-1 ${step.done ? "text-slate-400 line-through" : "font-medium text-slate-800"}`}>
-                  {step.label}
-                </span>
-                {!step.done && (
-                  <button className="min-h-[40px] shrink-0 rounded-lg border border-teal-800 px-3 py-1.5 text-sm font-bold text-teal-900"
-                    onClick={step.go}>করুন</button>
-                )}
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
+              </div>
+              <div className="mt-4 h-2.5 overflow-hidden rounded-full bg-white/20">
+                <div className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-400 transition-all duration-700"
+                  style={{ width: `${(doneCount / setupSteps.length) * 100}%` }} />
+              </div>
+              <ol className="stagger mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {setupSteps.map((step, i) => {
+                  const StepIcon = stepIcons[i];
+                  return (
+                    <li key={step.label}
+                      className={`relative rounded-3xl p-4 ring-1 transition ${
+                        step.done
+                          ? "bg-emerald-400/15 ring-emerald-300/40"
+                          : "bg-white/[0.97] text-slate-900 shadow-lg ring-white/60"}`}>
+                      <div className="flex items-center justify-between">
+                        <span className={`flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-lg ${
+                          step.done ? "bg-gradient-to-br from-emerald-400 to-green-600" : `bg-gradient-to-br ${stepTiles[i]}`}`}>
+                          {step.done ? <Check size={21} /> : <StepIcon size={21} />}
+                        </span>
+                        <span className={`text-sm font-bold ${step.done ? "text-emerald-200" : "text-slate-400"}`}>
+                          ধাপ {bnNum(i + 1)}
+                        </span>
+                      </div>
+                      <p className={`mt-3 min-h-[48px] font-bold leading-snug ${step.done ? "text-emerald-50 line-through decoration-emerald-300/70" : "text-slate-900"}`}>
+                        {step.label}
+                      </p>
+                      {step.done ? (
+                        <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-400/25 px-2.5 py-1 text-[13px] font-bold text-emerald-100">
+                          <BadgeCheck size={14} /> হয়ে গেছে
+                        </span>
+                      ) : (
+                        <button className="mt-2 inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 px-4 py-2 font-bold text-white shadow-md shadow-emerald-700/25 transition hover:brightness-110 active:scale-[0.98]"
+                          onClick={step.go}>
+                          করুন <ArrowRight size={15} />
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          </div>
+        );
+      })()}
 
       {all.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="min-w-[220px] flex-1">
-            <input className={inputCls} value={search} onChange={(e) => setSearch(e.target.value)}
+        <div className="flex flex-wrap items-center gap-3 rounded-3xl border border-white/70 bg-white/95 p-3.5 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]">
+          <div className="relative min-w-[220px] flex-1">
+            <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input className={`${inputCls} pl-11`} value={search} onChange={(e) => setSearch(e.target.value)}
               placeholder="নাম, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="বর্ডার খুঁজুন" />
           </div>
-          <label className="flex min-h-[44px] items-center gap-2 font-medium text-slate-700">
-            <input type="checkbox" className="h-5 w-5 accent-teal-800" checked={dueOnly}
-              onChange={(e) => setDueOnly(e.target.checked)} />
-            শুধু বকেয়া আছে যাঁদের
-          </label>
+          <button onClick={() => setDueOnly(!dueOnly)} aria-pressed={dueOnly}
+            className={`inline-flex min-h-[46px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition active:scale-[0.97] ${
+              dueOnly ? "bg-gradient-to-r from-rose-500 to-red-600 text-white shadow-lg shadow-red-500/30"
+                      : "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-red-300 hover:text-red-700"}`}>
+            <AlertTriangle size={16} /> শুধু বকেয়া
+          </button>
           <button className={btnGhost} onClick={() => setShowLeft(!showLeft)}>
             {showLeft ? "শুধু বর্তমান বর্ডার" : "চলে যাওয়া বর্ডারও দেখান"}
           </button>
-          <span className="text-sm text-slate-500">{bnNum(list.length)} জন দেখাচ্ছে</span>
+          <span className="rounded-full bg-teal-50 px-3 py-1.5 text-sm font-bold text-teal-900">{bnNum(list.length)} জন দেখাচ্ছে</span>
         </div>
       )}
 
       {all.length === 0 ? (
-        <div className={`${cardCls} py-12 text-center`}>
-          <Users size={40} className="mx-auto text-teal-800" />
-          <h2 className="mt-3 text-lg font-bold text-slate-900">এখনো কোনো বর্ডার যোগ করা হয়নি</h2>
-          <p className="mx-auto mt-1 max-w-md text-slate-600">
-            শুধু বর্ডার যোগ করুন — ফ্ল্যাট নম্বর আর রুম (A/B/C) বসালেই
-            এই তালিকায় সিরিয়ালি সাজিয়ে যাবে। হিসাব শূন্য থেকে শুরু হবে।
-          </p>
-          <button className={`${btnPrimary} mt-5`} onClick={onAddBoarder}>
-            <Plus size={18} /> বর্ডার যোগ করুন
+        <EmptyState icon={Users} title="এখনো কোনো বর্ডার যোগ করা হয়নি"
+          text="শুধু বর্ডার যোগ করুন — ফ্ল্যাট নম্বর আর রুম (A/B/C) বসালেই এই তালিকায় সিরিয়ালি সাজিয়ে যাবে। হিসাব শূন্য থেকে শুরু হবে।">
+          <button className={`${btnAccent} mt-6 min-h-[52px] px-7 text-[16px]`} onClick={onAddBoarder}>
+            <Plus size={19} /> বর্ডার যোগ করুন
           </button>
-        </div>
+        </EmptyState>
       ) : list.length === 0 ? (
-        <div className={`${cardCls} py-10 text-center`}>
-          <p className="text-slate-600">খোঁজার সঙ্গে মিলে এমন কেউ নেই।</p>
-        </div>
+        <EmptyState icon={Search} title="খোঁজার সঙ্গে মিলে এমন কেউ নেই"
+          text="নাম, মোবাইল বা ফ্ল্যাট নম্বর বদলে আবার খুঁজে দেখুন।" />
       ) : (
         <>
           {/* Mobile: one card per boarder, বকেয়া সবসময় চোখে পড়ে */}
@@ -1121,26 +1372,41 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
               const e = entryOf(b.id);
               return (
                 <button key={b.id} onClick={() => onOpenBoarder(b)}
-                  className={`${cardCls} w-full text-left transition hover:border-teal-700`}>
+                  className="card-lift w-full rounded-3xl border border-white/70 bg-white/95 p-4 text-left shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] transition active:scale-[0.99]">
                   <div className="flex items-start gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b3b4f] font-bold text-white">
-                      {bnNum(i + 1)}
+                    <span className="relative shrink-0">
+                      <Avatar name={b.name} />
+                      <span className="absolute -bottom-1.5 -right-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b] px-1 text-[12px] font-bold text-white ring-2 ring-white">
+                        {bnNum(i + 1)}
+                      </span>
                     </span>
                     <span className="min-w-0 flex-1">
-                      <b className="text-slate-900">{b.name}</b>
-                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{b.code}</span>
-                      {b.status === "left" && <span className="ml-1.5 text-xs font-semibold text-slate-500">চলে গেছেন</span>}
-                      <span className="block text-sm text-slate-500">
-                        ফ্ল্যাট {b.flatNumber} · রুম {b.roomName}
-                        {floorOf(b.flatNumber) > 0 && ` (${floorLabel(floorOf(b.flatNumber))})`}
-                        {b.mobile && ` · ${b.mobile}`}
+                      <b className="text-[17px] text-slate-900">{b.name}</b>
+                      <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
+                      {b.status === "left" && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">চলে গেছেন</span>}
+                      <span className="mt-1.5 flex flex-wrap gap-1.5">
+                        <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[13px] font-bold text-white">ফ্ল্যাট {b.flatNumber}</span>
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-bold text-amber-900 ring-1 ring-amber-200">রুম {b.roomName}</span>
+                        {floorOf(b.flatNumber) > 0 && (
+                          <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[13px] font-bold text-sky-800 ring-1 ring-sky-100">{floorLabel(floorOf(b.flatNumber))}</span>
+                        )}
                       </span>
+                      {b.mobile && <span className="mt-1 block text-sm font-medium text-slate-500">{b.mobile}</span>}
                     </span>
                     {dueBadge(e)}
                   </div>
-                  <span className="mt-2 block text-sm text-slate-600">
-                    ভাড়া {money(e ? e.runningRent : b.rent)}
-                    {e && <> · ওয়াইফাই {money(e.wifiBill)} · ডাইনিং {money(diningOf(e))} · আদায় {money(paidOf(e))}</>}
+                  <span className="mt-3 grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-50 px-2 py-2.5 text-center">
+                    {[
+                      ["ভাড়া", money(e ? e.runningRent : b.rent)],
+                      ["ওয়াইফাই", e ? money(e.wifiBill) : "—"],
+                      ["ডাইনিং", e ? money(diningOf(e)) : "—"],
+                      ["আদায়", e ? money(paidOf(e)) : "—"],
+                    ].map(([k, v]) => (
+                      <span key={k} className="min-w-0">
+                        <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-400">{k}</span>
+                        <span className="block truncate text-[13px] font-bold text-slate-800">{v}</span>
+                      </span>
+                    ))}
                   </span>
                 </button>
               );
@@ -1148,12 +1414,12 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
           </div>
 
           {/* Desktop: serial table */}
-          <div className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
+          <div className={`hidden md:block ${tableWrapCls}`}>
             <table className="w-full min-w-[980px] border-collapse text-[15px]">
               <thead>
-                <tr className="bg-[#0b3b4f] text-left text-white">
+                <tr className={theadCls}>
                   {["ক্রমিক নং", "নাম", "ফ্ল্যাট নম্বর", "রুম", "রানিং মাস (ভাড়া)", "ওয়াইফাই বিল", "ডাইনিং চার্জ", "আদায়", "বর্তমান বকেয়া"].map((h) => (
-                    <th key={h} className="px-3 py-3 font-semibold">{h}</th>
+                    <th key={h} className="whitespace-nowrap px-3.5 py-3.5 font-bold">{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -1162,16 +1428,30 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
                   const e = entryOf(b.id);
                   return (
                     <tr key={b.id} onClick={() => onOpenBoarder(b)}
-                      className="cursor-pointer border-t border-slate-100 align-top hover:bg-teal-50/60">
-                      <td className="px-3 py-3 font-bold text-slate-900">{bnNum(i + 1)}</td>
-                      <td className="px-3 py-3">
-                        <b className="text-slate-900">{b.name}</b>
-                        <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{b.code}</span>
-                        {b.status === "left" && <span className="ml-1.5 text-xs font-semibold text-slate-500">চলে গেছেন</span>}
-                        {b.mobile && <span className="block text-sm text-slate-500">{b.mobile}</span>}
+                      className={`cursor-pointer border-t border-slate-100 align-middle transition hover:bg-teal-50/70 ${i % 2 === 1 ? "bg-slate-50/60" : ""}`}>
+                      <td className="px-3.5 py-3">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b] font-bold text-white shadow-md shadow-teal-900/20">
+                          {bnNum(i + 1)}
+                        </span>
                       </td>
-                      <td className="px-3 py-3 font-semibold">{b.flatNumber}</td>
-                      <td className="px-3 py-3 font-semibold">{b.roomName}</td>
+                      <td className="px-3.5 py-3">
+                        <span className="flex items-center gap-3">
+                          <Avatar name={b.name} size="sm" />
+                          <span className="min-w-0">
+                            <b className="text-slate-900">{b.name}</b>
+                            <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
+                            {b.status === "left" && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">চলে গেছেন</span>}
+                            {b.mobile && <span className="block text-sm font-medium text-slate-500">{b.mobile}</span>}
+                          </span>
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-3">
+                        <span className="rounded-lg bg-teal-700 px-2.5 py-1 font-bold text-white">{b.flatNumber}</span>
+                        {floorOf(b.flatNumber) > 0 && <span className="block pt-1 text-xs font-semibold text-slate-500">{floorLabel(floorOf(b.flatNumber))}</span>}
+                      </td>
+                      <td className="px-3.5 py-3">
+                        <span className="rounded-lg bg-amber-100 px-2.5 py-1 font-bold text-amber-900 ring-1 ring-amber-200">{b.roomName}</span>
+                      </td>
                       <td className="px-3 py-3">{money(e ? e.runningRent : b.rent)}</td>
                       <td className="px-3 py-3">{e ? money(e.wifiBill) : "—"}</td>
                       <td className="px-3 py-3">{e ? money(diningOf(e)) : "—"}</td>
@@ -1215,14 +1495,21 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
   return (
     <Modal title={`${b.name} — বিস্তারিত`} onClose={onClose} wide>
       <div className="space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-slate-600">
-              {b.code} · ফ্ল্যাট {b.flatNumber} · রুম {b.roomName}
-              {floorOf(b.flatNumber) > 0 && ` (${floorLabel(floorOf(b.flatNumber))})`}
-              {b.status === "left" && " · চলে গেছেন"}
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-5 text-white shadow-lg">
+          <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+          <span aria-hidden className="pointer-events-none absolute -right-12 -top-16 h-44 w-44 rounded-full bg-amber-400/25 blur-3xl" />
+          <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <Avatar name={b.name} size="lg" />
+            <div>
+            <p className="flex flex-wrap items-center gap-1.5">
+              <span className="glass rounded-full px-2.5 py-0.5 text-[13px] font-bold">{b.code}</span>
+              <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[13px] font-bold text-amber-950">ফ্ল্যাট {b.flatNumber}</span>
+              <span className="glass rounded-full px-2.5 py-0.5 text-[13px] font-bold">রুম {b.roomName}</span>
+              {floorOf(b.flatNumber) > 0 && <span className="glass rounded-full px-2.5 py-0.5 text-[13px] font-bold">{floorLabel(floorOf(b.flatNumber))}</span>}
+              {b.status === "left" && <span className="rounded-full bg-white/25 px-2.5 py-0.5 text-[13px] font-bold">চলে গেছেন</span>}
             </p>
-            <p className="mt-1 text-sm text-slate-600">
+            <p className="mt-2.5 text-sm leading-relaxed text-teal-50/95">
               {b.mobile && <>মোবাইল: {b.mobile}<br /></>}
               {b.emergency && <>জরুরি যোগাযোগ: {b.emergency}<br /></>}
               যোগদান: {fmtDate(b.joinDate)}
@@ -1232,14 +1519,16 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
               {b.dining && " · ডাইনিং"}
               {b.deposit > 0 && ` · জামানত ${money(b.deposit)}`}
             </p>
-            {b.remarks && <p className="mt-1 text-sm text-slate-500">মন্তব্য: {b.remarks}</p>}
+            {b.remarks && <p className="mt-1 text-sm text-teal-100/85">মন্তব্য: {b.remarks}</p>}
+            </div>
           </div>
-          <div className="text-right">
-            <p className="text-sm text-slate-500">{currentDue < 0 ? "অগ্রিম আছে" : "বর্তমান বকেয়া"}</p>
-            <p className={`text-2xl font-bold ${currentDue > 0 ? "text-red-700" : "text-emerald-700"}`}>
+          <div className="glass rounded-2xl px-4 py-3 text-right">
+            <p className="text-[13px] font-bold uppercase tracking-wide text-teal-100/90">{currentDue < 0 ? "অগ্রিম আছে" : "বর্তমান বকেয়া"}</p>
+            <p className={`text-[28px] font-bold leading-tight ${currentDue > 0 ? "text-rose-300" : "text-emerald-300"}`}>
               {money(currentDue)}
             </p>
-            <p className="text-sm text-slate-500">মোট পরিশোধ {money(totalPaid)}</p>
+            <p className="text-sm font-medium text-teal-50/90">মোট পরিশোধ {money(totalPaid)}</p>
+          </div>
           </div>
         </div>
 
@@ -1267,14 +1556,17 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
         </div>
 
         <div>
-          <h3 className="mb-2 font-bold text-slate-900">মাসে মাসে সম্পূর্ণ হিসাব</h3>
+          <h3 className="mb-2.5 flex items-center gap-2 text-lg font-bold text-slate-900">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow"><ClipboardList size={16} /></span>
+            মাসে মাসে সম্পূর্ণ হিসাব
+          </h3>
           {myEntries.length === 0 ? (
             <p className="text-slate-600">এখনো কোনো মাসের হিসাব তৈরি হয়নি।</p>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <div className={tableWrapCls}>
               <table className="w-full min-w-[760px] border-collapse text-[15px]">
                 <thead>
-                  <tr className="bg-[#0b3b4f] text-left text-white">
+                  <tr className={theadCls}>
                     {["মাস", "পূর্বের বকেয়া", "রানিং মাস", "ওয়াইফাই", "ডাইনিং", "আদায়", "বর্তমান বকেয়া", "স্বাক্ষর"].map((h) => (
                       <th key={h} className="px-3 py-2.5 font-semibold">{h}</th>
                     ))}
@@ -1313,8 +1605,9 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
         </div>
 
         <div>
-          <h3 className="mb-2 flex items-center gap-2 font-bold text-slate-900">
-            <Receipt size={18} className="text-teal-800" /> আদায়ের ইতিহাস
+          <h3 className="mb-2.5 flex items-center gap-2 text-lg font-bold text-slate-900">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><Receipt size={16} /></span>
+            আদায়ের ইতিহাস
           </h3>
           {myPayments.length === 0 ? (
             <p className="text-slate-600">এখনো কোনো আদায়ের রেকর্ড নেই।</p>
@@ -1334,8 +1627,8 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
                     <span className="flex items-center gap-3">
                       <b className="text-emerald-700">{money(p.amount)}</b>
                       <button onClick={() => onReceipt(p)}
-                        className="min-h-[40px] rounded-lg border border-teal-800 px-3 py-1.5 text-sm font-bold text-teal-900">
-                        রশিদ {p.receiptNo}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-1.5 text-sm font-bold text-teal-900 transition hover:bg-teal-100 active:scale-[0.97]">
+                        <Receipt size={14} /> রশিদ {p.receiptNo}
                       </button>
                     </span>
                   </li>
@@ -1353,78 +1646,79 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
  *  Structure is derived from boarders; the only add action is বর্ডার যোগ করুন. */
 function FlatsView({ arrangement, onAddBoarder, onEditBoarder, goLedgerFlat }: any) {
   return (
-    <div className="space-y-6">
+    <div className="animate-rise space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">ফ্ল্যাট/রুম অনুযায়ী</h1>
-          <p className="text-slate-600">
-            বর্ডারের ফ্ল্যাট নম্বর ও রুম (A/B/C) অনুযায়ী নিজে থেকে সাজানো।
-            ফ্ল্যাট নম্বরের প্রথম সংখ্যা থেকেই তলা — যেমন 603 মানে ৬ষ্ঠ তলা।
-          </p>
-        </div>
-        <button className={btnPrimary} onClick={onAddBoarder}><Plus size={18} /> বর্ডার যোগ করুন</button>
+        <PageTitle icon={Building2} title="ফ্ল্যাট/রুম অনুযায়ী" chip="from-sky-500 to-blue-600"
+          sub="বর্ডারের ফ্ল্যাট নম্বর ও রুম (A/B/C) অনুযায়ী নিজে থেকে সাজানো। ফ্ল্যাট নম্বরের প্রথম সংখ্যা থেকেই তলা — যেমন 603 মানে ৬ষ্ঠ তলা।" />
+        <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}><Plus size={20} /> বর্ডার যোগ করুন</button>
       </div>
       {arrangement.length === 0 ? (
-        <div className={`${cardCls} py-12 text-center`}>
-          <Building2 size={40} className="mx-auto text-teal-800" />
-          <h2 className="mt-3 text-lg font-bold text-slate-900">এখনো কোনো বর্ডার নেই</h2>
-          <p className="mx-auto mt-1 max-w-md text-slate-600">
-            বর্ডার যোগ করার সময় ফ্ল্যাট নম্বর ও রুম বসালেই এখানে তলা → ফ্ল্যাট → রুম
-            অনুযায়ী সাজিয়ে দেখা যাবে।
-          </p>
-          <button className={`${btnPrimary} mt-5`} onClick={onAddBoarder}>
-            <Plus size={18} /> বর্ডার যোগ করুন
+        <EmptyState icon={Building2} title="এখনো কোনো বর্ডার নেই"
+          text="বর্ডার যোগ করার সময় ফ্ল্যাট নম্বর ও রুম বসালেই এখানে তলা → ফ্ল্যাট → রুম অনুযায়ী সাজিয়ে দেখা যাবে।">
+          <button className={`${btnAccent} mt-6 min-h-[52px] px-7 text-[16px]`} onClick={onAddBoarder}>
+            <Plus size={19} /> বর্ডার যোগ করুন
           </button>
-        </div>
+        </EmptyState>
       ) : (
         arrangement.map((floorGroup: any) => (
           <section key={floorGroup.floor}>
-            <h2 className="mb-3 text-lg font-bold text-slate-900">
-              {floorGroup.floor > 0 ? floorLabel(floorGroup.floor) : "তলা জানা নেই"}
-              <span className="ml-2 text-sm font-medium text-slate-500">{bnNum(floorGroup.count)} জন বর্ডার</span>
+            <h2 className="mb-3.5 flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] px-4 py-2 text-lg font-bold text-white shadow-lg shadow-teal-900/25">
+                <Layers size={18} className="text-amber-300" />
+                {floorGroup.floor > 0 ? floorLabel(floorGroup.floor) : "তলা জানা নেই"}
+              </span>
+              <span className="rounded-full bg-white px-3 py-1.5 text-sm font-bold text-slate-600 shadow-sm ring-1 ring-slate-900/[0.05]">{bnNum(floorGroup.count)} জন বর্ডার</span>
+              <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-teal-600/40 to-transparent" />
             </h2>
-            <div className="grid gap-3 lg:grid-cols-2">
+            <div className="stagger grid gap-4 lg:grid-cols-2">
               {floorGroup.flats.map((flat: any) => (
-                <div key={flat.flatNumber} className={cardCls}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded-lg bg-[#0b3b4f] px-3 py-1 text-lg font-bold text-white">
+                <div key={flat.flatNumber} className="card-lift overflow-hidden rounded-3xl border border-white/70 bg-white/95 shadow-[0_14px_40px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04]">
+                  <div className="relative flex flex-wrap items-center justify-between gap-2 overflow-hidden bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] px-5 py-3.5 text-white">
+                    <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+                    <span className="relative inline-flex items-center gap-2 text-lg font-bold">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 shadow ring-1 ring-white/30">
+                        <Home size={18} />
+                      </span>
                       ফ্ল্যাট {flat.flatNumber}
                     </span>
-                    <button className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    <button className="glass relative inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold transition hover:bg-white/25 active:scale-[0.97]"
                       onClick={() => goLedgerFlat(flat.flatNumber)}>
                       <ClipboardList size={15} /> এই ফ্ল্যাটের হিসাব
                     </button>
                   </div>
+                  <div className="p-5 pt-4">
                   <div className="mt-4 space-y-4">
                     {flat.rooms.map((room: any) => (
-                      <div key={room.roomName}>
-                        <h3 className="mb-2 font-bold text-slate-900">
-                          রুম {room.roomName}
-                          <span className="ml-2 text-sm font-medium text-slate-500">
+                      <div key={room.roomName} className="rounded-2xl bg-gradient-to-br from-amber-50/90 to-teal-50/60 p-3.5 ring-1 ring-amber-100">
+                        <h3 className="mb-2 flex items-center gap-2 font-bold text-slate-900">
+                          <span className="rounded-lg bg-amber-400 px-2.5 py-0.5 text-amber-950 shadow-sm">রুম {room.roomName}</span>
+                          <span className="text-sm font-semibold text-slate-500">
                             {bnNum(room.boarders.length)} জন
                           </span>
                         </h3>
-                        <ul className="divide-y divide-slate-100">
+                        <ul className="divide-y divide-white/80">
                           {room.boarders.map((b: Boarder) => (
-                            <li key={b.id} className="flex flex-wrap items-center gap-2 py-2">
-                              <span className="min-w-[140px] flex-1">
+                            <li key={b.id} className="flex flex-wrap items-center gap-2.5 py-2.5">
+                              <Avatar name={b.name} size="sm" />
+                              <span className="min-w-[130px] flex-1">
                                 <b className="text-slate-900">{b.name}</b>
-                                <span className="block text-sm text-slate-500">
+                                <span className="block text-sm font-medium text-slate-500">
                                   {b.code}{b.mobile && ` · ${b.mobile}`}
                                 </span>
                               </span>
-                              <span className="rounded-full bg-teal-50 px-2.5 py-1 text-sm font-bold text-teal-900">
+                              <span className="rounded-full bg-teal-700 px-3 py-1 text-sm font-bold text-white shadow-sm">
                                 ভাড়া {money(b.rent)}
                               </span>
-                              <button className="min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700"
+                              <button className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 shadow-sm transition hover:border-teal-300 hover:text-teal-800 active:scale-[0.97]"
                                 onClick={() => onEditBoarder(b)}>
-                                বদলান
+                                <Pencil size={14} /> বদলান
                               </button>
                             </li>
                           ))}
                         </ul>
                       </div>
                     ))}
+                  </div>
                   </div>
                 </div>
               ))}
@@ -1466,7 +1760,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
       min={field === "previousDue" ? undefined : 0}
       step={field === "mealCount" ? 1 : "any"}
       aria-label={field}
-      className="min-h-[40px] w-24 rounded-md border border-slate-200 px-2 py-1.5 text-right outline-none focus:border-teal-700 disabled:bg-slate-50"
+      className="min-h-[42px] w-24 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1.5 text-right font-semibold outline-none transition focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:bg-slate-100 disabled:text-slate-500"
       defaultValue={entry[field]} disabled={month.locked}
       key={`${entry.id}-${field}-${entry[field]}`}
       onBlur={(e) => {
@@ -1489,25 +1783,41 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
   );
 
   return (
-    <div className="space-y-5">
+    <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">মাসিক হিসাব</h1>
-          <p className="text-slate-600">
-            {monthLabel(month.year, month.month)}
-            {month.locked && <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-800">লক করা</span>}
-            {month.dueDate && <> · জমার শেষ তারিখ {fmtDate(month.dueDate)}</>}
-          </p>
-        </div>
+        <PageTitle icon={ClipboardList} title="মাসিক হিসাব" chip="from-amber-500 to-orange-600"
+          sub={<>
+            <b className="text-slate-800">{monthLabel(month.year, month.month)}</b>
+            {month.locked && <span className="ml-2 rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-800 ring-1 ring-red-200">লক করা</span>}
+            {month.dueDate && <> · জমার শেষ তারিখ <b className="text-red-700">{fmtDate(month.dueDate)}</b></>}
+          </>} />
         <div className="flex flex-wrap gap-2">
           <button className={btnPrimary} onClick={onDownload}><Download size={17} /> ডাউনলোড</button>
-          <button className={btnPrimary} onClick={onShare}><Share2 size={17} /> শেয়ার করুন</button>
+          <button className={btnAccent} onClick={onShare}><Share2 size={17} /> শেয়ার করুন</button>
           <button className={btnGhost} onClick={onCSV}><FileText size={17} /> Excel/CSV</button>
           <button className={btnGhost} onClick={onDownload}><Printer size={17} /> প্রিন্ট</button>
         </div>
       </div>
 
+      <div className="stagger grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard icon={Wallet} label="মোট ধার্য" value={money(totals.previous + totals.running + totals.wifi + totals.dining)}
+          sub="পূর্বের বকেয়াসহ" tile="from-sky-500 to-blue-600 shadow-blue-500/35" glow="bg-sky-300/30" />
+        <StatCard icon={HandCoins} label="মোট আদায়" value={money(totals.paid)}
+          sub={monthLabel(month.year, month.month)} tile="from-emerald-500 to-green-600 shadow-emerald-500/35" glow="bg-emerald-300/30" />
+        <StatCard icon={AlertTriangle} label={totals.due < 0 ? "মোট অগ্রিম" : "মোট বকেয়া"} value={money(totals.due)}
+          sub={totals.due > 0 ? "আদায় বাকি আছে" : "হিসাব পরিষ্কার"}
+          tile={totals.due > 0 ? "from-rose-500 to-red-600 shadow-red-500/35" : "from-teal-500 to-emerald-600 shadow-emerald-600/35"}
+          glow={totals.due > 0 ? "bg-rose-300/30" : "bg-emerald-300/30"} />
+        <StatCard icon={UtensilsCrossed} label="মোট মিল" value={`${bnNum(totals.meals)}টি`}
+          sub={`ডাইনিং চার্জ ${money(totals.dining)}`} tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
+      </div>
+
       <div className={cardCls}>
+        <h2 className="mb-4 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow"><SettingsIcon size={18} /></span>
+          মাসের সেটিংস
+          {month.locked && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-800 ring-1 ring-red-200">লক করা — বদলানো যাবে না</span>}
+        </h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="মাস বেছে নিন">
             <select className={inputCls} value={month.id} onChange={(e) => setMonthId(e.target.value)}>
@@ -1577,26 +1887,25 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
       </div>
 
       {rows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="min-w-[220px] flex-1">
-            <input className={inputCls} value={search} onChange={(e) => setSearch(e.target.value)}
+        <div className="flex flex-wrap items-center gap-3 rounded-3xl border border-white/70 bg-white/95 p-3.5 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]">
+          <div className="relative min-w-[220px] flex-1">
+            <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input className={`${inputCls} pl-11`} value={search} onChange={(e) => setSearch(e.target.value)}
               placeholder="নাম, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="হিসাব খুঁজুন" />
           </div>
-          <label className="flex min-h-[44px] items-center gap-2 font-medium text-slate-700">
-            <input type="checkbox" className="h-5 w-5 accent-teal-800" checked={dueOnly}
-              onChange={(e) => setDueOnly(e.target.checked)} />
-            শুধু বকেয়া আছে যাঁদের
-          </label>
-          <span className="text-sm text-slate-500">{bnNum(displayRows.length)} জন দেখাচ্ছে</span>
+          <button onClick={() => setDueOnly(!dueOnly)} aria-pressed={dueOnly}
+            className={`inline-flex min-h-[46px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition active:scale-[0.97] ${
+              dueOnly ? "bg-gradient-to-r from-rose-500 to-red-600 text-white shadow-lg shadow-red-500/30"
+                      : "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-red-300 hover:text-red-700"}`}>
+            <AlertTriangle size={16} /> শুধু বকেয়া
+          </button>
+          <span className="rounded-full bg-teal-50 px-3 py-1.5 text-sm font-bold text-teal-900">{bnNum(displayRows.length)} জন দেখাচ্ছে</span>
         </div>
       )}
 
       {rows.length === 0 ? (
-        <div className={`${cardCls} py-12 text-center`}>
-          <ClipboardList size={40} className="mx-auto text-teal-800" />
-          <h2 className="mt-3 text-lg font-bold text-slate-900">এই মাসে এখনো কোনো হিসাব নেই</h2>
-          <p className="mt-1 text-slate-600">বর্ডার যোগ করলেই তাদের হিসাব এখানে আসবে। সব অঙ্ক শূন্য থেকে শুরু হবে।</p>
-        </div>
+        <EmptyState icon={ClipboardList} title="এই মাসে এখনো কোনো হিসাব নেই"
+          text="বর্ডার যোগ করলেই তাদের হিসাব এখানে আসবে। সব অঙ্ক শূন্য থেকে শুরু হবে।" />
       ) : displayRows.length === 0 ? (
         <div className={`${cardCls} py-10 text-center`}>
           <p className="text-slate-600">খোঁজার সঙ্গে মিলে এমন কেউ নেই।</p>
@@ -1610,15 +1919,21 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
             const due = dueOf(e);
             const pays = paymentsOf(e);
             return (
-              <div key={e.id} className={cardCls}>
+              <div key={e.id} className="rounded-3xl border border-white/70 bg-white/95 p-4 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] sm:p-5">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <b className="text-slate-900">{b?.name || "—"}</b>
-                    <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{b?.code}</span>
-                    <p className="text-sm text-slate-500">ফ্ল্যাট {e.flatSnapshot} · রুম {e.roomSnapshot}</p>
+                  <div className="flex items-center gap-3">
+                    <Avatar name={b?.name || "?"} />
+                    <div>
+                      <b className="text-[17px] text-slate-900">{b?.name || "—"}</b>
+                      <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b?.code}</span>
+                      <p className="mt-1 flex gap-1.5">
+                        <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[13px] font-bold text-white">ফ্ল্যাট {e.flatSnapshot}</span>
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-bold text-amber-900 ring-1 ring-amber-200">রুম {e.roomSnapshot}</span>
+                      </p>
+                    </div>
                   </div>
-                  <span className={`rounded-full px-2.5 py-1 text-sm font-bold ${due > 0 ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>
-                    {due < 0 ? `অগ্রিম ${money(due)}` : `বকেয়া ${money(due)}`}
+                  <span className={`whitespace-nowrap rounded-full px-3 py-1 text-sm font-bold ring-1 ${due > 0 ? "bg-red-50 text-red-700 ring-red-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}`}>
+                    {due < 0 ? `অগ্রিম ${money(due)}` : due === 0 ? "পরিশোধিত" : `বকেয়া ${money(due)}`}
                   </span>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-3">
@@ -1627,8 +1942,9 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                   <Field label="ওয়াইফাই বিল">{numCell(e, "wifiBill")}</Field>
                   <Field label="মিল সংখ্যা">{numCell(e, "mealCount")}</Field>
                 </div>
-                <p className="mt-3 text-[15px] text-slate-700">
-                  ডাইনিং চার্জ <b>{money(diningOf(e))}</b> · আদায় <b>{money(paidOf(e))}</b>
+                <p className="mt-3 flex flex-wrap gap-2 text-[15px]">
+                  <span className="rounded-xl bg-orange-50 px-3 py-1.5 font-semibold text-orange-900 ring-1 ring-orange-100">ডাইনিং চার্জ <b>{money(diningOf(e))}</b></span>
+                  <span className="rounded-xl bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-900 ring-1 ring-emerald-100">আদায় <b>{money(paidOf(e))}</b></span>
                 </p>
                 {pays.map((pay: Payment) => (
                   <button key={pay.id} onClick={() => onReceipt(pay)}
@@ -1639,7 +1955,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                 <div className="mt-2 flex flex-wrap gap-2">
                   {!month.locked && (
                     <button onClick={() => onPayment(e)}
-                      className="min-h-[44px] flex-1 rounded-lg bg-teal-800 px-4 py-2.5 font-bold text-white">
+                      className="min-h-[48px] flex-1 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 px-4 py-2.5 font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:brightness-110 active:scale-[0.98]">
                       + আদায় নিন
                     </button>
                   )}
@@ -1653,17 +1969,21 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
               </div>
             );
           })}
-          <div className="rounded-2xl bg-teal-50 p-4 font-bold text-slate-900">
-            মোট আদায় {money(totals.paid)} · {totals.due < 0 ? `মোট অগ্রিম ${money(totals.due)}` : `মোট বকেয়া ${money(totals.due)}`}
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] p-5 font-bold text-white shadow-lg">
+            <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+            <span className="relative flex flex-wrap items-center justify-between gap-2">
+              <span>মোট আদায় <span className="text-emerald-300">{money(totals.paid)}</span></span>
+              <span>{totals.due < 0 ? <>মোট অগ্রিম <span className="text-emerald-300">{money(totals.due)}</span></> : <>মোট বকেয়া <span className="text-rose-300">{money(totals.due)}</span></>}</span>
+            </span>
           </div>
         </div>
 
-        <div className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
+        <div className={`hidden md:block ${tableWrapCls}`}>
           <table className="w-full min-w-[1180px] border-collapse text-[15px]">
             <thead>
-              <tr className="bg-[#0b3b4f] text-left text-white">
+              <tr className={theadCls}>
                 {["ক্রম", "নাম", "ফ্ল্যাট / রুম", "পূর্বের বকেয়া", "রানিং মাস", "ওয়াইফাই বিল", "মিল সংখ্যা", "ডাইনিং চার্জ", "আদায় পরিমাণ", "বর্তমান বকেয়া", "মন্তব্য", "স্বাক্ষর"].map((h) => (
-                  <th key={h} className="px-3 py-3 font-semibold">{h}</th>
+                  <th key={h} className="whitespace-nowrap px-3 py-3.5 font-bold">{h}</th>
                 ))}
               </tr>
             </thead>
@@ -1673,13 +1993,23 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                 const due = dueOf(e);
                 const pays = paymentsOf(e);
                 return (
-                  <tr key={e.id} className="border-t border-slate-100 align-top hover:bg-slate-50">
-                    <td className="px-3 py-2.5">{bnNum(i + 1)}</td>
-                    <td className="px-3 py-2.5">
-                      <b className="text-slate-900">{b?.name || "—"}</b>
-                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{b?.code}</span>
+                  <tr key={e.id} className={`border-t border-slate-100 align-top transition hover:bg-teal-50/60 ${i % 2 === 1 ? "bg-slate-50/60" : ""}`}>
+                    <td className="px-3 py-3">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b] text-sm font-bold text-white shadow">{bnNum(i + 1)}</span>
                     </td>
-                    <td className="px-3 py-2.5">ফ্ল্যাট {e.flatSnapshot}<br /><span className="text-sm text-slate-500">রুম {e.roomSnapshot}</span></td>
+                    <td className="px-3 py-3">
+                      <span className="flex items-center gap-2.5">
+                        <Avatar name={b?.name || "?"} size="sm" />
+                        <span>
+                          <b className="text-slate-900">{b?.name || "—"}</b>
+                          <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b?.code}</span>
+                        </span>
+                      </span>
+                    </td>
+                    <td className="px-3 py-3">
+                      <span className="rounded-md bg-teal-700 px-2 py-0.5 text-sm font-bold text-white">ফ্ল্যাট {e.flatSnapshot}</span>
+                      <span className="mt-1 block text-sm font-semibold text-slate-500">রুম {e.roomSnapshot}</span>
+                    </td>
                     <td className="px-3 py-2.5">{numCell(e, "previousDue")}</td>
                     <td className="px-3 py-2.5">{numCell(e, "runningRent")}</td>
                     <td className="px-3 py-2.5">{numCell(e, "wifiBill")}</td>
@@ -1695,7 +2025,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                       ))}
                       {!month.locked && (
                         <button onClick={() => onPayment(e)}
-                          className="mt-1 block rounded-md bg-teal-800 px-2 py-1 text-xs font-bold text-white">
+                          className="mt-1.5 block rounded-lg bg-gradient-to-r from-teal-700 to-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white shadow transition hover:brightness-110 active:scale-[0.97]">
                           + আদায়
                         </button>
                       )}
@@ -1729,7 +2059,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
               })}
             </tbody>
             <tfoot>
-              <tr className="border-t-2 border-slate-200 bg-teal-50 font-bold text-slate-900">
+              <tr className="border-t-2 border-teal-100 bg-gradient-to-r from-teal-50 to-emerald-50 font-bold text-slate-900">
                 <td className="px-3 py-3" colSpan={3}>মোট</td>
                 <td className="px-3 py-3">{money(totals.previous)}</td>
                 <td className="px-3 py-3">{money(totals.running)}</td>
@@ -1745,9 +2075,10 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
         </div>
         </>
       )}
-      <p className="text-sm text-slate-500">
-        হিসাবের নিয়ম: বর্তমান বকেয়া = পূর্বের বকেয়া + রানিং মাস + ওয়াইফাই বিল + ডাইনিং চার্জ − আদায় পরিমাণ।
-        ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট।
+      <p className="flex items-start gap-2 rounded-2xl bg-teal-50/80 px-4 py-3 text-sm font-medium text-teal-950 ring-1 ring-teal-100">
+        <TrendingUp size={17} className="mt-0.5 shrink-0 text-teal-700" />
+        <span>হিসাবের নিয়ম: বর্তমান বকেয়া = পূর্বের বকেয়া + রানিং মাস + ওয়াইফাই বিল + ডাইনিং চার্জ − আদায় পরিমাণ।
+        ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট।</span>
       </p>
     </div>
   );
@@ -1806,7 +2137,12 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           status: initial?.status || "active", remarks,
         });
       }}>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-3xl bg-gradient-to-br from-teal-50 to-emerald-50/60 p-4 ring-1 ring-teal-100 sm:p-5">
+          <h4 className="mb-3.5 flex items-center gap-2 font-bold text-teal-950">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow"><UserRound size={16} /></span>
+            ব্যক্তিগত তথ্য
+          </h4>
+          <div className="grid gap-4 sm:grid-cols-2">
           <Field label="নাম">
             <input className={inputCls} value={name} required onChange={(e) => setName(e.target.value)} />
           </Field>
@@ -1814,14 +2150,22 @@ function BoarderForm({ initial, state, onClose, onSave }: {
             <input className={inputCls} value={mobile} inputMode="tel" placeholder="01XXXXXXXXX"
               onChange={(e) => setMobile(e.target.value)} />
           </Field>
+          </div>
+        </div>
+        <div className="rounded-3xl bg-gradient-to-br from-sky-50 to-blue-50/60 p-4 ring-1 ring-sky-100 sm:p-5">
+          <h4 className="mb-3.5 flex items-center gap-2 font-bold text-sky-950">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow"><Building2 size={16} /></span>
+            থাকার তথ্য — ফ্ল্যাট ও রুম
+          </h4>
+          <div className="grid gap-4 sm:grid-cols-2">
           <Field label="ফ্ল্যাট নম্বর">
             <div className="flex items-center gap-3">
               <input className={inputCls} value={flatNumber} required placeholder="যেমন 603"
                 inputMode="numeric" list="known-flats"
                 onChange={(e) => setFlatNumber(e.target.value)} />
               {floor > 0 && (
-                <span className="shrink-0 rounded-lg bg-teal-50 px-3 py-2 font-bold text-teal-900">
-                  {floorLabel(floor)}
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] px-3.5 py-2.5 font-bold text-white shadow-md">
+                  <Layers size={15} className="text-amber-300" /> {floorLabel(floor)}
                 </span>
               )}
             </div>
@@ -1837,10 +2181,10 @@ function BoarderForm({ initial, state, onClose, onSave }: {
               {["A", "B", "C", "D"].map((r) => (
                 <button key={r} type="button"
                   onClick={() => setRoomName(r)}
-                  className={`min-h-[44px] flex-1 rounded-lg border font-bold transition ${
+                  className={`min-h-[48px] flex-1 rounded-xl border-2 text-[16px] font-bold transition active:scale-[0.97] ${
                     normalizeRoomName(roomName) === r
-                      ? "border-teal-800 bg-teal-800 text-white"
-                      : "border-slate-300 bg-white text-slate-700 hover:border-teal-700"}`}>
+                      ? "border-transparent bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-lg shadow-orange-500/35"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-amber-400 hover:text-amber-700"}`}>
                   {r}
                 </button>
               ))}
@@ -1853,6 +2197,14 @@ function BoarderForm({ initial, state, onClose, onSave }: {
               </span>
             )}
           </Field>
+          </div>
+        </div>
+        <div className="rounded-3xl bg-gradient-to-br from-amber-50 to-orange-50/60 p-4 ring-1 ring-amber-100 sm:p-5">
+          <h4 className="mb-3.5 flex items-center gap-2 font-bold text-amber-950">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><Wallet size={16} /></span>
+            ভাড়া ও সুবিধা
+          </h4>
+          <div className="grid gap-4 sm:grid-cols-2">
           <Field label="এই বর্ডারের মাসিক ভাড়া (টাকা)">
             <input className={inputCls} type="number" min="0" value={rent} onChange={(e) => setRent(e.target.value)} />
           </Field>
@@ -1865,22 +2217,27 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           <Field label="জামানত / অগ্রিম (টাকা)">
             <input className={inputCls} type="number" min="0" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
           </Field>
-          <div className="space-y-2 pt-2">
-            <label className="flex items-center gap-2.5 font-medium text-slate-700">
-              <input type="checkbox" className="h-5 w-5 accent-teal-800" checked={wifi} onChange={(e) => setWifi(e.target.checked)} />
-              ওয়াইফাই নেবেন
+          <div className="grid grid-cols-2 gap-3 self-end">
+            <label className={`flex min-h-[52px] cursor-pointer items-center gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 font-bold transition ${
+              wifi ? "border-sky-500 bg-sky-500 text-white shadow-lg shadow-sky-500/30" : "border-slate-200 bg-white text-slate-600"}`}>
+              <input type="checkbox" className="sr-only" checked={wifi} onChange={(e) => setWifi(e.target.checked)} />
+              <Wifi size={19} /> ওয়াইফাই {wifi && <Check size={16} className="ml-auto" />}
             </label>
-            <label className="flex items-center gap-2.5 font-medium text-slate-700">
-              <input type="checkbox" className="h-5 w-5 accent-teal-800" checked={dining} onChange={(e) => setDining(e.target.checked)} />
-              ডাইনিং নেবেন
+            <label className={`flex min-h-[52px] cursor-pointer items-center gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 font-bold transition ${
+              dining ? "border-orange-500 bg-orange-500 text-white shadow-lg shadow-orange-500/30" : "border-slate-200 bg-white text-slate-600"}`}>
+              <input type="checkbox" className="sr-only" checked={dining} onChange={(e) => setDining(e.target.checked)} />
+              <UtensilsCrossed size={19} /> ডাইনিং {dining && <Check size={16} className="ml-auto" />}
             </label>
+          </div>
           </div>
         </div>
         <Field label="মন্তব্য">
           <textarea className={inputCls} rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
         </Field>
-        <div className="flex gap-2">
-          <button type="submit" className={`${btnPrimary} flex-1`}>সংরক্ষণ করুন</button>
+        <div className="flex gap-2.5">
+          <button type="submit" className={`${btnAccent} min-h-[52px] flex-1 text-[16px]`}>
+            <CheckCircle2 size={19} /> সংরক্ষণ করুন
+          </button>
           <button type="button" className={btnGhost} onClick={onClose}>বাতিল</button>
         </div>
       </form>
@@ -1913,18 +2270,26 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
             !confirm("তারিখটি ভবিষ্যতের। ঠিক আছে তো?")) return;
         onSave(v, method, trxId.trim(), date);
       }}>
-        <p className="rounded-lg bg-teal-50 px-3 py-2 font-medium text-teal-900">
-          বর্তমান বকেয়া: {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
-        </p>
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-4 text-white shadow-lg">
+          <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+          <p className="relative flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 font-bold text-teal-50">
+              <Avatar name={boarder?.name || "?"} size="sm" /> বর্তমান বকেয়া
+            </span>
+            <span className={`text-2xl font-bold ${due > 0 ? "text-rose-300" : "text-emerald-300"}`}>
+              {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
+            </span>
+          </p>
+        </div>
         <Field label="আদায়ের পরিমাণ (টাকা)">
           <input className={inputCls} type="number" inputMode="numeric" min="1" required value={amount}
             onChange={(e) => setAmount(e.target.value)} />
         </Field>
         {due > 0 && (
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="min-h-[40px] rounded-lg border border-teal-800 px-3 py-1.5 text-sm font-bold text-teal-900"
+            <button type="button" className="min-h-[44px] rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-md shadow-emerald-700/25 transition hover:brightness-110 active:scale-[0.97]"
               onClick={() => setAmount(String(due))}>পুরো বকেয়া {money(due)}</button>
-            <button type="button" className="min-h-[40px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700"
+            <button type="button" className="min-h-[44px] rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-900 transition hover:bg-amber-100 active:scale-[0.97]"
               onClick={() => setAmount(String(Math.round(due / 2)))}>অর্ধেক {money(Math.round(due / 2))}</button>
           </div>
         )}
@@ -1945,8 +2310,10 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
             <input className={inputCls} value={trxId} onChange={(e) => setTrxId(e.target.value)} />
           </Field>
         )}
-        <div className="flex gap-2">
-          <button type="submit" className={`${btnPrimary} flex-1`}>আদায় সংরক্ষণ করুন</button>
+        <div className="flex gap-2.5">
+          <button type="submit" className={`${btnPrimary} min-h-[52px] flex-1 text-[16px]`}>
+            <HandCoins size={19} /> আদায় সংরক্ষণ করুন
+          </button>
           <button type="button" className={btnGhost} onClick={onClose}>বাতিল</button>
         </div>
       </form>
@@ -1966,7 +2333,7 @@ function SignatureForm({ entry, actor, boarder, onClose, onSave }: {
           <input className={inputCls} value={text} placeholder="নাম লিখুন"
             onChange={(e) => setText(e.target.value)} />
         </Field>
-        <div className="rounded-xl border border-dashed border-slate-300 px-4 py-5 text-center">
+        <div className="rounded-3xl border-2 border-dashed border-teal-300 bg-gradient-to-br from-teal-50/80 to-amber-50/60 px-4 py-6 text-center">
           {text ? (
             <>
               <span className="signature-font text-3xl text-slate-900">{text}</span>
@@ -2019,9 +2386,15 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
 
   return (
     <Modal title="টাকা প্রাপ্তির রশিদ" onClose={onClose}>
-      <div className="print-area rounded-xl border border-slate-200 p-5">
-        <h3 className="text-center text-xl font-bold text-slate-900">স্মার্ট ব্যাচেলর হোম</h3>
-        <p className="text-center text-slate-500">টাকা প্রাপ্তির রশিদ</p>
+      <div className="print-area overflow-hidden rounded-3xl border border-teal-100 bg-white shadow-[0_16px_40px_-20px_rgba(8,47,73,0.4)]">
+        <div className="bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] px-5 py-5 text-center text-white">
+          <span className="mx-auto mb-2 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow ring-2 ring-white/30">
+            <Building2 size={22} />
+          </span>
+          <h3 className="text-xl font-bold">স্মার্ট ব্যাচেলর হোম</h3>
+          <p className="text-sm font-medium text-teal-100/90">টাকা প্রাপ্তির রশিদ · {payment.receiptNo}</p>
+        </div>
+        <div className="p-5">
         <dl className="mt-4 space-y-2 text-[15px]">
           {[
             ["রশিদ নং", payment.receiptNo],
@@ -2033,9 +2406,9 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
             ["তারিখ", fmtDate(payment.date)],
             ["গ্রহণ করেছেন", payment.receivedBy],
           ].map(([k, v]) => (
-            <div key={k} className="flex justify-between gap-4 border-b border-dashed border-slate-200 pb-1.5">
-              <dt className="text-slate-500">{k}</dt>
-              <dd className="font-semibold text-slate-900">{v}</dd>
+            <div key={k} className={`flex justify-between gap-4 border-b border-dashed border-slate-200 pb-1.5 ${k === "পরিমাণ" ? "rounded-xl border-none bg-emerald-50 px-3 py-2.5" : ""}`}>
+              <dt className="font-medium text-slate-500">{k}</dt>
+              <dd className={k === "পরিমাণ" ? "text-xl font-bold text-emerald-700" : "font-bold text-slate-900"}>{v}</dd>
             </div>
           ))}
         </dl>
@@ -2045,6 +2418,7 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
             <span className="block text-xs text-slate-500">{entry.signerRole}</span>
           </p>
         )}
+        </div>
       </div>
       <div className="no-print mt-4 flex flex-wrap gap-2">
         <button className={`${btnPrimary} flex-1`} onClick={() => window.print()}>
@@ -2067,8 +2441,9 @@ function NoticesView({ state, actor, onAdd, onDelete }: any) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   return (
-    <div className="space-y-5">
-      <h1 className="text-2xl font-bold text-slate-900">নোটিশ বোর্ড</h1>
+    <div className="animate-rise space-y-5">
+      <PageTitle icon={Bell} title="নোটিশ বোর্ড" chip="from-amber-500 to-orange-600"
+        sub="নোটিশ প্রকাশ করলে বর্ডাররা পোর্টালে দেখতে পাবেন।" />
       <form className={cardCls} onSubmit={(e) => {
         e.preventDefault();
         if (!title.trim()) return;
@@ -2082,27 +2457,34 @@ function NoticesView({ state, actor, onAdd, onDelete }: any) {
           <Field label="বিস্তারিত">
             <textarea className={inputCls} rows={3} value={body} onChange={(e) => setBody(e.target.value)} />
           </Field>
-          <button type="submit" className={btnPrimary}><Bell size={16} /> নোটিশ প্রকাশ করুন</button>
+          <button type="submit" className={btnAccent}><Bell size={17} /> নোটিশ প্রকাশ করুন</button>
         </div>
       </form>
       {state.notices.length === 0 ? (
-        <p className="text-slate-600">এখনো কোনো নোটিশ প্রকাশ করা হয়নি।</p>
+        <EmptyState icon={Bell} title="এখনো কোনো নোটিশ প্রকাশ করা হয়নি"
+          text="ওপরে শিরোনাম লিখে প্রথম নোটিশটি প্রকাশ করুন।" />
       ) : (
-        <div className="space-y-3">
+        <div className="stagger space-y-3">
           {state.notices.map((n: any) => (
-            <div key={n.id} className={cardCls}>
+            <div key={n.id} className="card-lift relative overflow-hidden rounded-3xl border border-white/70 bg-white/95 p-5 pl-6 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]">
+              <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-amber-400 to-orange-600" />
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <b className="text-slate-900">{n.title}</b>
-                  <p className="text-sm text-slate-500">{n.createdBy} · {fmtDateTime(n.createdAt)}</p>
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-md shadow-orange-500/30">
+                    <Bell size={18} />
+                  </span>
+                  <div>
+                    <b className="text-[17px] text-slate-900">{n.title}</b>
+                    <p className="text-sm font-medium text-slate-500">{n.createdBy} · {fmtDateTime(n.createdAt)}</p>
+                  </div>
                 </div>
                 {actor === "Super Admin" && (
-                  <button className="text-red-700" aria-label="নোটিশ মুছুন" onClick={() => onDelete(n.id)}>
-                    <Trash2 size={18} />
+                  <button className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-red-600 transition hover:bg-red-50" aria-label="নোটিশ মুছুন" onClick={() => onDelete(n.id)}>
+                    <Trash2 size={17} />
                   </button>
                 )}
               </div>
-              {n.body && <p className="mt-2 whitespace-pre-wrap text-slate-700">{n.body}</p>}
+              {n.body && <p className="mt-3 whitespace-pre-wrap leading-relaxed text-slate-700">{n.body}</p>}
             </div>
           ))}
         </div>
@@ -2117,12 +2499,14 @@ const TICKET_STATUS: Record<Ticket["status"], string> = {
 
 function TicketsView({ state, boarderById, onUpdate }: any) {
   return (
-    <div className="space-y-5">
-      <h1 className="text-2xl font-bold text-slate-900">অভিযোগ ও অনুরোধ</h1>
+    <div className="animate-rise space-y-5">
+      <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
+        sub="বর্ডারদের পাঠানো অভিযোগ ও অনুরোধ এখানে আসবে।" />
       {state.tickets.length === 0 ? (
-        <p className="text-slate-600">এখনো কোনো অভিযোগ বা অনুরোধ আসেনি।</p>
+        <EmptyState icon={Wrench} title="এখনো কোনো অভিযোগ বা অনুরোধ আসেনি"
+          text="বর্ডার পোর্টাল থেকে কেউ পাঠালে এখানে দেখা যাবে।" />
       ) : (
-        <div className="space-y-3">
+        <div className="stagger space-y-3">
           {state.tickets.map((t: Ticket) => (
             <TicketCard key={t.id} ticket={t} boarder={boarderById(t.boarderId)} onUpdate={onUpdate} />
           ))}
@@ -2136,11 +2520,21 @@ function TicketCard({ ticket, boarder, onUpdate }: any) {
   const [status, setStatus] = useState<Ticket["status"]>(ticket.status);
   const [note, setNote] = useState(ticket.editorNote || "");
   return (
-    <div className={cardCls}>
+    <div className="card-lift relative overflow-hidden rounded-3xl border border-white/70 bg-white/95 p-5 pl-6 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04] sm:p-6 sm:pl-7">
+      <span aria-hidden className={`absolute inset-y-0 left-0 w-1.5 ${
+        ticket.status === "resolved" ? "bg-gradient-to-b from-emerald-400 to-green-600"
+        : ticket.status === "ongoing" ? "bg-gradient-to-b from-sky-400 to-blue-600"
+        : "bg-gradient-to-b from-amber-400 to-orange-600"}`} />
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <b className="text-slate-900">{boarder?.name || "বর্ডার"} <span className="font-medium text-slate-500">({boarder?.code}) · {ticket.locationSnapshot || "—"}</span></b>
-          <p className="text-sm text-slate-500">{ticket.category} · {fmtDateTime(ticket.createdAt)}</p>
+        <div className="flex items-center gap-3">
+          <Avatar name={boarder?.name || "বর্ডার"} size="sm" />
+          <div>
+            <b className="text-slate-900">{boarder?.name || "বর্ডার"} <span className="font-medium text-slate-500">({boarder?.code}) · {ticket.locationSnapshot || "—"}</span></b>
+            <p className="text-sm font-medium text-slate-500">
+              <span className="rounded-md bg-rose-50 px-1.5 py-0.5 font-bold text-rose-700 ring-1 ring-rose-100">{ticket.category}</span>
+              {" "}· {fmtDateTime(ticket.createdAt)}
+            </p>
+          </div>
         </div>
         <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${
           ticket.status === "resolved" ? "bg-emerald-100 text-emerald-800"
@@ -2201,11 +2595,16 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast 
   };
 
   return (
-    <div className="space-y-5">
-      <h1 className="text-2xl font-bold text-slate-900">সেটিংস</h1>
+    <div className="animate-rise space-y-5">
+      <PageTitle icon={SettingsIcon} title="সেটিংস" chip="from-violet-500 to-purple-600"
+        sub="যোগাযোগের তথ্য, বর্ডার পোর্টালের PIN আর ব্যাকআপ।" />
 
       <div className={cardCls}>
-        <h2 className="mb-4 font-bold text-slate-900">যোগাযোগের তথ্য</h2>
+        <h2 className="mb-4 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow"><MapPin size={18} /></span>
+          যোগাযোগের তথ্য
+          <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-bold text-teal-800 ring-1 ring-teal-100">পাবলিক পেজে দেখা যাবে</span>
+        </h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="ঠিকানা">
             <input className={inputCls} value={address} onChange={(e) => setAddress(e.target.value)} />
@@ -2231,7 +2630,13 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast 
       </div>
 
       <div className={cardCls}>
-        <h2 className="mb-1 font-bold text-slate-900">বর্ডার পোর্টালের PIN</h2>
+        <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow"><KeyRound size={18} /></span>
+          বর্ডার পোর্টালের PIN
+          {state.settings.pin
+            ? <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">চালু আছে</span>
+            : <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">সেট করা হয়নি</span>}
+        </h2>
         <p className="mb-4 text-sm text-slate-600">
           সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।
           {state.settings.pin ? " PIN সেট করা আছে।" : " এখনো PIN সেট করা হয়নি — সেট না করলে বর্ডাররা পোর্টালে ঢুকতে পারবেন না।"}
@@ -2255,25 +2660,32 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast 
         )}
       </div>
 
-      <div className={cardCls}>
-        <h2 className="mb-1 font-bold text-slate-900">ব্যাকআপ</h2>
-        <p className="mb-4 text-sm text-slate-600">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-5 text-white shadow-[0_20px_48px_-22px_rgba(6,60,60,0.65)] sm:p-6">
+        <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+        <span aria-hidden className="pointer-events-none absolute -right-14 -top-16 h-48 w-48 rounded-full bg-amber-400/25 blur-3xl" />
+        <div className="relative">
+        <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 shadow ring-1 ring-white/30"><Download size={18} /></span>
+          ব্যাকআপ
+        </h2>
+        <p className="mb-4 max-w-2xl text-sm leading-relaxed text-teal-50/95">
           সব তথ্য এই ব্রাউজারেই সংরক্ষিত থাকে। সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে
           নিরাপদ জায়গায় রাখুন (ফাইলে PIN-সহ সব তথ্য থাকে)। অন্য কম্পিউটার বা ব্রাউজারে নিতে ব্যাকআপ ফিরিয়ে আনুন।
         </p>
-        <div className="flex flex-wrap gap-2">
-          <button className={btnPrimary} onClick={exportBackup}>
-            <Download size={16} /> ব্যাকআপ ডাউনলোড করুন
+        <div className="flex flex-wrap gap-2.5">
+          <button className={btnAccent} onClick={exportBackup}>
+            <Download size={17} /> ব্যাকআপ ডাউনলোড করুন
           </button>
           {actor === "Super Admin" ? (
-            <button className={btnGhost} onClick={() => fileRef.current?.click()}>
+            <button className="glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => fileRef.current?.click()}>
               ব্যাকআপ ফিরিয়ে আনুন
             </button>
           ) : (
-            <span className="self-center text-sm text-slate-500">ব্যাকআপ ফিরিয়ে আনা শুধু Super Admin করতে পারবেন।</span>
+            <span className="self-center text-sm font-medium text-teal-100/90">ব্যাকআপ ফিরিয়ে আনা শুধু Super Admin করতে পারবেন।</span>
           )}
           <input ref={fileRef} type="file" accept="application/json" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) importBackup(f); e.target.value = ""; }} />
+        </div>
         </div>
       </div>
     </div>
@@ -2291,21 +2703,24 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
 
   if (!state.settings.pin) {
     return (
-      <div className={`${cardCls} py-10 text-center`}>
-        <KeyRound size={36} className="mx-auto text-teal-800" />
-        <h1 className="mt-3 text-xl font-bold text-slate-900">বর্ডার পোর্টাল</h1>
-        <p className="mx-auto mt-2 max-w-md text-slate-600">
-          পোর্টাল এখনো চালু হয়নি। অনুগ্রহ করে অফিসে যোগাযোগ করুন।
-        </p>
-      </div>
+      <EmptyState icon={KeyRound} title="বর্ডার পোর্টাল"
+        text="পোর্টাল এখনো চালু হয়নি। অনুগ্রহ করে অফিসে যোগাযোগ করুন।" />
     );
   }
 
   if (!me) {
     return (
-      <div className={`${cardCls} mx-auto max-w-md`}>
-        <h1 className="mb-1 text-xl font-bold text-slate-900">বর্ডার পোর্টাল</h1>
-        <p className="mb-5 text-sm text-slate-600">নিজের নাম বেছে PIN দিয়ে নিজের হিসাব দেখুন।</p>
+      <div className="animate-rise mx-auto max-w-md overflow-hidden rounded-[28px] border border-white/70 bg-white/95 shadow-[0_24px_56px_-22px_rgba(8,47,73,0.45)] ring-1 ring-slate-900/[0.04]">
+        <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-6 py-7 text-center text-white">
+          <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
+          <span aria-hidden className="pointer-events-none absolute -left-10 -top-14 h-40 w-40 rounded-full bg-amber-400/30 blur-3xl" />
+          <span className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
+            <UserRound size={30} />
+          </span>
+          <h1 className="relative mt-4 text-2xl font-bold">বর্ডার পোর্টাল</h1>
+          <p className="relative mt-1 text-sm text-teal-50/95">নিজের নাম বেছে PIN দিয়ে নিজের হিসাব দেখুন।</p>
+        </div>
+        <div className="p-5 sm:p-6">
         {active.length === 0 ? (
           <p className="text-slate-600">এখনো কোনো বর্ডার যোগ করা হয়নি।</p>
         ) : (
@@ -2338,9 +2753,12 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
               <input className={inputCls} type="password" inputMode="numeric" value={pin}
                 onChange={(e) => setPin(e.target.value)} />
             </Field>
-            <button type="submit" className={`${btnPrimary} w-full`}>আমার হিসাব দেখুন</button>
+            <button type="submit" className={`${btnAccent} min-h-[52px] w-full text-[16px]`}>
+              আমার হিসাব দেখুন <ArrowRight size={17} />
+            </button>
           </form>
         )}
+        </div>
       </div>
     );
   }
@@ -2361,29 +2779,38 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const myTickets = state.tickets.filter((t: Ticket) => t.boarderId === me.id);
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">{me.name}</h1>
-          <p className="text-slate-600">
-            {me.code}{me.flatNumber && ` · ফ্ল্যাট ${me.flatNumber} · রুম ${me.roomName}${myFloor > 0 ? ` (${floorLabel(myFloor)})` : ""}`}
-            {" "}· মাসিক ভাড়া {money(me.rent)}
-          </p>
+    <div className="animate-rise space-y-5">
+      <div className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-5 text-white shadow-[0_24px_52px_-22px_rgba(6,60,60,0.65)] sm:p-7">
+        <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+        <span aria-hidden className="animate-float pointer-events-none absolute -right-14 -top-20 h-56 w-56 rounded-full bg-amber-400/25 blur-3xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <Avatar name={me.name} size="lg" />
+            <div>
+              <p className="text-sm font-bold text-amber-300">আসসালামু আলাইকুম</p>
+              <h1 className="text-2xl font-bold leading-tight sm:text-3xl">{me.name}</h1>
+              <p className="mt-1.5 flex flex-wrap gap-1.5">
+                <span className="glass rounded-full px-2.5 py-0.5 text-[13px] font-bold">{me.code}</span>
+                {me.flatNumber && <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[13px] font-bold text-amber-950">ফ্ল্যাট {me.flatNumber}</span>}
+                {me.flatNumber && <span className="glass rounded-full px-2.5 py-0.5 text-[13px] font-bold">রুম {me.roomName}{myFloor > 0 ? ` · ${floorLabel(myFloor)}` : ""}</span>}
+                <span className="glass rounded-full px-2.5 py-0.5 text-[13px] font-bold">মাসিক ভাড়া {money(me.rent)}</span>
+              </p>
+            </div>
+          </div>
+          <button className="glass inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition hover:bg-white/25 active:scale-[0.97]" onClick={onLogout}>
+            <LogOut size={16} /> লগআউট
+          </button>
         </div>
-        <button className={btnGhost} onClick={onLogout}><LogOut size={16} /> লগআউট</button>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className={cardCls}>
-          <p className="text-sm text-slate-500">মোট পরিশোধ করেছেন</p>
-          <p className="mt-1 text-2xl font-bold text-emerald-700">{money(totalPaid)}</p>
-        </div>
-        <div className={cardCls}>
-          <p className="text-sm text-slate-500">{currentDue < 0 ? "আপনার অগ্রিম আছে" : "বর্তমান বকেয়া"}</p>
-          <p className={`mt-1 text-2xl font-bold ${currentDue > 0 ? "text-red-700" : "text-emerald-700"}`}>
-            {money(currentDue)}
-          </p>
-        </div>
+      <div className="stagger grid grid-cols-2 gap-3">
+        <StatCard icon={HandCoins} label="মোট পরিশোধ করেছেন" value={money(totalPaid)}
+          tile="from-emerald-500 to-green-600 shadow-emerald-500/35" glow="bg-emerald-300/30" />
+        <StatCard icon={currentDue > 0 ? AlertTriangle : BadgeCheck}
+          label={currentDue < 0 ? "আপনার অগ্রিম আছে" : "বর্তমান বকেয়া"} value={money(currentDue)}
+          sub={currentDue > 0 ? "জমা দেওয়ার অনুরোধ রইল" : "হিসাব পরিষ্কার আছে"}
+          tile={currentDue > 0 ? "from-rose-500 to-red-600 shadow-red-500/35" : "from-teal-500 to-emerald-600 shadow-emerald-600/35"}
+          glow={currentDue > 0 ? "bg-rose-300/30" : "bg-emerald-300/30"} />
       </div>
 
       {myEntries.length > 0 && (() => {
@@ -2392,7 +2819,8 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
         const due = dueOf(e);
         return (
           <div className={cardCls}>
-            <h2 className="mb-1 font-bold text-slate-900">
+            <h2 className="mb-2 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><CalendarDays size={18} /></span>
               এই মাসের হিসাব{m ? ` — ${monthLabel(m.year, m.month)}` : ""}
             </h2>
             {m?.dueDate && due > 0 && (
@@ -2434,14 +2862,17 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
       })()}
 
       <div className={cardCls}>
-        <h2 className="mb-3 font-bold text-slate-900">মাসে মাসে হিসাব</h2>
+        <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow"><ClipboardList size={18} /></span>
+          মাসে মাসে হিসাব
+        </h2>
         {myEntries.length === 0 ? (
           <p className="text-slate-600">এখনো কোনো মাসের হিসাব তৈরি হয়নি।</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className={tableWrapCls}>
             <table className="w-full min-w-[720px] border-collapse text-[15px]">
               <thead>
-                <tr className="bg-[#0b3b4f] text-left text-white">
+                <tr className={theadCls}>
                   {["মাস", "পূর্বের বকেয়া", "রানিং মাস", "ওয়াইফাই", "ডাইনিং", "আদায়", "বর্তমান বকেয়া", "স্বাক্ষর"].map((h) => (
                     <th key={h} className="px-3 py-2.5 font-semibold">{h}</th>
                   ))}
@@ -2477,8 +2908,9 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
       </div>
 
       <div className={cardCls}>
-        <h2 className="mb-3 flex items-center gap-2 font-bold text-slate-900">
-          <Receipt size={19} className="text-teal-800" /> আমার পরিশোধের তালিকা
+        <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow"><Receipt size={18} /></span>
+          আমার পরিশোধের তালিকা
         </h2>
         {myPayments.length === 0 ? (
           <p className="text-slate-600">এখনো কোনো পরিশোধের রেকর্ড নেই।</p>
@@ -2500,12 +2932,14 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
 
       {state.notices.length > 0 && (
         <div className={cardCls}>
-          <h2 className="mb-3 flex items-center gap-2 font-bold text-slate-900">
-            <Bell size={19} className="text-teal-800" /> নোটিশ
+          <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><Bell size={18} /></span>
+            নোটিশ
           </h2>
           <div className="space-y-3">
             {state.notices.map((n: any) => (
-              <div key={n.id} className="rounded-xl bg-teal-50 p-3.5">
+              <div key={n.id} className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 p-4 pl-5 ring-1 ring-amber-100">
+                <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-amber-400 to-orange-600" />
                 <b className="text-slate-900">{n.title}</b>
                 <p className="text-sm text-slate-500">{fmtDateTime(n.createdAt)}</p>
                 {n.body && <p className="mt-1 whitespace-pre-wrap text-slate-700">{n.body}</p>}
@@ -2516,8 +2950,9 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
       )}
 
       <div className={cardCls}>
-        <h2 className="mb-3 flex items-center gap-2 font-bold text-slate-900">
-          <Wrench size={19} className="text-teal-800" /> অভিযোগ / অনুরোধ
+        <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white shadow"><Wrench size={18} /></span>
+          অভিযোগ / অনুরোধ
         </h2>
         <form className="space-y-4" onSubmit={(e) => {
           e.preventDefault();
@@ -2537,7 +2972,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             <textarea className={inputCls} rows={3} value={description} required
               onChange={(e) => setDescription(e.target.value)} />
           </Field>
-          <button type="submit" className={btnPrimary}>পাঠান</button>
+          <button type="submit" className={btnAccent}>পাঠান <ArrowRight size={16} /></button>
         </form>
         {myTickets.length > 0 && (
           <ul className="mt-5 space-y-3">

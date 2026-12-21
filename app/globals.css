@@ -1,20 +1,35 @@
-@import url("https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700;800&display=swap");
 @import "tailwindcss";
 
 @theme {
   --font-sans: "Hind Siliguri", "Noto Sans Bengali", sans-serif;
-  --color-teal-deep: #0b3b4f;
-  --color-teal-main: #0e6b7a;
-  --color-teal-soft: #e6f3f5;
-  --color-navy: #10243e;
+  --color-teal-deep: #07332f;
+  --color-teal-main: #0e7c6b;
+  --color-teal-soft: #e6f5f1;
+  --color-navy: #0a1f3d;
+  --color-amber-brand: #f59e0b;
 }
 
 html { scroll-behavior: smooth; }
 body {
   font-family: var(--font-sans);
-  background: #f3f6f8;
-  color: #16283a;
+  color: #13263b;
+  background:
+    radial-gradient(900px 480px at 110% -10%, rgba(20, 184, 166, 0.16), transparent 60%),
+    radial-gradient(800px 460px at -10% 0%, rgba(245, 158, 11, 0.13), transparent 55%),
+    radial-gradient(700px 500px at 50% 115%, rgba(59, 130, 246, 0.10), transparent 60%),
+    linear-gradient(180deg, #eef6f4 0%, #f4f7fa 45%, #eef3f8 100%);
+  background-attachment: fixed;
+  min-height: 100vh;
 }
+
+::selection { background: rgba(13, 148, 136, 0.25); }
+
+/* Slim, soft scrollbars for tab bars / tables */
+* { scrollbar-width: thin; scrollbar-color: rgba(13, 148, 136, 0.45) transparent; }
+*::-webkit-scrollbar { height: 6px; width: 8px; }
+*::-webkit-scrollbar-thumb { background: rgba(13, 148, 136, 0.4); border-radius: 999px; }
+*::-webkit-scrollbar-track { background: transparent; }
 
 .signature-font {
   font-family: "Segoe Script", "Brush Script MT", cursive;
@@ -22,16 +37,70 @@ body {
 }
 
 input, select, textarea { font-family: inherit; }
+input[type="number"] { font-variant-numeric: tabular-nums; }
+
+/* ---------- Motion ---------- */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes pop {
+  from { opacity: 0; transform: translateY(18px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 16px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-10px) rotate(2deg); }
+}
+.animate-rise { animation: rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-pop { animation: pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-toast { animation: toast-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-float { animation: float-slow 7s ease-in-out infinite; }
+.stagger > * { animation: rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.stagger > *:nth-child(2) { animation-delay: 0.07s; }
+.stagger > *:nth-child(3) { animation-delay: 0.14s; }
+.stagger > *:nth-child(4) { animation-delay: 0.21s; }
+.stagger > *:nth-child(5) { animation-delay: 0.28s; }
+.stagger > *:nth-child(6) { animation-delay: 0.35s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise, .animate-pop, .animate-toast, .animate-float, .stagger > * {
+    animation: none;
+  }
+  html { scroll-behavior: auto; }
+}
+
+/* ---------- Decorative helpers ---------- */
+.hero-pattern {
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.16) 1.5px, transparent 1.6px);
+  background-size: 22px 22px;
+}
+.glass {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(8px);
+}
+.card-lift { transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease; }
+.card-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 18px 44px -16px rgba(8, 47, 73, 0.28);
+}
 
 @media print {
-  body { background: #fff; }
+  body { background: #fff !important; }
   .no-print { display: none !important; }
   /* Receipt print: only the receipt area, not the page behind the modal. */
   body:has(.print-area) * { visibility: hidden; }
   body:has(.print-area) .print-area, body:has(.print-area) .print-area * { visibility: visible; }
   .print-area {
     position: absolute; inset: 0 auto auto 0; width: 100%;
-    box-shadow: none !important; border: none !important;
+    box-shadow: none !important; border: none !important; background: #fff !important;
   }
-  @page { size: A4 landscape; margin: 10mm; }
 }
+
+@page { size: A4 landscape; margin: 10mm; }
