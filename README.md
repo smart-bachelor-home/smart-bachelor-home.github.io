@@ -69,21 +69,59 @@ Repo-র নাম `smart-bachelor-home.github.io` হওয়ায় সা�
 1. vercel.com-এ GitHub দিয়ে login করে এই repo import করুন।
 2. Framework: Next.js (নিজে থেকেই ধরা পড়বে), কোনো env ছাড়াই deploy হবে।
 
-## Supabase দিয়ে multi-device (পরবর্তী ধাপ)
+## Supabase দিয়ে multi-device (সব admin একই হিসাব)
 
-সব এডিটর ও বর্ডার আলাদা ডিভাইস থেকে একই হিসাব দেখতে চাইলে:
+বর্তমান code-এ Supabase যোগ করা আছে: editor-রা email/password দিয়ে login
+করেন, হিসাব online database-এ থাকে, সব admin একই হিসাব দেখেন/বদলান।
+বর্ডাররা নিজের ফোন থেকে নাম/ID + common PIN দিয়ে শুধু নিজের হিসাব দেখেন
+(PIN যাচাই database-এর ভিতরে হয়, PIN bcrypt hash-এ থাকে)।
 
-1. supabase.com-এ প্রজেক্ট তৈরি করুন (free tier)।
-2. **SQL Editor**-এ `supabase/schema.sql` ফাইলটি চালান — সব টেবিল ও
-   Row Level Security (বর্ডার শুধু নিজের হিসাব দেখবেন) তৈরি হয়ে যাবে।
-3. Authentication-এ ৩ জন এডিটরের অ্যাকাউন্ট তৈরি করে `editors` টেবিলে
-   নাম ও ভূমিকা (Super Admin / Editor 1 / Editor 2) বসান।
-4. প্রত্যেক বর্ডারের auth অ্যাকাউন্ট তৈরি করে `boarders.auth_user_id` বসান।
-5. `.env.example` দেখে `NEXT_PUBLIC_SUPABASE_URL` ও
-   `NEXT_PUBLIC_SUPABASE_ANON_KEY` বসান এবং ডেটা স্তরটি localStorage থেকে
-   Supabase query-তে বদলে নিন (টাইপগুলো `lib/types.ts`-এ schema-র সঙ্গে মিলিয়ে রাখা)।
+Project: `https://ubvwityojujelyjovmpc.supabase.co` (Singapore, free tier)।
+URL ও publishable/anon key code-এর default হিসেবে `lib/supabase.ts`-এ আছে
+(anon key public client key — আসল সুরক্ষা RLS + editor allowlist)।
+`NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` env দিয়ে
+override করা যায়; GitHub Actions-এ repo **Settings → Secrets and variables
+→ Actions → Variables**-এ একই নামে বসালে workflow সেগুলো ব্যবহার করবে।
+**service_role / secret key কখনো frontend-এ বসাবেন না।**
+Local-only mode চাইলে `NEXT_PUBLIC_SUPABASE_URL=off` বসিয়ে build করুন।
+
+### Setup ধাপ (একবারই)
+
+1. **SQL চালান:** Supabase Dashboard → **SQL Editor** → `supabase/schema.sql`
+   পুরো ফাইলটি paste করে **Run**। Table, RLS ও RPC তৈরি হবে।
+2. **Editor allowlist:** একই SQL Editor-এ ৩ admin-এর আসল email বসিয়ে চালান:
+   ```sql
+   insert into public.editors (email, name, role_label) values
+     ('super-admin@example.com', 'Super Admin', 'Super Admin'),
+     ('editor1@example.com', 'Editor 1', 'Editor 1'),
+     ('editor2@example.com', 'Editor 2', 'Editor 2')
+   on conflict (email) do update
+     set name = excluded.name, role_label = excluded.role_label, is_active = true;
+   ```
+3. **Account তৈরি:** Dashboard → **Authentication → Users → Add user** দিয়ে
+   একই ৩টি email-এ account তৈরি করুন (প্রত্যেকের নিজের password)।
+4. **Public sign-up বন্ধ:** **Authentication → Providers → Email**-এ
+   "Allow new users to sign up" বন্ধ করে দিন। (allowlist-এর বাইরের কেউ
+   account পেলেও হিসাব দেখতে পারবে না, তবু sign-up বন্ধ রাখাই নিয়ম।)
+5. **Site URL:** **Authentication → URL Configuration**-এ Site URL
+   `https://smart-bachelor-home.github.io/` বসান (password reset link-এর জন্য)।
+6. **Deploy:** code push করলেই GitHub Actions build করে deploy করবে।
+7. **হিসাব online-এ তোলা:** যে browser-এ বর্তমান হিসাব আছে, সেখান থেকে
+   Super Admin login করলে "এই ব্রাউজারের হিসাব অনলাইনে তুলুন" ধাপ আসবে —
+   confirm করলেই বর্ডার/হিসাব/PIN online-এ উঠে যাবে। তারপর বাকি admin-রা
+   নিজের ফোন থেকে login করলেই একই হিসাব দেখবেন।
+
+### নিরাপত্তা ও আচরণ
+
+- দুই admin একসঙ্গে বদলালে দ্বিতীয়জন conflict সতর্কতা পাবেন; কারো হিসাব
+  নীরবে overwrite হবে না। নতুন হিসাব load করে আবার বদল করতে হবে।
+- Online হিসাব load না হলে খালি হিসাব দেখানো হয় না — error ও আবার
+  চেষ্টার বাটন আসে, যাতে আসল হিসাব মুছে না যায়।
+- Portal PIN ৫ বার ভুল হলে ওই বর্ডারের জন্য ১৫ মিনিট বন্ধ থাকে।
+- Backup export/import আগের মতোই আছে; cloud mode-এ import করলে online
+  হিসাব বদলে যাবে (শুধু Super Admin)। তবু নিয়মিত backup রাখুন।
 
 ## প্রযুক্তি
 
 Next.js (App Router) · TypeScript · Tailwind CSS · Lucide icons ·
-Hind Siliguri ফন্ট · static export (GitHub Pages) · Supabase-ready schema
+Hind Siliguri ফন্ট · static export (GitHub Pages) · Supabase (Auth + Postgres + RLS)

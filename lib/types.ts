@@ -4,7 +4,10 @@ export interface Settings {
   address: string;
   phone: string;
   whatsapp: string;
-  pin: string; // common boarder PIN, set by Super Admin (empty = not set yet)
+  pin: string; // common boarder PIN, set by Super Admin (empty = not set yet).
+  // In cloud mode the PIN itself never leaves the database (bcrypt hash);
+  // pinSet only records that one exists so the UI can show its status.
+  pinSet?: boolean;
   vacancyInfo: string; // editor-written public vacancy note (empty = ask to contact)
 }
 

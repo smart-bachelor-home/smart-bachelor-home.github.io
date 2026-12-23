@@ -1,210 +1,435 @@
--- স্মার্ট ব্যাচেলর হোম — Supabase schema (পরবর্তী ধাপ: multi-device)
--- Supabase Dashboard → SQL Editor-এ পুরো ফাইলটি চালান।
--- Editor অ্যাকাউন্ট: Authentication-এ ব্যবহারকারী তৈরি করে editors টেবিলে সারি যোগ করুন।
--- বর্ডার-কেন্দ্রিক মডেল: boarders.flat_number + room_name থেকেই তলা/ফ্ল্যাট/রুম সাজানো হয়।
--- Boarder পোর্টাল: প্রত্যেক বর্ডারের জন্য auth ব্যবহারকারী তৈরি করে boarders.auth_user_id বসান।
+-- স্মার্ট ব্যাচেলর হোম — Supabase schema (database + আসল login)
+-- =====================================================================
+-- চালানোর নিয়ম: Supabase Dashboard → SQL Editor → পুরো ফাইলটি paste করে Run।
+-- একাধিকবার চালালেও নিরাপদ (idempotent)।
+--
+-- Architecture (pragmatic):
+--   * হিসাবের পুরো AppState একটাই সারিতে (app_state.data jsonb) থাকে —
+--     website-এর বিদ্যমান কাঠামো অক্ষুণ্ণ রেখে সব admin একই হিসাব দেখেন।
+--   * version দিয়ে optimistic concurrency: দুই admin একসঙ্গে বদলালে
+--     দ্বিতীয়জন conflict সতর্কতা পাবেন, কারো হিসাব নীরবে মুছবে না।
+--   * Editor = Supabase Auth email/password + editors allowlist।
+--     allowlist-এ না থাকলে login হলেও কোনো তথ্য পাওয়া যাবে না।
+--   * বর্ডার portal: নাম/ID + common PIN, যাচাই database-এর ভিতরে (RPC),
+--     শুধু ওই বর্ডারের হিসাবই ফেরত আসে। PIN bcrypt hash-এ থাকে।
+--   * anon (login ছাড়া) শুধু public_settings / portal_boarders /
+--     portal_login / portal_submit_ticket RPC চালাতে পারে — কোনো table
+--     সরাসরি পড়তে পারে না।
+-- =====================================================================
 
 create extension if not exists pgcrypto;
 
+-- ---------------------------------------------------------------------
+-- Tables (RLS চালু, কোনো সরাসরি policy নেই = শুধু RPC দিয়ে প্রবেশ)
+-- ---------------------------------------------------------------------
+
+-- Editor allowlist: কে কোন ভূমিকা। email দিয়েই মিলিয়ে দেখা হয়,
+-- তাই account তৈরির আগেই সারি বসানো যায়।
 create table if not exists public.editors (
-  id uuid primary key references auth.users (id) on delete cascade,
-  name text not null,
-  email text not null unique,
+  email text primary key,
+  name text not null default '',
   role_label text not null check (role_label in ('Super Admin', 'Editor 1', 'Editor 2')),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.boarders (
-  id uuid primary key default gen_random_uuid(),
-  boarder_id text not null unique,
-  auth_user_id uuid unique references auth.users (id) on delete set null,
-  full_name text not null,
-  phone text not null default '',
-  emergency_contact text not null default '',
-  flat_number text not null default '',
-  room_name text not null default '',
-  monthly_rent numeric(12,2) not null default 0 check (monthly_rent >= 0),
-  wifi boolean not null default true,
-  dining boolean not null default true,
-  security_deposit numeric(12,2) not null default 0 check (security_deposit >= 0),
-  join_date date,
-  leave_date date,
-  status text not null default 'active' check (status in ('active', 'left')),
-  remarks text not null default '',
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.billing_months (
-  id uuid primary key default gen_random_uuid(),
-  year int not null,
-  month_num int not null check (month_num between 1 and 12),
-  meal_rate numeric(12,2) not null default 0 check (meal_rate >= 0),
-  wifi_amount numeric(12,2) not null default 0 check (wifi_amount >= 0),
-  due_date date,
-  is_locked boolean not null default false,
-  created_by uuid references public.editors (id),
-  created_at timestamptz not null default now(),
-  unique (year, month_num)
-);
-
-create table if not exists public.billing_entries (
-  id uuid primary key default gen_random_uuid(),
-  month_id uuid not null references public.billing_months (id) on delete cascade,
-  boarder_id uuid not null references public.boarders (id) on delete cascade,
-  flat_number_snapshot text not null default '',
-  room_name_snapshot text not null default '',
-  previous_due numeric(12,2) not null default 0,
-  running_rent numeric(12,2) not null default 0,
-  wifi_bill numeric(12,2) not null default 0,
-  meal_count numeric(8,2) not null default 0 check (meal_count >= 0),
-  remarks text not null default '',
-  signature text not null default '',
-  signed_by text not null default '',
-  signed_at timestamptz,
-  updated_by uuid references public.editors (id),
-  updated_at timestamptz not null default now(),
-  unique (month_id, boarder_id)
-);
-
-create table if not exists public.payments (
-  id uuid primary key default gen_random_uuid(),
-  month_id uuid not null references public.billing_months (id) on delete cascade,
-  boarder_id uuid not null references public.boarders (id) on delete cascade,
-  paid_on date not null default current_date,
-  amount numeric(12,2) not null check (amount > 0),
-  method text not null default 'cash' check (method in ('cash', 'bkash', 'nagad')),
-  trx_id text not null default '',
-  received_by text not null default '',
-  receipt_no text not null unique,
-  created_by uuid references public.editors (id),
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.audit_logs (
-  id uuid primary key default gen_random_uuid(),
-  editor_id uuid references public.editors (id),
-  actor_label text not null default '',
-  summary_bn text not null,
-  old_values jsonb,
-  new_values jsonb,
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.notices (
-  id uuid primary key default gen_random_uuid(),
-  title text not null,
-  body text not null default '',
-  created_by uuid references public.editors (id),
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.issue_tickets (
-  id uuid primary key default gen_random_uuid(),
-  boarder_id uuid not null references public.boarders (id) on delete cascade,
-  location_snapshot text not null default '',
-  category text not null default 'রক্ষণাবেক্ষণ',
-  description text not null,
-  status text not null default 'pending' check (status in ('pending', 'ongoing', 'resolved')),
-  editor_note text not null default '',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.settings (
+-- হিসাবের একমাত্র সারি। data null = এখনো online-এ হিসাব তোলা হয়নি।
+create table if not exists public.app_state (
   id int primary key check (id = 1),
-  address text not null default '',
-  phone text not null default '',
-  whatsapp text not null default '',
-  vacancy_info text not null default ''
+  data jsonb,
+  version bigint not null default 0,
+  updated_at timestamptz,
+  updated_by text
 );
-insert into public.settings (id) values (1) on conflict (id) do nothing;
+insert into public.app_state (id) values (1) on conflict (id) do nothing;
 
--- ---------- Row Level Security ----------
+-- বর্ডার portal-এর common PIN (শুধু bcrypt hash, plain text কখনো নয়)
+create table if not exists public.portal_pin (
+  id int primary key check (id = 1),
+  pin_hash text,
+  updated_at timestamptz,
+  updated_by text
+);
+insert into public.portal_pin (id) values (1) on conflict (id) do nothing;
+
+-- PIN ভুল চেষ্টার হিসাব (বারবার চেষ্টা আটকাতে)
+create table if not exists public.portal_attempts (
+  boarder_id text primary key,
+  failed_count int not null default 0,
+  locked_until timestamptz,
+  last_attempt_at timestamptz not null default now()
+);
+
 alter table public.editors enable row level security;
-alter table public.boarders enable row level security;
-alter table public.billing_months enable row level security;
-alter table public.billing_entries enable row level security;
-alter table public.payments enable row level security;
-alter table public.audit_logs enable row level security;
-alter table public.notices enable row level security;
-alter table public.issue_tickets enable row level security;
-alter table public.settings enable row level security;
+alter table public.app_state enable row level security;
+alter table public.portal_pin enable row level security;
+alter table public.portal_attempts enable row level security;
+
+-- সরাসরি table প্রবেশ সম্পূর্ণ বন্ধ; সবকিছু নিচের RPC দিয়ে।
+revoke all on public.editors, public.app_state, public.portal_pin, public.portal_attempts
+  from anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- Helper: বর্তমান login করা ব্যবহারকারী allowlisted editor কিনা
+-- ---------------------------------------------------------------------
+create or replace function public.current_editor_role()
+returns text
+language sql stable security definer set search_path = public
+as $$
+  select e.role_label
+  from public.editors e
+  where e.is_active
+    and lower(e.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  limit 1;
+$$;
 
 create or replace function public.is_editor()
-returns boolean language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.editors where id = auth.uid() and is_active);
-$$;
+returns boolean
+language sql stable security definer set search_path = public
+as $$ select public.current_editor_role() is not null; $$;
 
 create or replace function public.is_super_admin()
-returns boolean language sql stable security definer set search_path = public as $$
-  select exists (
-    select 1 from public.editors
-    where id = auth.uid() and is_active and role_label = 'Super Admin'
-  );
+returns boolean
+language sql stable security definer set search_path = public
+as $$ select public.current_editor_role() = 'Super Admin'; $$;
+
+-- ---------------------------------------------------------------------
+-- Editor RPCs
+-- ---------------------------------------------------------------------
+
+-- Login-এর পর নিজের ভূমিকা জানা (allowlist-এ না থাকলে null)
+create or replace function public.my_editor_profile()
+returns jsonb
+language sql stable security definer set search_path = public
+as $$
+  select case when e.email is null then null else jsonb_build_object(
+    'email', e.email, 'name', e.name, 'role', e.role_label
+  ) end
+  from (select 1) dummy
+  left join public.editors e
+    on e.is_active
+   and lower(e.email) = lower(coalesce(auth.jwt() ->> 'email', ''));
 $$;
 
-create or replace function public.my_boarder_id()
-returns uuid language sql stable security definer set search_path = public as $$
-  select id from public.boarders where auth_user_id = auth.uid();
-$$;
-
--- Editors: পূর্ণ অধিকার (মুছে ফেলা শুধু Super Admin)
-do $$
-declare t text;
+-- পুরো হিসাব পড়া (শুধু editor)
+create or replace function public.get_app_state()
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  row public.app_state%rowtype;
 begin
-  foreach t in array array[
-    'boarders','billing_months','billing_entries',
-    'payments','notices','issue_tickets','settings'
-  ] loop
-    execute format('drop policy if exists editor_all on public.%I', t);
-    execute format(
-      'create policy editor_all on public.%I for all to authenticated
-       using (public.is_editor()) with check (public.is_editor())', t);
-  end loop;
-end $$;
+  if not public.is_editor() then
+    raise exception 'not_an_editor' using errcode = '42501';
+  end if;
+  select * into row from public.app_state where id = 1;
+  return jsonb_build_object(
+    'data', row.data,
+    'version', row.version,
+    'updated_at', row.updated_at,
+    'updated_by', row.updated_by
+  );
+end;
+$$;
 
-drop policy if exists editors_read on public.editors;
-create policy editors_read on public.editors
-  for select to authenticated using (public.is_editor());
+-- হিসাব সংরক্ষণ (শুধু editor, version মিললেই)। PIN কখনো state-এ রাখা হয় না।
+create or replace function public.save_app_state(p_data jsonb, p_expected_version bigint)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  current_version bigint;
+  clean_data jsonb;
+begin
+  if not public.is_editor() then
+    raise exception 'not_an_editor' using errcode = '42501';
+  end if;
+  if p_data is null or jsonb_typeof(p_data) <> 'object' then
+    raise exception 'bad_state' using errcode = '22023';
+  end if;
 
-drop policy if exists audit_editor on public.audit_logs;
-create policy audit_editor on public.audit_logs
-  for all to authenticated
-  using (public.is_editor()) with check (public.is_editor());
+  -- settings.pin সবসময় মুছে রাখা হয় (PIN থাকে portal_pin hash-এ)
+  clean_data := jsonb_set(p_data, '{settings,pin}', '""'::jsonb, true);
 
--- Public: যোগাযোগ ও খালি সিটের তথ্য (কোনো ব্যক্তিগত তথ্য নয়)
+  update public.app_state
+     set data = clean_data,
+         version = version + 1,
+         updated_at = now(),
+         updated_by = coalesce(auth.jwt() ->> 'email', '')
+   where id = 1 and version = p_expected_version
+  returning version into current_version;
 
+  if current_version is null then
+    select version into current_version from public.app_state where id = 1;
+    return jsonb_build_object('ok', false, 'version', current_version);
+  end if;
+  return jsonb_build_object('ok', true, 'version', current_version);
+end;
+$$;
 
-drop policy if exists public_settings on public.settings;
-create policy public_settings on public.settings
-  for select to anon, authenticated using (true);
+-- Portal PIN বসানো/বদলানো (শুধু Super Admin, bcrypt hash)
+create or replace function public.set_portal_pin(p_pin text)
+returns void
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.is_super_admin() then
+    raise exception 'not_super_admin' using errcode = '42501';
+  end if;
+  if p_pin is null or p_pin !~ '^[0-9]{4,8}$' then
+    raise exception 'bad_pin' using errcode = '22023';
+  end if;
+  update public.portal_pin
+     set pin_hash = crypt(p_pin, gen_salt('bf')),
+         updated_at = now(),
+         updated_by = coalesce(auth.jwt() ->> 'email', '')
+   where id = 1;
+  delete from public.portal_attempts;
+end;
+$$;
 
-drop policy if exists public_notices on public.notices;
-create policy public_notices on public.notices
-  for select to authenticated using (true);
+-- ---------------------------------------------------------------------
+-- Public / portal RPCs (anon চালাতে পারে, কিন্তু সীমিত তথ্যই পায়)
+-- ---------------------------------------------------------------------
 
--- Boarder: শুধু নিজের তথ্য, read-only (নিজের ticket তৈরি করা যাবে)
-drop policy if exists boarder_own_profile on public.boarders;
-create policy boarder_own_profile on public.boarders
-  for select to authenticated using (auth_user_id = auth.uid());
+-- Public পেজের যোগাযোগের তথ্য (ব্যক্তিগত হিসাব নয়)
+create or replace function public.public_settings()
+returns jsonb
+language sql stable security definer set search_path = public
+as $$
+  select jsonb_build_object(
+    'address', coalesce(s.data -> 'settings' ->> 'address', ''),
+    'phone', coalesce(s.data -> 'settings' ->> 'phone', ''),
+    'whatsapp', coalesce(s.data -> 'settings' ->> 'whatsapp', ''),
+    'vacancyInfo', coalesce(s.data -> 'settings' ->> 'vacancyInfo', ''),
+    'pinSet', (select pin_hash is not null from public.portal_pin where id = 1)
+  )
+  from public.app_state s where s.id = 1;
+$$;
 
-drop policy if exists boarder_own_entries on public.billing_entries;
-create policy boarder_own_entries on public.billing_entries
-  for select to authenticated using (boarder_id = public.my_boarder_id());
+-- Portal-এ নাম বাছার তালিকা (শুধু সক্রিয় বর্ডারের নাম/ID/ফ্ল্যাট/রুম)
+create or replace function public.portal_boarders()
+returns jsonb
+language sql stable security definer set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', b ->> 'id',
+    'code', b ->> 'code',
+    'name', b ->> 'name',
+    'flatNumber', b ->> 'flatNumber',
+    'roomName', b ->> 'roomName'
+  ) order by b ->> 'flatNumber', b ->> 'roomName', b ->> 'name'), '[]'::jsonb)
+  from public.app_state s,
+       jsonb_array_elements(coalesce(s.data -> 'boarders', '[]'::jsonb)) b
+  where s.id = 1 and coalesce(b ->> 'status', 'active') = 'active';
+$$;
 
-drop policy if exists boarder_own_payments on public.payments;
-create policy boarder_own_payments on public.payments
-  for select to authenticated using (boarder_id = public.my_boarder_id());
+-- PIN যাচাইয়ের ভিতরের কাজ: ঠিক হলে true, ভুল হলে false + lockout হিসাব।
+-- বাইরে থেকে সরাসরি চালানো যায় না (execute অধিকার দেওয়া হয়নি)।
+create or replace function public.verify_portal_pin(p_boarder_id text, p_pin text)
+returns boolean
+language plpgsql security definer set search_path = public
+as $$
+declare
+  stored_hash text;
+  attempt public.portal_attempts%rowtype;
+begin
+  select pin_hash into stored_hash from public.portal_pin where id = 1;
+  if stored_hash is null or p_pin is null then
+    return false;
+  end if;
 
-drop policy if exists boarder_own_months on public.billing_months;
-create policy boarder_own_months on public.billing_months
-  for select to authenticated using (public.my_boarder_id() is not null);
+  select * into attempt from public.portal_attempts where boarder_id = p_boarder_id;
+  if attempt.locked_until is not null and attempt.locked_until > now() then
+    return false;
+  end if;
 
-drop policy if exists boarder_own_tickets_read on public.issue_tickets;
-create policy boarder_own_tickets_read on public.issue_tickets
-  for select to authenticated using (boarder_id = public.my_boarder_id());
+  if stored_hash = crypt(p_pin, stored_hash) then
+    delete from public.portal_attempts where boarder_id = p_boarder_id;
+    return true;
+  end if;
 
-drop policy if exists boarder_own_tickets_insert on public.issue_tickets;
-create policy boarder_own_tickets_insert on public.issue_tickets
-  for insert to authenticated with check (boarder_id = public.my_boarder_id());
+  insert into public.portal_attempts (boarder_id, failed_count, last_attempt_at)
+  values (p_boarder_id, 1, now())
+  on conflict (boarder_id) do update
+    set failed_count = case
+          when public.portal_attempts.last_attempt_at < now() - interval '15 minutes'
+            then 1
+          else public.portal_attempts.failed_count + 1
+        end,
+        locked_until = case
+          when public.portal_attempts.last_attempt_at >= now() - interval '15 minutes'
+           and public.portal_attempts.failed_count + 1 >= 5
+            then now() + interval '15 minutes'
+          else null
+        end,
+        last_attempt_at = now();
+  return false;
+end;
+$$;
+revoke all on function public.verify_portal_pin(text, text) from public, anon, authenticated;
+
+-- বর্ডারের নিজের হিসাব (PIN ঠিক হলেই; অন্য কারো তথ্য আসে না)
+create or replace function public.portal_login(p_boarder_id text, p_pin text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  state jsonb;
+  me jsonb;
+begin
+  if not public.verify_portal_pin(p_boarder_id, p_pin) then
+    return null;
+  end if;
+  select data into state from public.app_state where id = 1;
+  if state is null then
+    return null;
+  end if;
+
+  select b into me
+  from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
+  where b ->> 'id' = p_boarder_id
+  limit 1;
+  if me is null then
+    return null;
+  end if;
+
+  return jsonb_build_object(
+    'version', coalesce((state ->> 'version')::int, 2),
+    'settings', jsonb_build_object(
+      'address', coalesce(state -> 'settings' ->> 'address', ''),
+      'phone', coalesce(state -> 'settings' ->> 'phone', ''),
+      'whatsapp', coalesce(state -> 'settings' ->> 'whatsapp', ''),
+      'pin', '',
+      'pinSet', true,
+      'vacancyInfo', coalesce(state -> 'settings' ->> 'vacancyInfo', '')
+    ),
+    'boarders', jsonb_build_array(me),
+    'months', coalesce(state -> 'months', '[]'::jsonb),
+    'entries', coalesce((
+      select jsonb_agg(e) from jsonb_array_elements(coalesce(state -> 'entries', '[]'::jsonb)) e
+      where e ->> 'boarderId' = p_boarder_id
+    ), '[]'::jsonb),
+    'payments', coalesce((
+      select jsonb_agg(p) from jsonb_array_elements(coalesce(state -> 'payments', '[]'::jsonb)) p
+      where p ->> 'boarderId' = p_boarder_id
+    ), '[]'::jsonb),
+    'notices', coalesce(state -> 'notices', '[]'::jsonb),
+    'tickets', coalesce((
+      select jsonb_agg(t) from jsonb_array_elements(coalesce(state -> 'tickets', '[]'::jsonb)) t
+      where t ->> 'boarderId' = p_boarder_id
+    ), '[]'::jsonb),
+    'audit', '[]'::jsonb,
+    'boarderCounter', 0,
+    'receiptCounter', 0
+  );
+end;
+$$;
+
+-- Portal থেকে অভিযোগ/অনুরোধ (PIN যাচাইসহ; state-এর version বাড়ে,
+-- তাই editor-এর খোলা পেজ পুরনো version দিয়ে overwrite করতে পারবে না)
+create or replace function public.portal_submit_ticket(
+  p_boarder_id text, p_pin text, p_category text, p_description text
+)
+returns boolean
+language plpgsql security definer set search_path = public
+as $$
+declare
+  state jsonb;
+  me jsonb;
+  ticket jsonb;
+  audit_entry jsonb;
+begin
+  if p_description is null or length(trim(p_description)) = 0
+     or length(p_description) > 2000 then
+    return false;
+  end if;
+  if not public.verify_portal_pin(p_boarder_id, p_pin) then
+    return false;
+  end if;
+
+  select data into state from public.app_state where id = 1 for update;
+  if state is null then
+    return false;
+  end if;
+  select b into me
+  from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
+  where b ->> 'id' = p_boarder_id
+  limit 1;
+  if me is null then
+    return false;
+  end if;
+
+  ticket := jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'boarderId', p_boarder_id,
+    'locationSnapshot', 'ফ্ল্যাট ' || coalesce(me ->> 'flatNumber', '')
+      || ' · রুম ' || coalesce(me ->> 'roomName', ''),
+    'category', coalesce(nullif(trim(p_category), ''), 'অন্যান্য'),
+    'description', trim(p_description),
+    'status', 'pending',
+    'editorNote', '',
+    'createdAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'updatedAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  );
+  audit_entry := jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'at', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'actor', coalesce(me ->> 'name', 'বর্ডার'),
+    'summary', 'অভিযোগ/অনুরোধ: ' || coalesce(me ->> 'name', '')
+      || ' (' || coalesce(nullif(trim(p_category), ''), 'অন্যান্য') || ')',
+    'oldValue', '',
+    'newValue', ''
+  );
+
+  state := jsonb_set(state, '{tickets}',
+    jsonb_build_array(ticket) || coalesce(state -> 'tickets', '[]'::jsonb));
+  state := jsonb_set(state, '{audit}',
+    (jsonb_build_array(audit_entry) || coalesce(state -> 'audit', '[]'::jsonb)));
+
+  update public.app_state
+     set data = state, version = version + 1, updated_at = now(),
+         updated_by = 'বর্ডার পোর্টাল'
+   where id = 1;
+  return true;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- Execute অধিকার: যার যেটা দরকার শুধু সেটাই
+-- ---------------------------------------------------------------------
+revoke all on function public.current_editor_role() from public, anon, authenticated;
+revoke all on function public.is_editor() from public, anon, authenticated;
+revoke all on function public.is_super_admin() from public, anon, authenticated;
+
+revoke all on function public.my_editor_profile() from public, anon;
+grant execute on function public.my_editor_profile() to authenticated;
+
+revoke all on function public.get_app_state() from public, anon;
+grant execute on function public.get_app_state() to authenticated;
+
+revoke all on function public.save_app_state(jsonb, bigint) from public, anon;
+grant execute on function public.save_app_state(jsonb, bigint) to authenticated;
+
+revoke all on function public.set_portal_pin(text) from public, anon;
+grant execute on function public.set_portal_pin(text) to authenticated;
+
+grant execute on function public.public_settings() to anon, authenticated;
+grant execute on function public.portal_boarders() to anon, authenticated;
+grant execute on function public.portal_login(text, text) to anon, authenticated;
+grant execute on function public.portal_submit_ticket(text, text, text, text) to anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- Editor allowlist বসানোর উদাহরণ (আসল email দিয়ে বদলে চালান):
+--
+-- insert into public.editors (email, name, role_label) values
+--   ('super-admin@example.com', 'Super Admin', 'Super Admin'),
+--   ('editor1@example.com', 'Editor 1', 'Editor 1'),
+--   ('editor2@example.com', 'Editor 2', 'Editor 2')
+-- on conflict (email) do update
+--   set name = excluded.name, role_label = excluded.role_label, is_active = true;
+--
+-- তারপর Dashboard → Authentication → Users → Add user দিয়ে একই email-এ
+-- ৩টি account তৈরি করুন এবং Authentication → Providers → Email-এ
+-- "Allow new users to sign up" বন্ধ করে দিন।
+-- ---------------------------------------------------------------------

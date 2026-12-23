@@ -14,6 +14,12 @@ import type {
   Payment, Ticket,
 } from "@/lib/types";
 import {
+  CLOUD_MODE, fetchCloudState, fetchEditorProfile, fetchPortalBoarders,
+  fetchPublicSettings, portalLogin, portalSubmitTicket, saveCloudState,
+  setPortalPin, stateForCloud, supabase,
+  type EditorProfile, type PortalBoarderOption, type PublicSettings,
+} from "@/lib/supabase";
+import {
   arrangeBoarders, bnNum, compareBoarderLocation, compareBoarderSerial, diningCharge,
   floorLabel, floorOf, fmtDate, fmtDateTime, ledgerDue, money, monthLabel,
   normalizeRoomName, todayISO, uid,
@@ -229,6 +235,23 @@ export default function Page() {
   const [storageBlocked, setStorageBlocked] = useState(false);
   const [lastBackupAt, setLastBackupAt] = useState<string>("");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ----- Cloud (Supabase) mode -----
+  const [editorProfile, setEditorProfile] = useState<EditorProfile | null>(null);
+  const [authChecked, setAuthChecked] = useState(!CLOUD_MODE);
+  const [cloudStatus, setCloudStatus] = useState<
+    "idle" | "loading" | "ready" | "saving" | "error" | "conflict" | "migration"
+  >("idle");
+  const [cloudError, setCloudError] = useState("");
+  const cloudVersionRef = useRef(0);
+  const lastSavedRef = useRef("");
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localStateRef = useRef<AppState | null>(null);
+  const [publicSettings, setPublicSettings] = useState<PublicSettings | null>(null);
+  const [portalOptions, setPortalOptions] = useState<PortalBoarderOption[]>([]);
+  const [portalCloudState, setPortalCloudState] = useState<AppState | null>(null);
+  const portalCredsRef = useRef<{ id: string; pin: string } | null>(null);
+  const cloudLoadedForRef = useRef("");
+  const [syncError, setSyncError] = useState("");
 
   useEffect(() => {
     try {
@@ -236,6 +259,7 @@ export default function Page() {
       if (raw) {
         const migrated = migrateState(JSON.parse(raw));
         if (migrated) {
+          localStateRef.current = migrated;
           setState(migrated);
         } else {
           // Never silently overwrite unreadable data with the zero state.
@@ -295,6 +319,152 @@ export default function Page() {
       }
       return next;
     });
+  };
+
+
+  // ---------- Cloud sync (Supabase) ----------
+  const localHasData = () => {
+    const l = localStateRef.current;
+    return Boolean(l && (l.boarders.length || l.payments.length || l.notices.length ||
+      l.settings.address || l.settings.phone || l.settings.pin));
+  };
+
+  const loadCloud = async () => {
+    setCloudStatus("loading"); setCloudError("");
+    try {
+      const row = await fetchCloudState();
+      cloudVersionRef.current = row.version;
+      if (row.data) {
+        const migrated = migrateState(row.data);
+        if (!migrated) {
+          setCloudStatus("error");
+          setCloudError("অনলাইনের হিসাব পড়া যাচ্ছে না। কিছু বদলানো হয়নি — আবার চেষ্টা করুন বা ব্যাকআপ থেকে ফিরিয়ে আনুন।");
+          return;
+        }
+        migrated.settings.pin = "";
+        setState(migrated);
+        lastSavedRef.current = JSON.stringify(stateForCloud(migrated));
+        setCloudStatus("ready");
+      } else {
+        // Online হিসাব এখনো তোলা হয়নি — migration ধাপ দেখানো হবে,
+        // খালি হিসাব দিয়ে কিছু overwrite করা হবে না।
+        setCloudStatus("migration");
+      }
+    } catch {
+      setCloudStatus("error");
+      setCloudError("অনলাইন হিসাব লোড করা যায়নি। ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন। খালি হিসাব দেখানো হচ্ছে না, যাতে আসল হিসাব মুছে না যায়।");
+    }
+  };
+
+  const finishMigration = async (useLocal: boolean) => {
+    const source = useLocal && localStateRef.current
+      ? structuredClone(localStateRef.current) : initialState();
+    const localPin = source.settings.pin;
+    source.settings.pin = "";
+    source.settings.pinSet = Boolean(localPin || source.settings.pinSet);
+    source.audit = [{
+      id: uid(), at: new Date().toISOString(), actor: actor || "Super Admin",
+      summary: useLocal
+        ? "এই ব্রাউজারের হিসাব অনলাইনে তোলা হয়েছে"
+        : "অনলাইনে শূন্য থেকে হিসাব শুরু হয়েছে",
+      oldValue: "", newValue: "",
+    }, ...source.audit].slice(0, 1000);
+    setCloudStatus("loading");
+    try {
+      const res = await saveCloudState(source, cloudVersionRef.current);
+      if (!res.ok) { setCloudStatus("conflict"); return; }
+      cloudVersionRef.current = res.version;
+      if (localPin) await setPortalPin(localPin);
+      setState(source);
+      lastSavedRef.current = JSON.stringify(stateForCloud(source));
+      setCloudStatus("ready");
+      showToast("হিসাব অনলাইনে উঠে গেছে — এখন সব admin একই হিসাব দেখবেন।");
+    } catch {
+      setCloudStatus("migration");
+      showToast("অনলাইনে তোলা যায়নি। আবার চেষ্টা করুন — এই ব্রাউজারের হিসাব আগের মতোই আছে।");
+    }
+  };
+
+  // Public তথ্য + portal তালিকা (login ছাড়াই, সীমিত RPC দিয়ে)
+  useEffect(() => {
+    if (!CLOUD_MODE) return;
+    fetchPublicSettings().then(setPublicSettings).catch(() => {});
+    fetchPortalBoarders().then(setPortalOptions).catch(() => {});
+  }, [view]);
+
+  // Auth session → editor profile → হিসাব load
+  useEffect(() => {
+    if (!CLOUD_MODE) return;
+    let alive = true;
+    const handleSession = async (hasSession: boolean) => {
+      if (!alive) return;
+      if (!hasSession) {
+        setEditorProfile(null); setActor(null); setCloudStatus("idle");
+        setAuthChecked(true);
+        return;
+      }
+      try {
+        const profile = await fetchEditorProfile();
+        if (!alive) return;
+        setAuthChecked(true);
+        if (!profile) {
+          setEditorProfile(null); setActor(null);
+          setCloudError("এই email admin তালিকায় নেই। Super Admin-কে বলুন আপনার email তালিকায় যোগ করতে।");
+          return;
+        }
+        setEditorProfile(profile);
+        setActor(profile.role);
+        // Token refresh-এ আবার load নয় — সংরক্ষণ না হওয়া বদল হারিয়ে যেত।
+        if (cloudLoadedForRef.current !== profile.email) {
+          cloudLoadedForRef.current = profile.email;
+          await loadCloud();
+        }
+      } catch {
+        if (!alive) return;
+        setAuthChecked(true);
+        setCloudError("Login যাচাই করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।");
+      }
+    };
+    supabase().auth.getSession().then(({ data }) => handleSession(Boolean(data.session)));
+    const { data: sub } = supabase().auth.onAuthStateChange((_event, session) => {
+      handleSession(Boolean(session));
+    });
+    return () => { alive = false; sub.subscription.unsubscribe(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // হিসাব বদলালে online-এ সংরক্ষণ (debounce + version check)
+  useEffect(() => {
+    if (!CLOUD_MODE || !actor || cloudStatus !== "ready") return;
+    const json = JSON.stringify(stateForCloud(state));
+    if (json === lastSavedRef.current) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(async () => {
+      setCloudStatus("saving");
+      try {
+        const res = await saveCloudState(state, cloudVersionRef.current);
+        if (!res.ok) {
+          setCloudStatus("conflict");
+          showToast("অন্য admin হিসাব বদলে ফেলেছেন — আপনার বদল সংরক্ষণ হয়নি। পেজ reload করে নতুন হিসাব নিন।");
+          return;
+        }
+        cloudVersionRef.current = res.version;
+        lastSavedRef.current = json;
+        setSyncError("");
+        setCloudStatus("ready");
+      } catch {
+        // Panel বন্ধ না করে সতর্কতা: বদল এই পেজেই আছে, আবার চেষ্টা করা যাবে।
+        setSyncError("অনলাইনে সংরক্ষণ করা যায়নি। ইন্টারনেট ঠিক হলে আবার চেষ্টা করুন — ততক্ষণ এই পেজ বন্ধ করবেন না।");
+        setCloudStatus("ready");
+      }
+    }, 800);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, actor, cloudStatus]);
+
+  const cloudLogout = async () => {
+    if (CLOUD_MODE) { try { await supabase().auth.signOut(); } catch { /* ignore */ } }
+    setActor(null); setEditorProfile(null); setCloudStatus("idle");
+    cloudLoadedForRef.current = ""; setSyncError(""); setView("home");
   };
 
   const month: BillingMonth | undefined =
@@ -760,6 +930,9 @@ export default function Page() {
       { icon: Wifi, title: "হাই-স্পিড ওয়াইফাই", text: "পড়াশোনা ও কাজের জন্য দ্রুতগতির ইন্টারনেট সংযোগ।", tile: "from-sky-500 to-blue-600", glow: "bg-sky-400/25" },
       { icon: ShieldCheck, title: "নিরাপত্তা ও পরিচ্ছন্নতা", text: "নিরাপদ পরিবেশ ও নিয়মিত পরিচ্ছন্নতা বজায় রাখা হয়।", tile: "from-violet-500 to-purple-600", glow: "bg-violet-400/25" },
     ];
+    const pubSettings = CLOUD_MODE && publicSettings && !actor
+      ? { ...state.settings, ...publicSettings }
+      : state.settings;
     return (
       <div className="min-h-screen">
         {header}{storageBanner}
@@ -827,22 +1000,22 @@ export default function Page() {
                   <span className="glass flex h-10 w-10 items-center justify-center rounded-xl"><BedDouble size={20} /></span>
                   খালি সিট
                 </h2>
-                {state.settings.vacancyInfo ? (
-                  <p className="mt-3 whitespace-pre-wrap text-[16px] leading-relaxed text-white/95">{state.settings.vacancyInfo}</p>
+                {pubSettings.vacancyInfo ? (
+                  <p className="mt-3 whitespace-pre-wrap text-[16px] leading-relaxed text-white/95">{pubSettings.vacancyInfo}</p>
                 ) : (
                   <p className="mt-3 text-[16px] leading-relaxed text-white/95">
                     খালি সিট আছে কিনা জানতে যোগাযোগ করুন — আসন সীমিত, আগে যোগাযোগ করলেই ভালো।
                   </p>
                 )}
-                {(state.settings.phone || state.settings.whatsapp) && (
+                {(pubSettings.phone || pubSettings.whatsapp) && (
                   <div className="mt-5 flex flex-wrap gap-2.5">
-                    {state.settings.phone && (
-                      <a href={`tel:${state.settings.phone}`} className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-white px-5 py-2.5 font-bold text-orange-600 shadow-md transition hover:bg-orange-50 active:scale-[0.98]">
+                    {pubSettings.phone && (
+                      <a href={`tel:${pubSettings.phone}`} className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-white px-5 py-2.5 font-bold text-orange-600 shadow-md transition hover:bg-orange-50 active:scale-[0.98]">
                         <Phone size={17} /> কল করুন
                       </a>
                     )}
-                    {state.settings.whatsapp && (
-                      <a href={waLink(state.settings.whatsapp)} target="_blank" rel="noreferrer" className="glass inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 py-2.5 font-bold text-white transition hover:bg-white/25 active:scale-[0.98]">
+                    {pubSettings.whatsapp && (
+                      <a href={waLink(pubSettings.whatsapp)} target="_blank" rel="noreferrer" className="glass inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 py-2.5 font-bold text-white transition hover:bg-white/25 active:scale-[0.98]">
                         <MessageCircle size={17} /> WhatsApp
                       </a>
                     )}
@@ -859,26 +1032,26 @@ export default function Page() {
                 যোগাযোগ
               </h2>
               <div className="space-y-3">
-                {state.settings.address && (
+                {pubSettings.address && (
                   <p className="flex items-start gap-3 rounded-2xl bg-teal-50/80 px-4 py-3 font-medium text-slate-800">
-                    <MapPin size={19} className="mt-0.5 shrink-0 text-teal-700" /> {state.settings.address}
+                    <MapPin size={19} className="mt-0.5 shrink-0 text-teal-700" /> {pubSettings.address}
                   </p>
                 )}
-                {state.settings.phone && (
-                  <a href={`tel:${state.settings.phone}`} className="flex items-center gap-3 rounded-2xl bg-sky-50 px-4 py-3 font-bold text-sky-900 transition hover:bg-sky-100">
+                {pubSettings.phone && (
+                  <a href={`tel:${pubSettings.phone}`} className="flex items-center gap-3 rounded-2xl bg-sky-50 px-4 py-3 font-bold text-sky-900 transition hover:bg-sky-100">
                     <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow"><Phone size={17} /></span>
-                    {state.settings.phone}
+                    {pubSettings.phone}
                     <ChevronRight size={17} className="ml-auto text-sky-400" />
                   </a>
                 )}
-                {state.settings.whatsapp && (
-                  <a href={waLink(state.settings.whatsapp)} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 font-bold text-emerald-900 transition hover:bg-emerald-100">
+                {pubSettings.whatsapp && (
+                  <a href={waLink(pubSettings.whatsapp)} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 font-bold text-emerald-900 transition hover:bg-emerald-100">
                     <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow"><MessageCircle size={17} /></span>
-                    WhatsApp: {state.settings.whatsapp}
+                    WhatsApp: {pubSettings.whatsapp}
                     <ChevronRight size={17} className="ml-auto text-emerald-400" />
                   </a>
                 )}
-                {!state.settings.address && !state.settings.phone && !state.settings.whatsapp && (
+                {!pubSettings.address && !pubSettings.phone && !pubSettings.whatsapp && (
                   <p className="rounded-2xl bg-slate-50 px-4 py-3 text-slate-600">যোগাযোগের তথ্য শীঘ্রই যোগ করা হবে।</p>
                 )}
               </div>
@@ -892,16 +1065,16 @@ export default function Page() {
           </p>
           <p className="mt-1 text-sm text-teal-100/85">পরিচালিত ব্যাচেলর আবাসন · থাকা · ডাইনিং · ওয়াইফাই</p>
         </footer>
-        {(state.settings.phone || state.settings.whatsapp) && (
+        {(pubSettings.phone || pubSettings.whatsapp) && (
           <div className="no-print fixed inset-x-0 bottom-0 z-40 flex gap-2.5 border-t border-white/60 bg-white/90 p-3 shadow-[0_-10px_30px_-14px_rgba(8,47,73,0.4)] backdrop-blur sm:hidden">
-            {state.settings.phone && (
-              <a href={`tel:${state.settings.phone}`}
+            {pubSettings.phone && (
+              <a href={`tel:${pubSettings.phone}`}
                  className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-teal-700 to-emerald-600 font-bold text-white shadow-lg shadow-emerald-700/30">
                 <Phone size={18} /> কল করুন
               </a>
             )}
-            {state.settings.whatsapp && (
-              <a href={waLink(state.settings.whatsapp)} target="_blank" rel="noreferrer"
+            {pubSettings.whatsapp && (
+              <a href={waLink(pubSettings.whatsapp)} target="_blank" rel="noreferrer"
                  className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-green-600 font-bold text-white shadow-lg shadow-emerald-600/30">
                 <MessageCircle size={18} /> WhatsApp
               </a>
@@ -915,16 +1088,69 @@ export default function Page() {
 
   // ---------- Boarder portal ----------
   if (view === "portal") {
+    const cloudPortalLogin = async (id: string, pin: string): Promise<boolean> => {
+      try {
+        const data = await portalLogin(id, pin);
+        if (!data) return false;
+        const migrated = migrateState(data);
+        if (!migrated) return false;
+        portalCredsRef.current = { id, pin };
+        setPortalCloudState(migrated);
+        setPortalBoarderId(id);
+        return true;
+      } catch {
+        showToast("সার্ভারে যোগাযোগ করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।");
+        return false;
+      }
+    };
+    const portalState = CLOUD_MODE && portalCloudState ? portalCloudState : state;
+    // Portal-এর paidOf/diningOf/dueOf portalState দিয়েই হিসাব করবে
+    const pPaidOf = (entry: BillingEntry) => portalState.payments
+      .filter((x) => x.monthId === entry.monthId && x.boarderId === entry.boarderId)
+      .reduce((sum, x) => sum + x.amount, 0);
+    const pDiningOf = (entry: BillingEntry) => {
+      const m = portalState.months.find((x) => x.id === entry.monthId);
+      return diningCharge(entry.mealCount, m ? m.mealRate : 0, entry.diningEnabled);
+    };
+    const pDueOf = (entry: BillingEntry) => {
+      const m = portalState.months.find((x) => x.id === entry.monthId);
+      return ledgerDue({
+        previousDue: entry.previousDue, runningRent: entry.runningRent,
+        wifiBill: entry.wifiBill, mealCount: entry.mealCount,
+        mealRate: m ? m.mealRate : 0, diningEnabled: entry.diningEnabled,
+        paid: pPaidOf(entry),
+      });
+    };
     return (
       <div className="min-h-screen">
         {header}{storageBanner}
         <main className="mx-auto max-w-4xl px-4 py-8 pb-16">
           <PortalView
-            state={state} boarderId={portalBoarderId}
+            state={portalState} boarderId={portalBoarderId}
+            cloudMode={CLOUD_MODE}
+            portalOptions={portalOptions}
+            pinSet={CLOUD_MODE ? Boolean(publicSettings?.pinSet || portalCloudState) : Boolean(state.settings.pin)}
+            onCloudLogin={cloudPortalLogin}
             onLogin={(id: string) => setPortalBoarderId(id)}
-            onLogout={() => setPortalBoarderId(null)}
-            paidOf={paidOf} diningOf={diningOf} dueOf={dueOf}
-            onTicket={(category: string, description: string) => {
+            onLogout={() => {
+              setPortalBoarderId(null); setPortalCloudState(null);
+              portalCredsRef.current = null;
+            }}
+            paidOf={pPaidOf} diningOf={pDiningOf} dueOf={pDueOf}
+            onTicket={async (category: string, description: string) => {
+              if (CLOUD_MODE) {
+                const creds = portalCredsRef.current;
+                if (!creds) return;
+                try {
+                  const ok = await portalSubmitTicket(creds.id, creds.pin, category, description);
+                  if (!ok) { showToast("অনুরোধ পাঠানো যায়নি। আবার চেষ্টা করুন।"); return; }
+                  showToast("আপনার অনুরোধ পাঠানো হয়েছে।");
+                  await cloudPortalLogin(creds.id, creds.pin);
+                } catch {
+                  showToast("সার্ভারে যোগাযোগ করা যায়নি। আবার চেষ্টা করুন।");
+                }
+                return;
+              }
               const b = boarderById(portalBoarderId);
               if (!b) return;
               const t: Ticket = {
@@ -933,7 +1159,7 @@ export default function Page() {
                 category, description, status: "pending", editorNote: "",
                 createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
               };
-              commit((s) => { s.tickets.unshift(t); return s; },
+              commit((st) => { st.tickets.unshift(t); return st; },
                 { summary: `অভিযোগ/অনুরোধ: ${b.name} (${category})`, actorName: b.name });
               showToast("আপনার অনুরোধ পাঠানো হয়েছে।");
             }}
@@ -946,6 +1172,21 @@ export default function Page() {
   }
 
   // ---------- Editor ----------
+  if (CLOUD_MODE && !actor) {
+    return (
+      <div className="min-h-screen">
+        {header}{storageBanner}
+        <main className="mx-auto max-w-md px-4 py-10 sm:py-14">
+          <EditorLoginForm
+            authChecked={authChecked}
+            cloudError={cloudError}
+            showToast={showToast}
+          />
+        </main>
+        {toastEl}
+      </div>
+    );
+  }
   if (!actor) {
     const actorStyles: Record<Actor, { tile: string; ring: string; note: string }> = {
       "Super Admin": { tile: "from-amber-500 to-orange-600", ring: "hover:border-amber-400 hover:bg-amber-50/70", note: "সব ক্ষমতা — PIN, মুছে ফেলা, আনলক" },
@@ -995,6 +1236,90 @@ export default function Page() {
     );
   }
 
+  if (CLOUD_MODE && cloudStatus !== "ready" && cloudStatus !== "saving") {
+    return (
+      <div className="min-h-screen">
+        {header}{storageBanner}
+        <main className="mx-auto max-w-xl px-4 py-10 sm:py-14">
+          <div className={`${cardCls} animate-rise text-center`}>
+            <span className="mx-auto flex h-[72px] w-[72px] items-center justify-center rounded-[22px] bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-xl shadow-emerald-600/30">
+              <ShieldCheck size={34} />
+            </span>
+            {cloudStatus === "loading" || cloudStatus === "idle" ? (
+              <>
+                <h1 className="mt-4 text-xl font-bold text-slate-900">অনলাইন হিসাব লোড হচ্ছে…</h1>
+                <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">
+                  একটু অপেক্ষা করুন। হিসাব না আসা পর্যন্ত খালি পেজ দেখানো হচ্ছে না,
+                  যাতে আসল হিসাব মুছে না যায়।
+                </p>
+              </>
+            ) : cloudStatus === "migration" ? (
+              <>
+                <h1 className="mt-4 text-xl font-bold text-slate-900">হিসাব অনলাইনে তুলুন</h1>
+                <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">
+                  অনলাইনে এখনো কোনো হিসাব নেই। {localHasData()
+                    ? "এই ব্রাউজারে আগের হিসাব আছে — সেটাই অনলাইনে তুললে সব admin একই হিসাব দেখবেন।"
+                    : "শূন্য থেকে অনলাইনে হিসাব শুরু করুন।"}
+                </p>
+                {actor === "Super Admin" ? (
+                  <div className="mt-5 flex flex-col gap-2.5">
+                    {localHasData() && (
+                      <button className={`${btnPrimary} min-h-[52px] w-full text-[16px]`}
+                        onClick={() => {
+                          if (confirm("এই ব্রাউজারের হিসাব অনলাইনে তোলা হবে। এগিয়ে যাবেন?")) {
+                            finishMigration(true);
+                          }
+                        }}>
+                        এই ব্রাউজারের হিসাব অনলাইনে তুলুন
+                      </button>
+                    )}
+                    <button className={`${localHasData() ? btnGhost : btnPrimary} min-h-[52px] w-full text-[16px]`}
+                      onClick={() => {
+                        if (!localHasData() || confirm("শূন্য থেকে শুরু করলে এই ব্রাউজারের হিসাব অনলাইনে যাবে না। নিশ্চিত?")) {
+                          finishMigration(false);
+                        }
+                      }}>
+                      শূন্য থেকে অনলাইনে শুরু করুন
+                    </button>
+                  </div>
+                ) : (
+                  <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 font-medium text-amber-900 ring-1 ring-amber-100">
+                    প্রথমবার হিসাব অনলাইনে তোলার কাজটা Super Admin করবেন। তাঁকে বলুন একবার login করে হিসাব তুলে দিতে।
+                  </p>
+                )}
+              </>
+            ) : cloudStatus === "conflict" ? (
+              <>
+                <h1 className="mt-4 text-xl font-bold text-slate-900">অন্য admin হিসাব বদলে ফেলেছেন</h1>
+                <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">
+                  আপনার শেষ বদলটা সংরক্ষণ হয়নি, যাতে অন্যের হিসাব মুছে না যায়।
+                  নতুন হিসাব নিয়ে আবার বদলটা করুন।
+                </p>
+                <button className={`${btnPrimary} mt-5 min-h-[52px] w-full text-[16px]`}
+                  onClick={() => loadCloud()}>
+                  নতুন হিসাব লোড করুন
+                </button>
+              </>
+            ) : (
+              <>
+                <h1 className="mt-4 text-xl font-bold text-slate-900">অনলাইন হিসাব পাওয়া যায়নি</h1>
+                <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">{cloudError}</p>
+                <button className={`${btnPrimary} mt-5 min-h-[52px] w-full text-[16px]`}
+                  onClick={() => loadCloud()}>
+                  আবার চেষ্টা করুন
+                </button>
+              </>
+            )}
+            <button className={`${btnGhost} mt-3 w-full`} onClick={cloudLogout}>
+              <LogOut size={16} /> লগআউট
+            </button>
+          </div>
+        </main>
+        {toastEl}
+      </div>
+    );
+  }
+
   const tabs: { id: Tab; label: string; icon: typeof Home }[] = [
     { id: "overview", label: "বর্ডার তালিকা", icon: Users },
     { id: "flats", label: "ফ্ল্যাট/রুম অনুযায়ী", icon: Building2 },
@@ -1014,10 +1339,20 @@ export default function Page() {
             <span className={`flex h-8 w-8 items-center justify-center rounded-xl text-white shadow ${actor === "Super Admin" ? "bg-gradient-to-br from-amber-500 to-orange-600" : "bg-gradient-to-br from-teal-500 to-emerald-600"}`}>
               {actor === "Super Admin" ? <Crown size={16} /> : <ShieldCheck size={16} />}
             </span>
-            <span>লগইন করেছেন: <b className="text-slate-900">{actor}</b></span>
+            <span>লগইন করেছেন: <b className="text-slate-900">{actor}</b>
+              {CLOUD_MODE && editorProfile && <span className="text-slate-500"> · {editorProfile.email}</span>}
+              {CLOUD_MODE && (
+                <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${
+                  cloudStatus === "saving"
+                    ? "bg-amber-50 text-amber-800 ring-amber-200"
+                    : "bg-emerald-50 text-emerald-800 ring-emerald-200"}`}>
+                  {cloudStatus === "saving" ? "অনলাইনে সংরক্ষণ হচ্ছে…" : "অনলাইনে সংরক্ষিত ✓"}
+                </span>
+              )}
+            </span>
           </p>
           <button className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-bold text-slate-600 shadow-sm transition hover:border-red-200 hover:text-red-700 active:scale-[0.97]"
-            onClick={() => { setActor(null); setView("home"); }}>
+            onClick={cloudLogout}>
             <LogOut size={15} /> লগআউট
           </button>
         </div>
@@ -1045,6 +1380,16 @@ export default function Page() {
       </div>
 
       <main className="mx-auto max-w-6xl px-4 py-6 pb-16">
+        {CLOUD_MODE && syncError && (
+          <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 px-4 py-3 font-medium text-red-800 ring-1 ring-red-200">
+            <span>{syncError}</span>
+            <button className={btnPrimary} onClick={() => {
+              lastSavedRef.current = "";
+              setSyncError("");
+              setState((st) => structuredClone(st));
+            }}>আবার সংরক্ষণ করুন</button>
+          </div>
+        )}
         {tab === "overview" && (
           <MainBoarderList
             state={state} actor={actor} month={month}
@@ -1139,8 +1484,22 @@ export default function Page() {
         )}
         {tab === "settings" && (
           <SettingsView
-            state={state} actor={actor} showToast={showToast}
-            onSave={(patch: Partial<AppState["settings"]>, summary: string) => {
+            state={state} actor={actor} showToast={showToast} cloudMode={CLOUD_MODE}
+            onSave={async (patch: Partial<AppState["settings"]>, summary: string) => {
+              if (CLOUD_MODE && patch.pin) {
+                try {
+                  await setPortalPin(patch.pin);
+                } catch {
+                  showToast("PIN সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।");
+                  return;
+                }
+                commit((s) => {
+                  s.settings = { ...s.settings, pin: "", pinSet: true };
+                  return s;
+                }, { summary });
+                showToast("বর্ডার পোর্টালের PIN সেট হয়েছে।");
+                return;
+              }
               commit((s) => { s.settings = { ...s.settings, ...patch }; return s; }, { summary });
               showToast("সেটিংস সংরক্ষিত হয়েছে।");
             }}
@@ -1237,7 +1596,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
     Date.now() - new Date(lastBackupAt).getTime() > 7 * 24 * 3600 * 1000);
   const setupSteps = [
     { label: "সেটিংসে ঠিকানা, ফোন ও WhatsApp বসান", done: !!(state.settings.phone || state.settings.whatsapp), go: () => goTab("settings") },
-    { label: "বর্ডার পোর্টালের PIN সেট করুন (Super Admin)", done: !!state.settings.pin, go: () => goTab("settings") },
+    { label: "বর্ডার পোর্টালের PIN সেট করুন (Super Admin)", done: !!(state.settings.pin || state.settings.pinSet), go: () => goTab("settings") },
     { label: "বর্ডার যোগ করুন — ফ্ল্যাট নম্বর, রুম (A/B/C) ও তাঁর নিজের ভাড়াসহ", done: state.boarders.length > 0, go: onAddBoarder },
     { label: "মাসিক হিসাবে মিল রেট ও ওয়াইফাই বিল বসান", done: !!(month && (month.mealRate > 0 || month.wifiAmount > 0)), go: () => goTab("ledger") },
   ];
@@ -2725,7 +3084,7 @@ function TicketCard({ ticket, boarder, onUpdate }: any) {
   );
 }
 
-function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast }: any) {
+function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast, cloudMode }: any) {
   const [address, setAddress] = useState(state.settings.address);
   const [phone, setPhone] = useState(state.settings.phone);
   const [whatsapp, setWhatsapp] = useState(state.settings.whatsapp);
@@ -2741,7 +3100,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast 
     a.click();
     URL.revokeObjectURL(a.href);
     onBackupDone();
-    showToast("ব্যাকআপ ফাইল ডাউনলোড হয়েছে। ফাইলটি নিরাপদ জায়গায় রাখুন — এতে PIN-সহ সব তথ্য আছে।");
+    showToast(cloudMode ? "ব্যাকআপ ফাইল ডাউনলোড হয়েছে। ফাইলটি নিরাপদ জায়গায় রাখুন।" : "ব্যাকআপ ফাইল ডাউনলোড হয়েছে। ফাইলটি নিরাপদ জায়গায় রাখুন — এতে PIN-সহ সব তথ্য আছে।");
   };
 
   const importBackup = (file: File) => {
@@ -2795,13 +3154,13 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast 
         <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow"><KeyRound size={18} /></span>
           বর্ডার পোর্টালের PIN
-          {state.settings.pin
+          {(state.settings.pin || state.settings.pinSet)
             ? <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">চালু আছে</span>
             : <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">সেট করা হয়নি</span>}
         </h2>
         <p className="mb-4 text-sm text-slate-600">
           সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।
-          {state.settings.pin ? " PIN সেট করা আছে।" : " এখনো PIN সেট করা হয়নি — সেট না করলে বর্ডাররা পোর্টালে ঢুকতে পারবেন না।"}
+          {(state.settings.pin || state.settings.pinSet) ? " PIN সেট করা আছে।" : " এখনো PIN সেট করা হয়নি — সেট না করলে বর্ডাররা পোর্টালে ঢুকতে পারবেন না।"}
         </p>
         {actor === "Super Admin" ? (
           <div className="flex flex-wrap items-end gap-3">
@@ -2831,8 +3190,9 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast 
           ব্যাকআপ
         </h2>
         <p className="mb-4 max-w-2xl text-sm leading-relaxed text-teal-50/95">
-          সব তথ্য এই ব্রাউজারেই সংরক্ষিত থাকে। সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে
-          নিরাপদ জায়গায় রাখুন (ফাইলে PIN-সহ সব তথ্য থাকে)। অন্য কম্পিউটার বা ব্রাউজারে নিতে ব্যাকআপ ফিরিয়ে আনুন।
+          {cloudMode
+            ? "হিসাব অনলাইনে সংরক্ষিত থাকে, সব admin একই হিসাব দেখেন। তবু সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে নিরাপদ জায়গায় রাখুন। ব্যাকআপ ফিরিয়ে আনলে অনলাইনের হিসাব বদলে যাবে।"
+            : "সব তথ্য এই ব্রাউজারেই সংরক্ষিত থাকে। সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে নিরাপদ জায়গায় রাখুন (ফাইলে PIN-সহ সব তথ্য থাকে)। অন্য কম্পিউটার বা ব্রাউজারে নিতে ব্যাকআপ ফিরিয়ে আনুন।"}
         </p>
         <div className="flex flex-wrap gap-2.5">
           <button className={btnAccent} onClick={exportBackup}>
@@ -2854,16 +3214,94 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast 
   );
 }
 
-function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, showToast }: any) {
+
+/** Cloud editor login: email/password (Supabase Auth). Role comes from the
+ *  editors allowlist in the database, never from a button here. */
+function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const signIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    const { error } = await supabase().auth.signInWithPassword({
+      email: email.trim(), password,
+    });
+    setBusy(false);
+    if (error) {
+      showToast("Email বা password ঠিক হয়নি। আবার চেষ্টা করুন।");
+    }
+  };
+
+  const resetPassword = async () => {
+    if (!email.trim()) { showToast("আগে আপনার email লিখুন।"); return; }
+    const { error } = await supabase().auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: window.location.origin + window.location.pathname,
+    });
+    showToast(error
+      ? "Reset email পাঠানো যায়নি। আবার চেষ্টা করুন।"
+      : "Password বদলানোর link আপনার email-এ পাঠানো হয়েছে।");
+  };
+
+  return (
+    <div className="animate-rise overflow-hidden rounded-[28px] border border-white/70 bg-white/95 shadow-[0_24px_56px_-22px_rgba(8,47,73,0.45)] ring-1 ring-slate-900/[0.04]">
+      <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-6 py-7 text-center text-white">
+        <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
+        <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-amber-400/30 blur-3xl" />
+        <span className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
+          <KeyRound size={30} />
+        </span>
+        <h1 className="relative mt-4 text-2xl font-bold">এডিটর লগইন</h1>
+        <p className="relative mt-1 text-sm leading-relaxed text-teal-50/95">
+          আপনার email ও password দিয়ে ঢুকুন। সব admin একই অনলাইন হিসাব দেখবেন।
+        </p>
+      </div>
+      <form className="space-y-4 p-5 sm:p-6" onSubmit={signIn}>
+        {cloudError && (
+          <p className="rounded-2xl bg-red-50 px-4 py-3 font-medium text-red-800 ring-1 ring-red-100">
+            {cloudError}
+          </p>
+        )}
+        <Field label="Email">
+          <input className={inputCls} type="email" autoComplete="email" required
+            value={email} onChange={(e) => setEmail(e.target.value)}
+            placeholder="আপনার email" />
+        </Field>
+        <Field label="Password">
+          <input className={inputCls} type="password" autoComplete="current-password" required
+            value={password} onChange={(e) => setPassword(e.target.value)}
+            placeholder="আপনার password" />
+        </Field>
+        <button type="submit" disabled={busy || !authChecked}
+          className={`${btnPrimary} min-h-[52px] w-full text-[16px]`}>
+          {busy ? "ঢোকা হচ্ছে…" : "লগইন করুন"} <ArrowRight size={17} />
+        </button>
+        <button type="button" onClick={resetPassword}
+          className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
+          Password ভুলে গেছেন?
+        </button>
+        <p className="text-center text-[13px] leading-relaxed text-slate-500">
+          শুধু admin তালিকায় থাকা email দিয়েই ঢোকা যাবে।
+          নতুন account খোলার অপশন এখানে নেই।
+        </p>
+      </form>
+    </div>
+  );
+}
+
+function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, showToast, cloudMode, portalOptions, pinSet, onCloudLogin }: any) {
   const [selected, setSelected] = useState("");
   const [nameSearch, setNameSearch] = useState("");
   const [pin, setPin] = useState("");
   const [category, setCategory] = useState("রক্ষণাবেক্ষণ");
   const [description, setDescription] = useState("");
-  const active = state.boarders.filter((b: Boarder) => b.status === "active");
+  const active = cloudMode && portalOptions?.length
+    ? portalOptions
+    : state.boarders.filter((b: Boarder) => b.status === "active");
   const me: Boarder | undefined = state.boarders.find((b: Boarder) => b.id === boarderId);
 
-  if (!state.settings.pin) {
+  if (cloudMode ? !pinSet && !me : !state.settings.pin) {
     return (
       <EmptyState icon={KeyRound} title="বর্ডার পোর্টাল"
         text="পোর্টাল এখনো চালু হয়নি। অনুগ্রহ করে অফিসে যোগাযোগ করুন।" />
@@ -2886,9 +3324,14 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
         {active.length === 0 ? (
           <p className="text-slate-600">এখনো কোনো বর্ডার যোগ করা হয়নি।</p>
         ) : (
-          <form className="space-y-4" onSubmit={(e) => {
+          <form className="space-y-4" onSubmit={async (e) => {
             e.preventDefault();
             if (!selected) { showToast("আগে নিজের নাম বেছে নিন।"); return; }
+            if (cloudMode) {
+              const ok = await onCloudLogin(selected, pin);
+              if (!ok) showToast("PIN ঠিক হয়নি, বা বারবার ভুল চেষ্টায় কিছুক্ষণ বন্ধ আছে। পরে আবার চেষ্টা করুন।");
+              return;
+            }
             if (pin !== state.settings.pin) { showToast("PIN ঠিক হয়নি। আবার চেষ্টা করুন।"); return; }
             onLogin(selected);
           }}>

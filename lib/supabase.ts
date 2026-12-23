@@ -1,0 +1,166 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { Actor, AppState } from "@/lib/types";
+
+/**
+ * Supabase client (browser only).
+ *
+ * The URL and publishable/anon key are public client values — they identify
+ * the project, they do not grant access. All real protection is Row Level
+ * Security + the editor allowlist + security-definer RPCs in
+ * supabase/schema.sql. The service_role / secret key must NEVER appear here.
+ *
+ * NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY override the
+ * defaults at build time (GitHub Actions variables). Empty/unset values use
+ * the defaults; set NEXT_PUBLIC_SUPABASE_URL=off to force local-only mode.
+ */
+const DEFAULT_URL = "https://ubvwityojujelyjovmpc.supabase.co";
+const DEFAULT_ANON_KEY = "sb_publishable_HgdIBKbfAA0dNt7FvbHeFw_UTVlj-tz";
+
+const envUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const envKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+export const SUPABASE_URL = !envUrl ? DEFAULT_URL : envUrl === "off" ? "" : envUrl;
+export const SUPABASE_ANON_KEY = !envKey ? DEFAULT_ANON_KEY : envKey;
+
+/** Cloud mode is on when a project URL + anon key are configured. */
+export const CLOUD_MODE = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+
+let client: SupabaseClient | null = null;
+
+export function supabase(): SupabaseClient {
+  if (!client) {
+    client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    });
+  }
+  return client;
+}
+
+export interface EditorProfile {
+  email: string;
+  role: Actor;
+  name: string;
+}
+
+export interface CloudStateRow {
+  data: AppState | null;
+  version: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+/** Strip secrets before a state object leaves this browser. The boarder PIN
+ *  lives only as a bcrypt hash in the database (set_portal_pin RPC). */
+export function stateForCloud(state: AppState): AppState {
+  return {
+    ...state,
+    settings: { ...state.settings, pin: "", pinSet: Boolean(state.settings.pinSet || state.settings.pin) },
+  };
+}
+
+/** Role of the signed-in user, or null when not signed in / not allowlisted. */
+export async function fetchEditorProfile(): Promise<EditorProfile | null> {
+  const { data, error } = await supabase().rpc("my_editor_profile");
+  if (error) throw error;
+  if (!data) return null;
+  return data as EditorProfile;
+}
+
+export async function fetchCloudState(): Promise<CloudStateRow> {
+  const { data, error } = await supabase().rpc("get_app_state");
+  if (error) throw error;
+  const row = data as {
+    data: AppState | null; version: number;
+    updated_at: string | null; updated_by: string | null;
+  };
+  return {
+    data: row?.data ?? null,
+    version: Number(row?.version ?? 0),
+    updatedAt: row?.updated_at ?? null,
+    updatedBy: row?.updated_by ?? null,
+  };
+}
+
+export type SaveResult =
+  | { ok: true; version: number }
+  | { ok: false; conflict: true; version: number };
+
+/** Optimistic-concurrency save: fails with conflict when another admin
+ *  saved first, so one editor can never silently overwrite another. */
+export async function saveCloudState(
+  state: AppState, expectedVersion: number
+): Promise<SaveResult> {
+  const { data, error } = await supabase().rpc("save_app_state", {
+    p_data: stateForCloud(state),
+    p_expected_version: expectedVersion,
+  });
+  if (error) throw error;
+  const res = data as { ok: boolean; version: number };
+  return res.ok
+    ? { ok: true, version: Number(res.version) }
+    : { ok: false, conflict: true, version: Number(res.version) };
+}
+
+export interface PublicSettings {
+  address: string;
+  phone: string;
+  whatsapp: string;
+  vacancyInfo: string;
+  pinSet: boolean;
+}
+
+export async function fetchPublicSettings(): Promise<PublicSettings | null> {
+  const { data, error } = await supabase().rpc("public_settings");
+  if (error) throw error;
+  return (data as PublicSettings) ?? null;
+}
+
+export interface PortalBoarderOption {
+  id: string;
+  code: string;
+  name: string;
+  flatNumber: string;
+  roomName: string;
+}
+
+export async function fetchPortalBoarders(): Promise<PortalBoarderOption[]> {
+  const { data, error } = await supabase().rpc("portal_boarders");
+  if (error) throw error;
+  return (data as PortalBoarderOption[]) ?? [];
+}
+
+/** PIN is verified inside the database; only this boarder's slice of the
+ *  accounts comes back. Returns null for a wrong PIN / unknown boarder. */
+export async function portalLogin(
+  boarderId: string, pin: string
+): Promise<AppState | null> {
+  const { data, error } = await supabase().rpc("portal_login", {
+    p_boarder_id: boarderId,
+    p_pin: pin,
+  });
+  if (error) throw error;
+  return (data as AppState) ?? null;
+}
+
+export async function portalSubmitTicket(
+  boarderId: string, pin: string, category: string, description: string
+): Promise<boolean> {
+  const { data, error } = await supabase().rpc("portal_submit_ticket", {
+    p_boarder_id: boarderId,
+    p_pin: pin,
+    p_category: category,
+    p_description: description,
+  });
+  if (error) throw error;
+  return Boolean(data);
+}
+
+/** Super Admin only (enforced in the database). PIN is bcrypt-hashed there. */
+export async function setPortalPin(pin: string): Promise<void> {
+  const { error } = await supabase().rpc("set_portal_pin", { p_pin: pin });
+  if (error) throw error;
+}
