@@ -1458,7 +1458,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
                   <span className="mt-3 grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-50 px-2 py-2.5 text-center">
                     {[
                       ["ভাড়া", money(e ? e.runningRent : b.rent)],
-                      ["ওয়াইফাই", e ? money(e.wifiBill) : "—"],
+                      ["বকেয়া", e ? money(Math.max(0, dueOf(e))) : "—", e && dueOf(e) < 0 ? `অগ্রিম ${money(dueOf(e))}` : ""],
                       ["ডাইনিং", e ? money(diningOf(e)) : "—", e ? diningBreakdown(e, month?.mealRate || 0) : ""],
                       ["আদায়", e ? money(paidOf(e)) : "—"],
                     ].map(([k, v, sub]) => (
