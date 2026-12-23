@@ -1,14 +1,17 @@
-export type Actor = "Super Admin" | "Editor 1" | "Editor 2";
+/** মাত্র দুইটা ভূমিকা, সংখ্যা নির্দিষ্ট নয়: Admin ও Moderator দুজনেই
+ *  হিসাবের সব কাজ পারবেন; শুধু Admin নতুন Admin/Moderator নিয়োগ,
+ *  ভূমিকা বদল ও কাউকে বন্ধ/চালু করতে পারবেন। */
+export type Actor = "Admin" | "Moderator";
 
 export interface Settings {
   address: string;
   phone: string;
   whatsapp: string;
-  pin: string; // common boarder PIN, set by Super Admin (empty = not set yet).
+  pin: string; // common boarder PIN, set by Admin/Moderator (empty = not set yet).
   // In cloud mode the PIN itself never leaves the database (bcrypt hash);
   // pinSet only records that one exists so the UI can show its status.
   pinSet?: boolean;
-  vacancyInfo: string; // editor-written public vacancy note (empty = ask to contact)
+  vacancyInfo: string; // Admin/Moderator-written public vacancy note (empty = ask to contact)
 }
 
 /** Boarder-centric model: a boarder carries their flat number (e.g. 603)

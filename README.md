@@ -9,7 +9,9 @@
 ## যা যা আছে
 
 - **পাবলিক পেজ** — সুবিধাসমূহ, খালি সিট, যোগাযোগের তথ্য
-- **এডিটর প্যানেল** — Super Admin, Editor 1, Editor 2; কে কী বদলালেন তার খাতা (audit log)
+- **অ্যাডমিন প্যানেল** — ভূমিকা মাত্র দুইটা: **Admin** ও **Moderator** (সংখ্যা নির্দিষ্ট নয়)।
+  দুজনেই হিসাবের সব কাজ পারবেন; শুধু Admin নতুন Admin/Moderator নিয়োগ, ভূমিকা বদল
+  ও কাউকে বন্ধ/চালু করতে পারবেন। কে কী বদলালেন তার খাতা (audit log) থাকে
 - **মেইন পেজ: বর্ডার তালিকা** — ফ্ল্যাট নম্বর → রুম (A/B/C) → নাম অনুযায়ী সিরিয়ালি,
   ক্রমিক নং ও চলতি মাসের হিসাবসহ (ভাড়া, ওয়াইফাই, ডাইনিং, আদায়, বকেয়া);
   বর্ডারে চাপ দিলে তাঁর সব মাসের সম্পূর্ণ হিসাব ও আদায়ের ইতিহাস খোলে
@@ -29,7 +31,7 @@
 
 ## প্রথমবার চালু করা (হস্তান্তর নির্দেশনা)
 
-1. ওয়েবসাইট খুলে **এডিটর লগইন** → **Super Admin** বেছে নিন।
+1. ওয়েবসাইট খুলে **অ্যাডমিন লগইন** → **Admin** বেছে নিন।
 2. **সেটিংস**-এ গিয়ে ঠিকানা, ফোন, WhatsApp বসান এবং **বর্ডার পোর্টালের PIN** সেট করুন।
    PIN সেট না করলে বর্ডাররা পোর্টালে ঢুকতে পারবেন না।
 3. **বর্ডার যোগ করুন** — নাম, মোবাইল, ফ্ল্যাট নম্বর (যেমন 603), রুম (A/B/C),
@@ -71,14 +73,14 @@ Repo-র নাম `smart-bachelor-home.github.io` হওয়ায় সা�
 
 ## Supabase দিয়ে multi-device (সব admin একই হিসাব)
 
-বর্তমান code-এ Supabase যোগ করা আছে: editor-রা email/password দিয়ে login
-করেন, হিসাব online database-এ থাকে, সব admin একই হিসাব দেখেন/বদলান।
+বর্তমান code-এ Supabase যোগ করা আছে: Admin/Moderator-রা email/password দিয়ে login
+করেন, হিসাব online database-এ থাকে, সবাই একই হিসাব দেখেন/বদলান।
 বর্ডাররা নিজের ফোন থেকে নাম/ID + common PIN দিয়ে শুধু নিজের হিসাব দেখেন
 (PIN যাচাই database-এর ভিতরে হয়, PIN bcrypt hash-এ থাকে)।
 
 Project: `https://ubvwityojujelyjovmpc.supabase.co` (Singapore, free tier)।
 URL ও publishable/anon key code-এর default হিসেবে `lib/supabase.ts`-এ আছে
-(anon key public client key — আসল সুরক্ষা RLS + editor allowlist)।
+(anon key public client key — আসল সুরক্ষা RLS + Admin/Moderator allowlist)।
 `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` env দিয়ে
 override করা যায়; GitHub Actions-এ repo **Settings → Secrets and variables
 → Actions → Variables**-এ একই নামে বসালে workflow সেগুলো ব্যবহার করবে।
@@ -89,58 +91,72 @@ Local-only mode চাইলে `NEXT_PUBLIC_SUPABASE_URL=off` বসিয়�
 
 1. **SQL চালান:** Supabase Dashboard → **SQL Editor** → `supabase/schema.sql`
    পুরো ফাইলটি paste করে **Run**। Table, RLS ও RPC তৈরি হবে।
-2. **Editor allowlist:** একই SQL Editor-এ ৩ admin-এর আসল email বসিয়ে চালান:
+2. **প্রথম Admin:** একই SQL Editor-এ প্রথম Admin-এর আসল email বসিয়ে চালান
+   (পরে বাকি Admin/Moderator website থেকেই নিয়োগ দেওয়া যাবে):
    ```sql
    insert into public.editors (email, name, role_label) values
-     ('super-admin@example.com', 'Super Admin', 'Super Admin'),
-     ('editor1@example.com', 'Editor 1', 'Editor 1'),
-     ('editor2@example.com', 'Editor 2', 'Editor 2')
+     ('admin@example.com', 'Admin', 'Admin')
    on conflict (email) do update
      set name = excluded.name, role_label = excluded.role_label, is_active = true;
    ```
-3. **Account তৈরি:** প্রত্যেক admin website-এর **এডিটর লগইন** পেজে
-   **"নতুন admin account"** থেকে ওই email দিয়ে নিজের password বসিয়ে
+3. **Account তৈরি:** প্রত্যেকে website-এর **অ্যাডমিন লগইন** পেজে
+   **"নতুন অ্যাকাউন্ট"** থেকে ওই email দিয়ে নিজের password বসিয়ে
    account খুলবেন (email-এ confirmation link এলে তা চাপতে হবে)।
    Dashboard থেকে Add user/invite করলেও হবে, বাধ্যতামূলক নয়।
 4. **Public sign-up চালু রাখুন:** **Authentication → Providers → Email**-এ
-   "Allow new users to sign up" **চালু** থাকতে হবে, নইলে নতুন admin নিজে
+   "Allow new users to sign up" **চালু** থাকতে হবে, নইলে নতুন Admin/Moderator নিজে
    account খুলতে পারবেন না। নিরাপত্তা allowlist-এই: তালিকার বাইরের কেউ
    account খুললেও কোনো হিসাব দেখতে পারবে না (প্রতিটা RPC যাচাই করে)।
 5. **Site URL:** **Authentication → URL Configuration**-এ Site URL
    `https://smart-bachelor-home.github.io/` বসান (password reset link-এর জন্য)।
 6. **Deploy:** code push করলেই GitHub Actions build করে deploy করবে।
 7. **হিসাব online-এ তোলা:** যে browser-এ বর্তমান হিসাব আছে, সেখান থেকে
-   Super Admin login করলে "এই ব্রাউজারের হিসাব অনলাইনে তুলুন" ধাপ আসবে —
-   confirm করলেই বর্ডার/হিসাব/PIN online-এ উঠে যাবে। তারপর বাকি admin-রা
-   নিজের ফোন থেকে login করলেই একই হিসাব দেখবেন।
+   login করলে "এই ব্রাউজারের হিসাব অনলাইনে তুলুন" ধাপ আসবে —
+   confirm করলেই বর্ডার/হিসাব/PIN online-এ উঠে যাবে। তারপর বাকি
+   Admin/Moderator-রা নিজের ফোন থেকে login করলেই একই হিসাব দেখবেন।
 
-### Admin পরিবর্তন (website থেকেই)
+### Admin/Moderator নিয়োগ ও বাদ (website থেকেই)
 
-Super Admin **সেটিংস → অ্যাডমিন ব্যবস্থাপনা** থেকে SQL/dashboard ছোঁয়া
-ছাড়াই admin যোগ, নাম/ভূমিকা বদল ও বন্ধ/চালু করতে পারবেন। প্রতিটা
-পরিবর্তন **পরিবর্তনের খাতা**য় লেখা থাকে।
+ভূমিকা মাত্র দুইটা — **Admin** ও **Moderator** — আর সংখ্যা নির্দিষ্ট নয়:
+প্রয়োজনমতো এক-দুইজন বা তার বেশি Admin ও Moderator থাকতে পারবেন।
+হিসাবের সব কাজ (বর্ডার, আদায়, মুছে ফেলা, মাস আনলক, PIN, ব্যাকআপ)
+দুই ভূমিকাই পারবেন; শুধু নিয়োগ/ভূমিকা বদল/বন্ধ-চালু Admin-এর ক্ষমতা।
+Admin **সেটিংস → অ্যাডমিন ব্যবস্থাপনা** থেকে SQL/dashboard ছোঁয়া ছাড়াই
+এসব করতে পারবেন। প্রতিটা পরিবর্তন **পরিবর্তনের খাতা**য় লেখা থাকে।
 
-- **নতুন admin:** নাম, email, ভূমিকা বসিয়ে যোগ করুন। তারপর তিনি
-  **এডিটর লগইন → নতুন admin account** থেকে একই email দিয়ে নিজের
+- **নতুন নিয়োগ:** নাম, email, ভূমিকা (Admin/Moderator) বসিয়ে যোগ করুন।
+  তারপর তিনি **অ্যাডমিন লগইন → নতুন অ্যাকাউন্ট** থেকে একই email দিয়ে নিজের
   password বসিয়ে account খুলবেন (confirmation link এলে চাপতে হবে),
   তারপর login করলেই হিসাব দেখতে পাবেন। Password reset link দিয়ে
   নতুন account হয় না — reset শুধু আগের account-এর জন্য।
 - **ভূমিকা বদল:** তালিকায় ভূমিকা বেছে সংরক্ষণ করুন; পরের login থেকে
   (বা পেজ reload করলে) নতুন ভূমিকা কার্যকর হবে।
-- **বন্ধ করা:** বন্ধ admin login করলেও হিসাব দেখতে পাবেন না; আবার
-  চালু করলেই আগের মতো ঢুকতে পারবেন। Account মুছে যায় না।
-- **Lockout সুরক্ষা:** শেষ সক্রিয় Super Admin-কে বন্ধ করা বা তাঁর
-  ভূমিকা নামানো যায় না — আগে আরেকজনকে Super Admin করতে হবে।
+- **বন্ধ করা:** বন্ধ Admin/Moderator login করলেও হিসাব দেখতে পাবেন না;
+  আবার চালু করলেই আগের মতো ঢুকতে পারবেন। Account মুছে যায় না।
+- **Lockout সুরক্ষা:** শেষ সক্রিয় Admin-কে বন্ধ করা বা Moderator করা
+  যায় না — আগে আরেকজনকে Admin করতে হবে।
+
+### Client-কে transfer
+
+1. Developer প্রথম Admin হিসেবে login করে **সেটিংস → অ্যাডমিন
+   ব্যবস্থাপনা** থেকে client-এর email দিয়ে তাঁকে **Admin** নিয়োগ দিন।
+2. Client **অ্যাডমিন লগইন → নতুন অ্যাকাউন্ট** থেকে নিজের password
+   বসিয়ে login করে হিসাব দেখে নিন — এখন তিনিও নিয়োগ/বাদ দিতে পারবেন।
+3. তারপর developer চাইলে নিজে **Admin**-ই থেকে যেতে পারেন, অথবা
+   নিজের ভূমিকা **Moderator** করে নিতে পারেন (হিসাবের সব কাজ তখনও
+   পারবেন, শুধু নিয়োগ/বাদ পারবেন না), কিংবা নিজেকে বন্ধও করে দিতে
+   পারেন। শেষ সক্রিয় Admin সুরক্ষা থাকায় client Admin হওয়ার আগে
+   developer নিজেকে নামাতে/বন্ধ করতে পারবেন না — তাই কেউ lockout হবেন না।
 
 ### নিরাপত্তা ও আচরণ
 
-- দুই admin একসঙ্গে বদলালে দ্বিতীয়জন conflict সতর্কতা পাবেন; কারো হিসাব
+- দুজন একসঙ্গে বদলালে দ্বিতীয়জন conflict সতর্কতা পাবেন; কারো হিসাব
   নীরবে overwrite হবে না। নতুন হিসাব load করে আবার বদল করতে হবে।
 - Online হিসাব load না হলে খালি হিসাব দেখানো হয় না — error ও আবার
   চেষ্টার বাটন আসে, যাতে আসল হিসাব মুছে না যায়।
 - Portal PIN ৫ বার ভুল হলে ওই বর্ডারের জন্য ১৫ মিনিট বন্ধ থাকে।
 - Backup export/import আগের মতোই আছে; cloud mode-এ import করলে online
-  হিসাব বদলে যাবে (শুধু Super Admin)। তবু নিয়মিত backup রাখুন।
+  হিসাব বদলে যাবে (Admin/Moderator দুজনেই পারবেন)। তবু নিয়মিত backup রাখুন।
 
 ## প্রযুক্তি
 

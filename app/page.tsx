@@ -41,7 +41,7 @@ const waLink = (num: string): string => {
   if (d.startsWith("01") && d.length === 11) d = "880" + d.slice(1);
   return `https://wa.me/${d}`;
 };
-const ACTORS: Actor[] = ["Super Admin", "Editor 1", "Editor 2"];
+const ACTORS: Actor[] = ["Admin", "Moderator"];
 
 /** Cash is "ক্যাশ" so it never reads like the "নগদ (Nagad)" mobile wallet.
  *  Stored method values ("cash"/"bkash"/"nagad") are unchanged. */
@@ -50,7 +50,7 @@ const methodLabel = (m: Payment["method"]): string =>
 
 /** Dining is never a fixed charge: always show the multiplication behind it
  *  (মিল সংখ্যা × মিল রেট) wherever the charge appears, so a figure like
- *  ৳১,০০০ never looks like a preset amount. Both numbers are editor-entered:
+ *  ৳১,০০০ never looks like a preset amount. Both numbers are Admin/Moderator-entered:
  *  meal count per boarder, meal rate in the month settings. */
 const diningBreakdown = (e: BillingEntry, mealRate: number): string =>
   e.diningEnabled === false
@@ -87,7 +87,22 @@ function migrateState(raw: unknown): AppState | null {
     whatsapp: p.settings.whatsapp || "", pin: p.settings.pin || "",
     vacancyInfo: p.settings.vacancyInfo || "",
   };
-  if (p.version === 2) return { ...p, settings } as AppState;
+  // পুরনো ভূমিকার নাম থাকলে নতুন দুই নামে মেলানো (খাতা/রশিদ/নোটিশে)
+  const roleLabel = (v: any): string =>
+    typeof v === "string" && v.startsWith("Super") ? "Admin"
+    : typeof v === "string" && /^Editor \d+$/.test(v) ? "Moderator"
+    : v;
+  const relabel = (q: any) => ({
+    ...q,
+    entries: q.entries.map((e: any) => ({ ...e, signerRole: roleLabel(e.signerRole || "") })),
+    payments: q.payments.map((x: any) => ({ ...x, receivedBy: roleLabel(x.receivedBy || "") })),
+    notices: q.notices.map((n: any) => ({ ...n, createdBy: roleLabel(n.createdBy || "") })),
+    audit: q.audit.map((a: any) => ({
+      ...a, actor: roleLabel(a.actor || ""),
+      oldValue: roleLabel(a.oldValue || ""), newValue: roleLabel(a.newValue || ""),
+    })),
+  });
+  if (p.version === 2) return { ...relabel(p), settings } as AppState;
   if (p.version !== 1 || !Array.isArray(p.rooms) || !Array.isArray(p.seats)) return null;
   const roomNum = (id: string | null) => p.rooms.find((r: any) => r.id === id)?.number || "";
   const seatLabel = (id: string | null) => p.seats.find((x: any) => x.id === id)?.label || "";
@@ -104,9 +119,9 @@ function migrateState(raw: unknown): AppState | null {
     entries: p.entries.map((e: any) => ({
       ...e, flatSnapshot: e.roomSnapshot || "", roomSnapshot: e.seatSnapshot || "",
     })),
-    payments: p.payments, notices: p.notices,
+    payments: relabel(p).payments, notices: relabel(p).notices,
     tickets: p.tickets.map((t: any) => ({ ...t, locationSnapshot: t.roomNumber || "" })),
-    audit: p.audit,
+    audit: relabel(p).audit,
     boarderCounter: p.boarderCounter || 0, receiptCounter: p.receiptCounter || 0,
   };
 }
@@ -365,7 +380,7 @@ export default function Page() {
     source.settings.pin = "";
     source.settings.pinSet = Boolean(localPin || source.settings.pinSet);
     source.audit = [{
-      id: uid(), at: new Date().toISOString(), actor: actor || "Super Admin",
+      id: uid(), at: new Date().toISOString(), actor: actor || "Admin",
       summary: useLocal
         ? "এই ব্রাউজারের হিসাব অনলাইনে তোলা হয়েছে"
         : "অনলাইনে শূন্য থেকে হিসাব শুরু হয়েছে",
@@ -380,7 +395,7 @@ export default function Page() {
       setState(source);
       lastSavedRef.current = JSON.stringify(stateForCloud(source));
       setCloudStatus("ready");
-      showToast("হিসাব অনলাইনে উঠে গেছে — এখন সব admin একই হিসাব দেখবেন।");
+      showToast("হিসাব অনলাইনে উঠে গেছে — এখন সব Admin/Moderator একই হিসাব দেখবেন।");
     } catch {
       setCloudStatus("migration");
       showToast("অনলাইনে তোলা যায়নি। আবার চেষ্টা করুন — এই ব্রাউজারের হিসাব আগের মতোই আছে।");
@@ -411,7 +426,7 @@ export default function Page() {
         setAuthChecked(true);
         if (!profile) {
           setEditorProfile(null); setActor(null);
-          setCloudError("এই email admin তালিকায় নেই। Super Admin-কে বলুন আপনার email তালিকায় যোগ করতে।");
+          setCloudError("এই email Admin/Moderator তালিকায় নেই। কোনো Admin-কে বলুন আপনার email তালিকায় যোগ করতে।");
           return;
         }
         setEditorProfile(profile);
@@ -447,7 +462,7 @@ export default function Page() {
         const res = await saveCloudState(state, cloudVersionRef.current);
         if (!res.ok) {
           setCloudStatus("conflict");
-          showToast("অন্য admin হিসাব বদলে ফেলেছেন — আপনার বদল সংরক্ষণ হয়নি। পেজ reload করে নতুন হিসাব নিন।");
+          showToast("অন্য Admin/Moderator হিসাব বদলে ফেলেছেন — আপনার বদল সংরক্ষণ হয়নি। পেজ reload করে নতুন হিসাব নিন।");
           return;
         }
         cloudVersionRef.current = res.version;
@@ -592,7 +607,6 @@ export default function Page() {
   };
 
   const deleteBoarder = (b: Boarder) => {
-    if (actor !== "Super Admin") { showToast("শুধু Super Admin বর্ডার মুছতে পারবেন।"); return; }
     const payCount = state.payments.filter((p) => p.boarderId === b.id).length;
     if (!confirm(`${b.name}-এর সব তথ্য মুছে ফেলবেন?${payCount ? ` তাঁর ${bnNum(payCount)}টি আদায়ের রেকর্ডও মুছে যাবে — এটা ফেরানো যাবে না।` : ""}`)) return;
     commit((s) => {
@@ -709,12 +723,9 @@ export default function Page() {
 
   const toggleLock = () => {
     if (!month) return;
-    if (month.locked && actor !== "Super Admin") {
-      showToast("শুধু Super Admin মাস আনলক করতে পারবেন।"); return;
-    }
     if (!confirm(month.locked
       ? `${monthLabel(month.year, month.month)} আনলক করবেন? তাহলে আবার হিসাব বদলানো যাবে।`
-      : `${monthLabel(month.year, month.month)} লক করবেন? লক করলে এই মাসের হিসাব আর বদলানো যাবে না (শুধু Super Admin আনলক করতে পারবেন)।`)) return;
+      : `${monthLabel(month.year, month.month)} লক করবেন? লক করলে এই মাসের হিসাব আর বদলানো যাবে না; দরকার হলে পরে আনলক করা যাবে।`)) return;
     commit((s) => {
       s.months = s.months.map((m) => (m.id === month.id ? { ...m, locked: !m.locked } : m));
       return s;
@@ -743,7 +754,6 @@ export default function Page() {
   };
 
   const deletePayment = (p: Payment) => {
-    if (actor !== "Super Admin") { showToast("শুধু Super Admin আদায় মুছতে পারবেন।"); return; }
     if (!confirm("এই আদায়ের রেকর্ড মুছে ফেলবেন?")) return;
     commit((s) => { s.payments = s.payments.filter((x) => x.id !== p.id); return s; },
       { summary: `আদায় মুছা: ${p.receiptNo} ${money(p.amount)}` });
@@ -898,7 +908,7 @@ export default function Page() {
             <UserRound size={16} /> <span className="hidden xs:inline sm:inline">বর্ডার পোর্টাল</span><span className="sm:hidden">পোর্টাল</span>
           </button>
           <button onClick={() => setView("editor")} className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-[13px] font-bold text-[#0a4152] shadow-md transition hover:bg-teal-50 active:scale-[0.97] sm:px-4 sm:text-sm">
-            <KeyRound size={16} /> এডিটর লগইন
+            <KeyRound size={16} /> অ্যাডমিন লগইন
           </button>
         </div>
       </div>
@@ -908,7 +918,7 @@ export default function Page() {
   const storageBanner = storageBlocked ? (
     <div className="no-print bg-red-700 px-4 py-3 text-center text-sm font-medium text-white">
       এই ব্রাউজারে আগের তথ্য পড়া যাচ্ছে না, তাই নতুন তথ্য সংরক্ষণ বন্ধ রাখা হয়েছে যাতে পুরোনো তথ্য মুছে না যায়।
-      ব্যাকআপ ফাইল থাকলে এডিটর লগইন → সেটিংস থেকে ফিরিয়ে আনুন।{" "}
+      ব্যাকআপ ফাইল থাকলে অ্যাডমিন লগইন → সেটিংস থেকে ফিরিয়ে আনুন।{" "}
       <button className="font-bold underline" onClick={() => {
         if (confirm("শূন্য থেকে নতুন করে শুরু করবেন? পুরোনো তথ্যের একটি কপি ব্রাউজারে রাখা আছে।")) {
           setStorageBlocked(false);
@@ -961,7 +971,7 @@ export default function Page() {
                   <UserRound size={19} /> বর্ডার পোর্টাল <ArrowRight size={17} />
                 </button>
                 <button className="glass inline-flex min-h-[52px] items-center gap-2 rounded-2xl px-7 py-3 text-[16px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => setView("editor")}>
-                  <KeyRound size={19} /> এডিটর লগইন
+                  <KeyRound size={19} /> অ্যাডমিন লগইন
                 </button>
               </div>
               <div className="mx-auto mt-9 grid max-w-lg grid-cols-3 gap-2.5 text-center sm:gap-3">
@@ -1191,9 +1201,8 @@ export default function Page() {
   }
   if (!actor) {
     const actorStyles: Record<Actor, { tile: string; ring: string; note: string }> = {
-      "Super Admin": { tile: "from-amber-500 to-orange-600", ring: "hover:border-amber-400 hover:bg-amber-50/70", note: "সব ক্ষমতা — PIN, মুছে ফেলা, আনলক" },
-      "Editor 1": { tile: "from-teal-500 to-emerald-600", ring: "hover:border-teal-400 hover:bg-teal-50/70", note: "বর্ডার, হিসাব ও আদায় ব্যবস্থাপনা" },
-      "Editor 2": { tile: "from-sky-500 to-blue-600", ring: "hover:border-sky-400 hover:bg-sky-50/70", note: "বর্ডার, হিসাব ও আদায় ব্যবস্থাপনা" },
+      "Admin": { tile: "from-amber-500 to-orange-600", ring: "hover:border-amber-400 hover:bg-amber-50/70", note: "হিসাবের সব কাজ + Admin/Moderator নিয়োগ ও বাদ" },
+      "Moderator": { tile: "from-teal-500 to-emerald-600", ring: "hover:border-teal-400 hover:bg-teal-50/70", note: "হিসাবের সব কাজ" },
     };
     return (
       <div className="min-h-screen">
@@ -1206,7 +1215,7 @@ export default function Page() {
               <span className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
                 <KeyRound size={30} />
               </span>
-              <h1 className="relative mt-4 text-2xl font-bold">এডিটর লগইন</h1>
+              <h1 className="relative mt-4 text-2xl font-bold">অ্যাডমিন লগইন</h1>
               <p className="relative mt-1 text-sm leading-relaxed text-teal-50/95">
                 আপনার ভূমিকা বেছে নিন। কে কী বদলালেন, তা পরিবর্তনের খাতায় লেখা থাকবে।
               </p>
@@ -1221,7 +1230,7 @@ export default function Page() {
                   className={`group flex w-full items-center gap-3.5 rounded-2xl border-2 border-slate-100 bg-slate-50/60 px-4 py-3.5 text-left transition active:scale-[0.99] ${actorStyles[a].ring}`}
                   onClick={() => { setActor(a); setTab("overview"); }}>
                   <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${actorStyles[a].tile} text-white shadow-lg`}>
-                    {a === "Super Admin" ? <Crown size={23} /> : <ShieldCheck size={23} />}
+                    {a === "Admin" ? <Crown size={23} /> : <ShieldCheck size={23} />}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[17px] font-bold text-slate-900">{a}</span>
@@ -1260,39 +1269,33 @@ export default function Page() {
                 <h1 className="mt-4 text-xl font-bold text-slate-900">হিসাব অনলাইনে তুলুন</h1>
                 <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">
                   অনলাইনে এখনো কোনো হিসাব নেই। {localHasData()
-                    ? "এই ব্রাউজারে আগের হিসাব আছে — সেটাই অনলাইনে তুললে সব admin একই হিসাব দেখবেন।"
+                    ? "এই ব্রাউজারে আগের হিসাব আছে — সেটাই অনলাইনে তুললে সব Admin/Moderator একই হিসাব দেখবেন।"
                     : "শূন্য থেকে অনলাইনে হিসাব শুরু করুন।"}
                 </p>
-                {actor === "Super Admin" ? (
-                  <div className="mt-5 flex flex-col gap-2.5">
-                    {localHasData() && (
-                      <button className={`${btnPrimary} min-h-[52px] w-full text-[16px]`}
-                        onClick={() => {
-                          if (confirm("এই ব্রাউজারের হিসাব অনলাইনে তোলা হবে। এগিয়ে যাবেন?")) {
-                            finishMigration(true);
-                          }
-                        }}>
-                        এই ব্রাউজারের হিসাব অনলাইনে তুলুন
-                      </button>
-                    )}
-                    <button className={`${localHasData() ? btnGhost : btnPrimary} min-h-[52px] w-full text-[16px]`}
+                <div className="mt-5 flex flex-col gap-2.5">
+                  {localHasData() && (
+                    <button className={`${btnPrimary} min-h-[52px] w-full text-[16px]`}
                       onClick={() => {
-                        if (!localHasData() || confirm("শূন্য থেকে শুরু করলে এই ব্রাউজারের হিসাব অনলাইনে যাবে না। নিশ্চিত?")) {
-                          finishMigration(false);
+                        if (confirm("এই ব্রাউজারের হিসাব অনলাইনে তোলা হবে। এগিয়ে যাবেন?")) {
+                          finishMigration(true);
                         }
                       }}>
-                      শূন্য থেকে অনলাইনে শুরু করুন
+                      এই ব্রাউজারের হিসাব অনলাইনে তুলুন
                     </button>
-                  </div>
-                ) : (
-                  <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 font-medium text-amber-900 ring-1 ring-amber-100">
-                    প্রথমবার হিসাব অনলাইনে তোলার কাজটা Super Admin করবেন। তাঁকে বলুন একবার login করে হিসাব তুলে দিতে।
-                  </p>
-                )}
+                  )}
+                  <button className={`${localHasData() ? btnGhost : btnPrimary} min-h-[52px] w-full text-[16px]`}
+                    onClick={() => {
+                      if (!localHasData() || confirm("শূন্য থেকে শুরু করলে এই ব্রাউজারের হিসাব অনলাইনে যাবে না। নিশ্চিত?")) {
+                        finishMigration(false);
+                      }
+                    }}>
+                    শূন্য থেকে অনলাইনে শুরু করুন
+                  </button>
+                </div>
               </>
             ) : cloudStatus === "conflict" ? (
               <>
-                <h1 className="mt-4 text-xl font-bold text-slate-900">অন্য admin হিসাব বদলে ফেলেছেন</h1>
+                <h1 className="mt-4 text-xl font-bold text-slate-900">অন্য Admin/Moderator হিসাব বদলে ফেলেছেন</h1>
                 <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">
                   আপনার শেষ বদলটা সংরক্ষণ হয়নি, যাতে অন্যের হিসাব মুছে না যায়।
                   নতুন হিসাব নিয়ে আবার বদলটা করুন।
@@ -1338,8 +1341,8 @@ export default function Page() {
       <div className="no-print sticky top-[68px] z-30 border-b border-white/60 bg-white/85 shadow-[0_10px_30px_-18px_rgba(8,47,73,0.45)] backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pt-3">
           <p className="flex items-center gap-2 text-sm text-slate-600">
-            <span className={`flex h-8 w-8 items-center justify-center rounded-xl text-white shadow ${actor === "Super Admin" ? "bg-gradient-to-br from-amber-500 to-orange-600" : "bg-gradient-to-br from-teal-500 to-emerald-600"}`}>
-              {actor === "Super Admin" ? <Crown size={16} /> : <ShieldCheck size={16} />}
+            <span className={`flex h-8 w-8 items-center justify-center rounded-xl text-white shadow ${actor === "Admin" ? "bg-gradient-to-br from-amber-500 to-orange-600" : "bg-gradient-to-br from-teal-500 to-emerald-600"}`}>
+              {actor === "Admin" ? <Crown size={16} /> : <ShieldCheck size={16} />}
             </span>
             <span>লগইন করেছেন: <b className="text-slate-900">{actor}</b>
               {CLOUD_MODE && editorProfile && <span className="text-slate-500"> · {editorProfile.email}</span>}
@@ -1439,7 +1442,6 @@ export default function Page() {
               showToast("নোটিশ প্রকাশ হয়েছে।");
             }}
             onDelete={(id: string) => {
-              if (actor !== "Super Admin") { showToast("শুধু Super Admin নোটিশ মুছতে পারবেন।"); return; }
               commit((s) => { s.notices = s.notices.filter((n) => n.id !== id); return s; },
                 { summary: "নোটিশ মুছে ফেলা হয়েছে" });
             }}
@@ -1601,7 +1603,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
     Date.now() - new Date(lastBackupAt).getTime() > 7 * 24 * 3600 * 1000);
   const setupSteps = [
     { label: "সেটিংসে ঠিকানা, ফোন ও WhatsApp বসান", done: !!(state.settings.phone || state.settings.whatsapp), go: () => goTab("settings") },
-    { label: "বর্ডার পোর্টালের PIN সেট করুন (Super Admin)", done: !!(state.settings.pin || state.settings.pinSet), go: () => goTab("settings") },
+    { label: "বর্ডার পোর্টালের PIN সেট করুন", done: !!(state.settings.pin || state.settings.pinSet), go: () => goTab("settings") },
     { label: "বর্ডার যোগ করুন — ফ্ল্যাট নম্বর, রুম (A/B/C) ও তাঁর নিজের ভাড়াসহ", done: state.boarders.length > 0, go: onAddBoarder },
     { label: "মাসিক হিসাবে মিল রেট ও ওয়াইফাই বিল বসান", done: !!(month && (month.mealRate > 0 || month.wifiAmount > 0)), go: () => goTab("ledger") },
   ];
@@ -2053,12 +2055,10 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
               চেক-আউট
             </button>
           )}
-          {actor === "Super Admin" && (
-            <button className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]"
-              onClick={() => onDelete(b)}>
-              <Trash2 size={16} /> মুছুন
-            </button>
-          )}
+          <button className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]"
+            onClick={() => onDelete(b)}>
+            <Trash2 size={16} /> মুছুন
+          </button>
         </div>
 
         <div>
@@ -2953,11 +2953,9 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
         <button className={`${btnPrimary} flex-1`} onClick={share}>
           <Share2 size={16} /> শেয়ার করুন
         </button>
-        {actor === "Super Admin" && (
-          <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
-            <Trash2 size={16} /> মুছুন
-          </button>
-        )}
+        <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
+          <Trash2 size={16} /> মুছুন
+        </button>
       </div>
     </Modal>
   );
@@ -3004,11 +3002,9 @@ function NoticesView({ state, actor, onAdd, onDelete }: any) {
                     <p className="text-sm font-medium text-slate-500">{n.createdBy} · {fmtDateTime(n.createdAt)}</p>
                   </div>
                 </div>
-                {actor === "Super Admin" && (
-                  <button className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-red-600 transition hover:bg-red-50" aria-label="নোটিশ মুছুন" onClick={() => onDelete(n.id)}>
-                    <Trash2 size={17} />
-                  </button>
-                )}
+                <button className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-red-600 transition hover:bg-red-50" aria-label="নোটিশ মুছুন" onClick={() => onDelete(n.id)}>
+                  <Trash2 size={17} />
+                </button>
               </div>
               {n.body && <p className="mt-3 whitespace-pre-wrap leading-relaxed text-slate-700">{n.body}</p>}
             </div>
@@ -3079,7 +3075,7 @@ function TicketCard({ ticket, boarder, onUpdate }: any) {
           </select>
         </Field>
         <div className="min-w-[220px] flex-1">
-          <Field label="এডিটরের মন্তব্য">
+          <Field label="অফিসের মন্তব্য">
             <input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
         </div>
@@ -3089,11 +3085,12 @@ function TicketCard({ ticket, boarder, onUpdate }: any) {
   );
 }
 
-/** Super Admin only: add/change/deactivate admins from inside the website.
- *  The database RPCs enforce the role check and the last-Super-Admin guard;
- *  this UI only presents them. A newly added admin still needs an account:
- *  they create it themselves on the editor login page ("নতুন admin account")
- *  with the same email — access is granted by this allowlist, so a stranger
+/** Admin only: appoint/change/deactivate Admins and Moderators from
+ *  inside the website (unlimited numbers of each). The database RPCs
+ *  enforce the role check and the last-active-Admin guard; this UI only
+ *  presents them. A newly appointed person still needs an account: they
+ *  create it themselves on the login page ("নতুন অ্যাকাউন্ট") with the
+ *  same email — access is granted by this allowlist, so a stranger
  *  signing up sees no accounts. */
 function AdminManagement({ myEmail, showToast, onAudit }: any) {
   const [editors, setEditors] = useState<EditorRecord[] | null>(null);
@@ -3101,7 +3098,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
-  const [newRole, setNewRole] = useState<Actor>("Editor 1");
+  const [newRole, setNewRole] = useState<Actor>("Moderator");
   // Per-row edits (name/role) before saving
   const [drafts, setDrafts] = useState<Record<string, { name: string; role: Actor }>>({});
 
@@ -3112,31 +3109,31 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       setLoadError("");
       setDrafts(Object.fromEntries(rows.map((r) => [r.email, { name: r.name, role: r.role }])));
     } catch {
-      setLoadError("Admin তালিকা আনা যায়নি। Internet সংযোগ দেখে আবার চেষ্টা করুন।");
+      setLoadError("Admin/Moderator তালিকা আনা যায়নি। Internet সংযোগ দেখে আবার চেষ্টা করুন।");
     }
   };
   useEffect(() => { reload(); }, []);
 
   const errText = (e: any): string => {
     const m = String(e?.message || e || "");
-    if (m.includes("last_super_admin"))
-      return "শেষ সক্রিয় Super Admin-কে বন্ধ করা বা ভূমিকা নামানো যাবে না — আগে আরেকজনকে Super Admin করুন।";
+    if (m.includes("last_admin"))
+      return "শেষ সক্রিয় Admin-কে বন্ধ করা বা Moderator করা যাবে না — আগে আরেকজনকে Admin করুন।";
     if (m.includes("bad_email")) return "Email ঠিকমতো লিখুন।";
-    if (m.includes("not_super_admin")) return "শুধু Super Admin admin বদলাতে পারবেন।";
+    if (m.includes("not_admin")) return "শুধু Admin নিয়োগ/ভূমিকা বদল/বন্ধ করতে পারবেন।";
     return "সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।";
   };
 
   const addAdmin = async () => {
     const email = newEmail.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      showToast("নতুন admin-এর email ঠিকমতো লিখুন।"); return;
+      showToast("নতুন সদস্যের email ঠিকমতো লিখুন।"); return;
     }
     if (!confirm(`${email}-কে ${newRole} হিসেবে যোগ করবেন?`)) return;
     setBusy(true);
     try {
       await upsertEditor(email, newName.trim(), newRole);
-      onAudit(`অ্যাডমিন যোগ: ${newName.trim() || email} (${email})`, "", newRole);
-      showToast(`Admin যোগ হয়েছে। এখন তিনি এডিটর লগইন পেজে “নতুন admin account” থেকে এই email দিয়ে নিজের password বসিয়ে ঢুকতে পারবেন।`);
+      onAudit(`নিয়োগ: ${newName.trim() || email} (${email}) — ${newRole}`, "", newRole);
+      showToast(`${newRole} নিয়োগ হয়েছে। এখন তিনি অ্যাডমিন লগইন পেজে “নতুন অ্যাকাউন্ট” থেকে এই email দিয়ে নিজের password বসিয়ে ঢুকতে পারবেন।`);
       setNewName(""); setNewEmail("");
       await reload();
     } catch (e) { showToast(errText(e)); }
@@ -3152,9 +3149,9 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
     setBusy(true);
     try {
       await upsertEditor(row.email, d.name.trim(), d.role);
-      onAudit(`অ্যাডমিন বদল: ${d.name.trim() || row.email} (${row.email})`,
+      onAudit(`ভূমিকা বদল: ${d.name.trim() || row.email} (${row.email})`,
         row.role, d.role);
-      showToast("Admin হালনাগাদ হয়েছে।");
+      showToast("হালনাগাদ হয়েছে।");
       await reload();
     } catch (e) { showToast(errText(e)); }
     setBusy(false);
@@ -3168,15 +3165,15 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
     setBusy(true);
     try {
       await setEditorActive(row.email, next);
-      onAudit(`অ্যাডমিন ${next ? "চালু" : "বন্ধ"}: ${row.name || row.email} (${row.email})`,
+      onAudit(`${row.role} ${next ? "চালু" : "বন্ধ"}: ${row.name || row.email} (${row.email})`,
         row.is_active ? "চালু" : "বন্ধ", next ? "চালু" : "বন্ধ");
-      showToast(next ? "Admin চালু হয়েছে।" : "Admin বন্ধ করা হয়েছে।");
+      showToast(next ? `${row.role} চালু হয়েছে।` : `${row.role} বন্ধ করা হয়েছে।`);
       await reload();
     } catch (e) { showToast(errText(e)); }
     setBusy(false);
   };
 
-  const roleBadge = (role: Actor) => role === "Super Admin"
+  const roleBadge = (role: Actor) => role === "Admin"
     ? "bg-amber-50 text-amber-800 ring-amber-200"
     : "bg-teal-50 text-teal-800 ring-teal-100";
 
@@ -3185,12 +3182,14 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
         <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><Users size={18} /></span>
         অ্যাডমিন ব্যবস্থাপনা
-        <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">শুধু Super Admin</span>
+        <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">শুধু Admin</span>
       </h2>
       <p className="mb-4 text-sm leading-relaxed text-slate-600">
-        এখান থেকে admin যোগ, ভূমিকা বদল ও বন্ধ/চালু করা যায়।
-        নতুন admin যোগ করার পর তিনি <b>এডিটর লগইন</b> পেজে
-        <b> “নতুন admin account”</b> থেকে একই email দিয়ে নিজের password বসিয়ে
+        এখান থেকে <b>Admin</b> ও <b>Moderator</b> নিয়োগ, ভূমিকা বদল ও বন্ধ/চালু করা যায়
+        (সংখ্যা নির্দিষ্ট নয়)। হিসাবের সব কাজ দুই ভূমিকাই পারবেন — শুধু এই
+        নিয়োগ/বাদ দেওয়ার ক্ষমতা Admin-এর। নতুন কাউকে যোগ করার পর তিনি
+        <b> অ্যাডমিন লগইন</b> পেজে
+        <b> “নতুন অ্যাকাউন্ট”</b> থেকে একই email দিয়ে নিজের password বসিয়ে
         account খুলবেন (email-এ confirmation link এলে তা চাপতে হবে) —
         তারপর login করলেই এই হিসাব দেখতে পাবেন। তালিকার বাইরের কেউ
         account খুললেও কোনো হিসাব দেখতে পাবেন না।
@@ -3203,7 +3202,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
         </p>
       )}
       {editors === null && !loadError && (
-        <p className="mb-4 text-slate-600">Admin তালিকা আনা হচ্ছে…</p>
+        <p className="mb-4 text-slate-600">Admin/Moderator তালিকা আনা হচ্ছে…</p>
       )}
 
       <div className="space-y-3">
@@ -3249,10 +3248,10 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       </div>
 
       <div className="mt-5 rounded-2xl border border-dashed border-teal-300 bg-teal-50/60 p-4">
-        <h3 className="mb-3 font-bold text-slate-900">নতুন admin যোগ করুন</h3>
+        <h3 className="mb-3 font-bold text-slate-900">নতুন Admin/Moderator নিয়োগ করুন</h3>
         <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
           <Field label="নাম">
-            <input className={inputCls} value={newName} placeholder="নতুন admin-এর নাম"
+            <input className={inputCls} value={newName} placeholder="নতুন সদস্যের নাম"
               onChange={(e) => setNewName(e.target.value)} />
           </Field>
           <Field label="Email">
@@ -3352,26 +3351,22 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
           সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।
           {(state.settings.pin || state.settings.pinSet) ? " PIN সেট করা আছে।" : " এখনো PIN সেট করা হয়নি — সেট না করলে বর্ডাররা পোর্টালে ঢুকতে পারবেন না।"}
         </p>
-        {actor === "Super Admin" ? (
-          <div className="flex flex-wrap items-end gap-3">
-            <Field label="নতুন PIN">
-              <input className={inputCls} type="password" inputMode="numeric" value={pin}
-                onChange={(e) => setPin(e.target.value)} placeholder="কমপক্ষে ৪ সংখ্যা" />
-            </Field>
-            <button className={btnPrimary} onClick={() => {
-              if (!/^\d{4,8}$/.test(pin.trim())) { showToast("PIN ৪ থেকে ৮টি সংখ্যার হতে হবে।"); return; }
-              onSave({ pin: pin.trim() }, "বর্ডার পোর্টালের PIN বদলানো হয়েছে");
-              setPin("");
-            }}>
-              PIN সেট করুন
-            </button>
-          </div>
-        ) : (
-          <p className="text-slate-600">শুধু Super Admin PIN বদলাতে পারবেন।</p>
-        )}
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="নতুন PIN">
+            <input className={inputCls} type="password" inputMode="numeric" value={pin}
+              onChange={(e) => setPin(e.target.value)} placeholder="কমপক্ষে ৪ সংখ্যা" />
+          </Field>
+          <button className={btnPrimary} onClick={() => {
+            if (!/^\d{4,8}$/.test(pin.trim())) { showToast("PIN ৪ থেকে ৮টি সংখ্যার হতে হবে।"); return; }
+            onSave({ pin: pin.trim() }, "বর্ডার পোর্টালের PIN বদলানো হয়েছে");
+            setPin("");
+          }}>
+            PIN সেট করুন
+          </button>
+        </div>
       </div>
 
-      {actor === "Super Admin" && (
+      {actor === "Admin" && (
         cloudMode ? (
           <AdminManagement myEmail={myEmail} showToast={showToast} onAudit={onAudit} />
         ) : (
@@ -3381,8 +3376,8 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
               অ্যাডমিন ব্যবস্থাপনা
             </h2>
             <p className="text-sm leading-relaxed text-slate-600">
-              Database চালু হলে এখান থেকে admin যোগ, ভূমিকা বদল ও বন্ধ/চালু করা যাবে।
-              এখন হিসাব এই browser-এই থাকে, তাই আলাদা admin account নেই।
+              Database চালু হলে এখান থেকে Admin/Moderator নিয়োগ, ভূমিকা বদল ও
+              বন্ধ/চালু করা যাবে। এখন হিসাব এই browser-এই থাকে, তাই আলাদা account নেই।
             </p>
           </div>
         )
@@ -3398,20 +3393,16 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
         </h2>
         <p className="mb-4 max-w-2xl text-sm leading-relaxed text-teal-50/95">
           {cloudMode
-            ? "হিসাব অনলাইনে সংরক্ষিত থাকে, সব admin একই হিসাব দেখেন। তবু সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে নিরাপদ জায়গায় রাখুন। ব্যাকআপ ফিরিয়ে আনলে অনলাইনের হিসাব বদলে যাবে।"
+            ? "হিসাব অনলাইনে সংরক্ষিত থাকে, সব Admin/Moderator একই হিসাব দেখেন। তবু সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে নিরাপদ জায়গায় রাখুন। ব্যাকআপ ফিরিয়ে আনলে অনলাইনের হিসাব বদলে যাবে।"
             : "সব তথ্য এই ব্রাউজারেই সংরক্ষিত থাকে। সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে নিরাপদ জায়গায় রাখুন (ফাইলে PIN-সহ সব তথ্য থাকে)। অন্য কম্পিউটার বা ব্রাউজারে নিতে ব্যাকআপ ফিরিয়ে আনুন।"}
         </p>
         <div className="flex flex-wrap gap-2.5">
           <button className={btnAccent} onClick={exportBackup}>
             <Download size={17} /> ব্যাকআপ ডাউনলোড করুন
           </button>
-          {actor === "Super Admin" ? (
-            <button className="glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => fileRef.current?.click()}>
-              ব্যাকআপ ফিরিয়ে আনুন
-            </button>
-          ) : (
-            <span className="self-center text-sm font-medium text-teal-100/90">ব্যাকআপ ফিরিয়ে আনা শুধু Super Admin করতে পারবেন।</span>
-          )}
+          <button className="glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => fileRef.current?.click()}>
+            ব্যাকআপ ফিরিয়ে আনুন
+          </button>
           <input ref={fileRef} type="file" accept="application/json" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) importBackup(f); e.target.value = ""; }} />
         </div>
@@ -3422,8 +3413,8 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
 }
 
 
-/** Cloud editor login: email/password (Supabase Auth). Role comes from the
- *  editors allowlist in the database, never from a button here. */
+/** Cloud login: email/password (Supabase Auth). Role (Admin/Moderator)
+ *  comes from the allowlist in the database, never from a button here. */
 function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -3434,7 +3425,7 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
     e.preventDefault();
     setBusy(true);
     if (mode === "signup") {
-      // New admin account: access still comes from the editors allowlist —
+      // New account: access still comes from the Admin/Moderator allowlist —
       // signing up alone grants nothing, so this is safe to offer publicly.
       const { data, error } = await supabase().auth.signUp({
         email: email.trim(), password,
@@ -3476,9 +3467,9 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
         <span className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
           <KeyRound size={30} />
         </span>
-        <h1 className="relative mt-4 text-2xl font-bold">এডিটর লগইন</h1>
+        <h1 className="relative mt-4 text-2xl font-bold">অ্যাডমিন লগইন</h1>
         <p className="relative mt-1 text-sm leading-relaxed text-teal-50/95">
-          আপনার email ও password দিয়ে ঢুকুন। সব admin একই অনলাইন হিসাব দেখবেন।
+          আপনার email ও password দিয়ে ঢুকুন। সব Admin/Moderator একই অনলাইন হিসাব দেখবেন।
         </p>
       </div>
       <form className="space-y-4 p-5 sm:p-6" onSubmit={signIn}>
@@ -3499,7 +3490,7 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
         </Field>
         <button type="submit" disabled={busy || !authChecked}
           className={`${btnPrimary} min-h-[52px] w-full text-[16px]`}>
-          {busy ? "অপেক্ষা করুন…" : mode === "signup" ? "নতুন admin account খুলুন" : "লগইন করুন"} <ArrowRight size={17} />
+          {busy ? "অপেক্ষা করুন…" : mode === "signup" ? "নতুন অ্যাকাউন্ট খুলুন" : "লগইন করুন"} <ArrowRight size={17} />
         </button>
         {mode === "login" ? (
           <>
@@ -3509,7 +3500,7 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
             </button>
             <button type="button" onClick={() => setMode("signup")}
               className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
-              নতুন admin account
+              নতুন অ্যাকাউন্ট (Admin/Moderator)
             </button>
           </>
         ) : (
@@ -3520,8 +3511,8 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
         )}
         <p className="text-center text-[13px] leading-relaxed text-slate-500">
           {mode === "signup"
-            ? "Super Admin আপনার email admin তালিকায় যোগ করে থাকলেই account খোলার পর হিসাব দেখতে পাবেন। তালিকার বাইরের email দিয়ে account খুললে কোনো হিসাব দেখা যাবে না।"
-            : "শুধু admin তালিকায় থাকা email দিয়েই ঢোকা যাবে।"}
+            ? "কোনো Admin আপনার email তালিকায় যোগ করে থাকলেই account খোলার পর হিসাব দেখতে পাবেন। তালিকার বাইরের email দিয়ে account খুললে কোনো হিসাব দেখা যাবে না।"
+            : "শুধু Admin/Moderator তালিকায় থাকা email দিয়েই ঢোকা যাবে।"}
         </p>
       </form>
     </div>

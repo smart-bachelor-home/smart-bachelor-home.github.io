@@ -5,10 +5,14 @@
 --
 -- Architecture (pragmatic):
 --   * হিসাবের পুরো AppState একটাই সারিতে (app_state.data jsonb) থাকে —
---     website-এর বিদ্যমান কাঠামো অক্ষুণ্ণ রেখে সব admin একই হিসাব দেখেন।
---   * version দিয়ে optimistic concurrency: দুই admin একসঙ্গে বদলালে
+--     website-এর বিদ্যমান কাঠামো অক্ষুণ্ণ রেখে সব Admin/Moderator একই
+--     হিসাব দেখেন।
+--   * version দিয়ে optimistic concurrency: দুজন একসঙ্গে বদলালে
 --     দ্বিতীয়জন conflict সতর্কতা পাবেন, কারো হিসাব নীরবে মুছবে না।
---   * Editor = Supabase Auth email/password + editors allowlist।
+--   * ভূমিকা মাত্র দুইটা, সংখ্যা নির্দিষ্ট নয়: Admin ও Moderator।
+--     দুজনেই হিসাবের সব কাজ পারবেন; শুধু Admin নতুন Admin/Moderator
+--     নিয়োগ, ভূমিকা বদল ও কাউকে বন্ধ/চালু করতে পারবেন।
+--   * Login = Supabase Auth email/password + editors allowlist।
 --     allowlist-এ না থাকলে login হলেও কোনো তথ্য পাওয়া যাবে না।
 --   * বর্ডার portal: নাম/ID + common PIN, যাচাই database-এর ভিতরে (RPC),
 --     শুধু ওই বর্ডারের হিসাবই ফেরত আসে। PIN bcrypt hash-এ থাকে।
@@ -23,15 +27,38 @@ create extension if not exists pgcrypto;
 -- Tables (RLS চালু, কোনো সরাসরি policy নেই = শুধু RPC দিয়ে প্রবেশ)
 -- ---------------------------------------------------------------------
 
--- Editor allowlist: কে কোন ভূমিকা। email দিয়েই মিলিয়ে দেখা হয়,
--- তাই account তৈরির আগেই সারি বসানো যায়।
+-- Admin/Moderator allowlist: কে কোন ভূমিকা। email দিয়েই মিলিয়ে দেখা
+-- হয়, তাই account তৈরির আগেই সারি বসানো যায়। সংখ্যার কোনো সীমা নেই।
 create table if not exists public.editors (
   email text primary key,
   name text not null default '',
-  role_label text not null check (role_label in ('Super Admin', 'Editor 1', 'Editor 2')),
+  role_label text not null check (role_label in ('Admin', 'Moderator')),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+-- পুরনো তিন-ভূমিকার নাম থেকে migration (আগে schema চালানো থাকলে):
+-- পুরনো সর্বোচ্চ ভূমিকা → Admin, বাকি পুরনো ভূমিকা → Moderator।
+-- Constraint আগে সরিয়ে তারপর নাম বদলে নতুন constraint বসানো হয়,
+-- তাই বারবার চালালেও নিরাপদ।
+do $$
+declare c record;
+begin
+  for c in
+    select conname from pg_constraint
+     where conrelid = 'public.editors'::regclass and contype = 'c'
+       and pg_get_constraintdef(oid) like '%role_label%'
+  loop
+    execute format('alter table public.editors drop constraint %I', c.conname);
+  end loop;
+  update public.editors
+     set role_label = case when role_label like 'Super%' then 'Admin'
+                           else 'Moderator' end
+   where role_label not in ('Admin', 'Moderator');
+  alter table public.editors
+    add constraint editors_role_label_check
+    check (role_label in ('Admin', 'Moderator'));
+end $$;
 
 -- হিসাবের একমাত্র সারি। data null = এখনো online-এ হিসাব তোলা হয়নি।
 create table if not exists public.app_state (
@@ -70,7 +97,7 @@ revoke all on public.editors, public.app_state, public.portal_pin, public.portal
   from anon, authenticated;
 
 -- ---------------------------------------------------------------------
--- Helper: বর্তমান login করা ব্যবহারকারী allowlisted editor কিনা
+-- Helper: বর্তমান login করা ব্যবহারকারী allowlisted Admin/Moderator কিনা
 -- ---------------------------------------------------------------------
 create or replace function public.current_editor_role()
 returns text
@@ -88,13 +115,14 @@ returns boolean
 language sql stable security definer set search_path = public
 as $$ select public.current_editor_role() is not null; $$;
 
-create or replace function public.is_super_admin()
+-- Admin কিনা (নিয়োগ/বাদ দেওয়ার ক্ষমতা শুধু Admin-এর)
+create or replace function public.is_admin()
 returns boolean
 language sql stable security definer set search_path = public
-as $$ select public.current_editor_role() = 'Super Admin'; $$;
+as $$ select public.current_editor_role() = 'Admin'; $$;
 
 -- ---------------------------------------------------------------------
--- Editor RPCs
+-- Admin/Moderator RPCs
 -- ---------------------------------------------------------------------
 
 -- Login-এর পর নিজের ভূমিকা জানা (allowlist-এ না থাকলে null)
@@ -111,7 +139,7 @@ as $$
    and lower(e.email) = lower(coalesce(auth.jwt() ->> 'email', ''));
 $$;
 
--- পুরো হিসাব পড়া (শুধু editor)
+-- পুরো হিসাব পড়া (Admin ও Moderator দুজনেই)
 create or replace function public.get_app_state()
 returns jsonb
 language plpgsql stable security definer set search_path = public
@@ -132,7 +160,7 @@ begin
 end;
 $$;
 
--- হিসাব সংরক্ষণ (শুধু editor, version মিললেই)। PIN কখনো state-এ রাখা হয় না।
+-- হিসাব সংরক্ষণ (Admin ও Moderator দুজনেই, version মিললেই)। PIN কখনো state-এ রাখা হয় না।
 create or replace function public.save_app_state(p_data jsonb, p_expected_version bigint)
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -167,14 +195,14 @@ begin
 end;
 $$;
 
--- Portal PIN বসানো/বদলানো (শুধু Super Admin, bcrypt hash)
+-- Portal PIN বসানো/বদলানো (Admin ও Moderator দুজনেই, bcrypt hash)
 create or replace function public.set_portal_pin(p_pin text)
 returns void
 language plpgsql security definer set search_path = public
 as $$
 begin
-  if not public.is_super_admin() then
-    raise exception 'not_super_admin' using errcode = '42501';
+  if not public.is_editor() then
+    raise exception 'not_an_editor' using errcode = '42501';
   end if;
   if p_pin is null or p_pin !~ '^[0-9]{4,8}$' then
     raise exception 'bad_pin' using errcode = '22023';
@@ -327,7 +355,7 @@ end;
 $$;
 
 -- Portal থেকে অভিযোগ/অনুরোধ (PIN যাচাইসহ; state-এর version বাড়ে,
--- তাই editor-এর খোলা পেজ পুরনো version দিয়ে overwrite করতে পারবে না)
+-- তাই কারো খোলা পেজ পুরনো version দিয়ে overwrite করতে পারবে না)
 create or replace function public.portal_submit_ticket(
   p_boarder_id text, p_pin text, p_category text, p_description text
 )
@@ -396,8 +424,9 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
--- Admin ব্যবস্থাপনা (শুধু Super Admin, website-এর সেটিংস থেকে)
--- শেষ সক্রিয় Super Admin-কে বন্ধ/ভূমিকা নামানো যায় না — lockout আটকাতে।
+-- অ্যাডমিন ব্যবস্থাপনা (শুধু Admin, website-এর সেটিংস থেকে)
+-- Admin/Moderator সংখ্যা নির্দিষ্ট নয়। শেষ সক্রিয় Admin-কে বন্ধ করা
+-- বা Moderator করা যায় না — সবাই lockout হয়ে যাওয়া আটকাতে।
 -- ---------------------------------------------------------------------
 
 create or replace function public.list_editors()
@@ -405,21 +434,20 @@ returns jsonb
 language plpgsql stable security definer set search_path = public
 as $$
 begin
-  if not public.is_super_admin() then
-    raise exception 'not_super_admin' using errcode = '42501';
+  if not public.is_admin() then
+    raise exception 'not_admin' using errcode = '42501';
   end if;
   return coalesce((
     select jsonb_agg(jsonb_build_object(
       'email', e.email, 'name', e.name, 'role', e.role_label,
       'is_active', e.is_active
-    ) order by case e.role_label
-        when 'Super Admin' then 0 when 'Editor 1' then 1 else 2 end, e.email)
+    ) order by case e.role_label when 'Admin' then 0 else 1 end, e.email)
     from public.editors e
   ), '[]'::jsonb);
 end;
 $$;
 
--- নতুন admin যোগ বা বিদ্যমানের নাম/ভূমিকা বদল। যোগ করলে সক্রিয় হয়।
+-- নতুন Admin/Moderator নিয়োগ বা বিদ্যমানের নাম/ভূমিকা বদল। যোগ করলে সক্রিয় হয়।
 create or replace function public.upsert_editor(p_email text, p_name text, p_role text)
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -427,26 +455,26 @@ as $$
 declare
   clean_email text := lower(trim(coalesce(p_email, '')));
   existing public.editors%rowtype;
-  active_supers int;
+  active_admins int;
 begin
-  if not public.is_super_admin() then
-    raise exception 'not_super_admin' using errcode = '42501';
+  if not public.is_admin() then
+    raise exception 'not_admin' using errcode = '42501';
   end if;
   if clean_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
     raise exception 'bad_email' using errcode = '22023';
   end if;
-  if p_role not in ('Super Admin', 'Editor 1', 'Editor 2') then
+  if p_role not in ('Admin', 'Moderator') then
     raise exception 'bad_role' using errcode = '22023';
   end if;
 
   select * into existing from public.editors where lower(email) = clean_email;
-  -- শেষ সক্রিয় Super Admin-এর ভূমিকা নামানো যাবে না
+  -- শেষ সক্রিয় Admin-কে Moderator করা যাবে না
   if existing.email is not null and existing.is_active
-     and existing.role_label = 'Super Admin' and p_role <> 'Super Admin' then
-    select count(*) into active_supers from public.editors
-     where is_active and role_label = 'Super Admin';
-    if active_supers <= 1 then
-      raise exception 'last_super_admin' using errcode = '23514';
+     and existing.role_label = 'Admin' and p_role <> 'Admin' then
+    select count(*) into active_admins from public.editors
+     where is_active and role_label = 'Admin';
+    if active_admins <= 1 then
+      raise exception 'last_admin' using errcode = '23514';
     end if;
   end if;
 
@@ -459,7 +487,7 @@ begin
 end;
 $$;
 
--- Admin বন্ধ/চালু করা। শেষ সক্রিয় Super Admin বন্ধ করা যাবে না।
+-- Admin/Moderator বন্ধ/চালু করা। শেষ সক্রিয় Admin বন্ধ করা যাবে না।
 create or replace function public.set_editor_active(p_email text, p_active boolean)
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -467,21 +495,21 @@ as $$
 declare
   clean_email text := lower(trim(coalesce(p_email, '')));
   existing public.editors%rowtype;
-  active_supers int;
+  active_admins int;
 begin
-  if not public.is_super_admin() then
-    raise exception 'not_super_admin' using errcode = '42501';
+  if not public.is_admin() then
+    raise exception 'not_admin' using errcode = '42501';
   end if;
   select * into existing from public.editors where lower(email) = clean_email;
   if existing.email is null then
     raise exception 'editor_not_found' using errcode = 'P0002';
   end if;
   if not coalesce(p_active, false) and existing.is_active
-     and existing.role_label = 'Super Admin' then
-    select count(*) into active_supers from public.editors
-     where is_active and role_label = 'Super Admin';
-    if active_supers <= 1 then
-      raise exception 'last_super_admin' using errcode = '23514';
+     and existing.role_label = 'Admin' then
+    select count(*) into active_admins from public.editors
+     where is_active and role_label = 'Admin';
+    if active_admins <= 1 then
+      raise exception 'last_admin' using errcode = '23514';
     end if;
   end if;
   update public.editors set is_active = coalesce(p_active, false)
@@ -496,7 +524,9 @@ $$;
 -- ---------------------------------------------------------------------
 revoke all on function public.current_editor_role() from public, anon, authenticated;
 revoke all on function public.is_editor() from public, anon, authenticated;
-revoke all on function public.is_super_admin() from public, anon, authenticated;
+revoke all on function public.is_admin() from public, anon, authenticated;
+-- পুরনো সর্বোচ্চ-ভূমিকার helper থাকলে সরিয়ে দেওয়া (নতুন নাম is_admin)
+drop function if exists public.is_super_admin();
 
 revoke all on function public.my_editor_profile() from public, anon;
 grant execute on function public.my_editor_profile() to authenticated;
@@ -525,19 +555,20 @@ grant execute on function public.portal_login(text, text) to anon, authenticated
 grant execute on function public.portal_submit_ticket(text, text, text, text) to anon, authenticated;
 
 -- ---------------------------------------------------------------------
--- Editor allowlist বসানোর উদাহরণ (আসল email দিয়ে বদলে চালান):
+-- প্রথম Admin বসানোর উদাহরণ (আসল email দিয়ে বদলে চালান; পরে বাকি
+-- Admin/Moderator website থেকেই নিয়োগ দেওয়া যাবে, সংখ্যা নির্দিষ্ট নয়):
 --
 -- insert into public.editors (email, name, role_label) values
---   ('super-admin@example.com', 'Super Admin', 'Super Admin'),
---   ('editor1@example.com', 'Editor 1', 'Editor 1'),
---   ('editor2@example.com', 'Editor 2', 'Editor 2')
+--   ('admin@example.com', 'Admin', 'Admin'),
+--   ('moderator@example.com', 'Moderator', 'Moderator')
 -- on conflict (email) do update
 --   set name = excluded.name, role_label = excluded.role_label, is_active = true;
 --
--- তারপর প্রত্যেক admin website-এর এডিটর লগইন পেজে "নতুন admin account"
+-- তারপর প্রত্যেকে website-এর অ্যাডমিন লগইন পেজে "নতুন অ্যাকাউন্ট"
 -- থেকে ওই email দিয়ে নিজের password বসিয়ে account খুলবেন (email
 -- confirmation link এলে তা চাপতে হবে)। তাই Authentication → Providers →
 -- Email-এ "Allow new users to sign up" চালু রাখুন — allowlist-এর বাইরের
 -- কেউ account খুললেও কোনো হিসাব দেখতে পারবে না (RPC-তে যাচাই হয়)।
--- পরের admin বদল website-এর সেটিংস → অ্যাডমিন ব্যবস্থাপনা থেকেই হবে।
+-- পরের নিয়োগ/বাদ website-এর সেটিংস → অ্যাডমিন ব্যবস্থাপনা থেকেই হবে
+-- (শুধু Admin পারবেন)।
 -- ---------------------------------------------------------------------

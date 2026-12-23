@@ -6,7 +6,7 @@ import type { Actor, AppState } from "@/lib/types";
  *
  * The URL and publishable/anon key are public client values — they identify
  * the project, they do not grant access. All real protection is Row Level
- * Security + the editor allowlist + security-definer RPCs in
+ * Security + the Admin/Moderator allowlist + security-definer RPCs in
  * supabase/schema.sql. The service_role / secret key must NEVER appear here.
  *
  * NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY override the
@@ -62,12 +62,19 @@ export function stateForCloud(state: AppState): AppState {
   };
 }
 
+/** Map a role label from the database to the two current roles, so a
+ *  not-yet-migrated database row still displays correctly. */
+export function normalizeRole(role: string): Actor {
+  return role === "Admin" || role.startsWith("Super") ? "Admin" : "Moderator";
+}
+
 /** Role of the signed-in user, or null when not signed in / not allowlisted. */
 export async function fetchEditorProfile(): Promise<EditorProfile | null> {
   const { data, error } = await supabase().rpc("my_editor_profile");
   if (error) throw error;
   if (!data) return null;
-  return data as EditorProfile;
+  const profile = data as EditorProfile;
+  return { ...profile, role: normalizeRole(profile.role) };
 }
 
 export async function fetchCloudState(): Promise<CloudStateRow> {
@@ -90,7 +97,7 @@ export type SaveResult =
   | { ok: false; conflict: true; version: number };
 
 /** Optimistic-concurrency save: fails with conflict when another admin
- *  saved first, so one editor can never silently overwrite another. */
+ *  saved first, so one Admin/Moderator can never silently overwrite another. */
 export async function saveCloudState(
   state: AppState, expectedVersion: number
 ): Promise<SaveResult> {
@@ -159,7 +166,7 @@ export async function portalSubmitTicket(
   return Boolean(data);
 }
 
-/** Super Admin only (enforced in the database). PIN is bcrypt-hashed there. */
+/** Any active Admin/Moderator (enforced in the database). PIN is bcrypt-hashed there. */
 export async function setPortalPin(pin: string): Promise<void> {
   const { error } = await supabase().rpc("set_portal_pin", { p_pin: pin });
   if (error) throw error;
@@ -172,13 +179,15 @@ export interface EditorRecord {
   is_active: boolean;
 }
 
-/** Admin management — Super Admin only, enforced inside each RPC,
- *  including the guard that the last active Super Admin cannot be
- *  demoted or deactivated (lockout protection). */
+/** Admin management — Admin only, enforced inside each RPC, including
+ *  the guard that the last active Admin cannot be demoted or deactivated
+ *  (lockout protection). Moderators never see or call these. */
 export async function listEditors(): Promise<EditorRecord[]> {
   const { data, error } = await supabase().rpc("list_editors");
   if (error) throw error;
-  return (data as EditorRecord[]) ?? [];
+  return ((data as EditorRecord[]) ?? []).map((r) => ({
+    ...r, role: normalizeRole(r.role),
+  }));
 }
 
 export async function upsertEditor(
