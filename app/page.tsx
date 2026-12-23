@@ -15,9 +15,11 @@ import type {
 } from "@/lib/types";
 import {
   CLOUD_MODE, fetchCloudState, fetchEditorProfile, fetchPortalBoarders,
-  fetchPublicSettings, portalLogin, portalSubmitTicket, saveCloudState,
-  setPortalPin, stateForCloud, supabase,
-  type EditorProfile, type PortalBoarderOption, type PublicSettings,
+  fetchPublicSettings, listEditors, portalLogin, portalSubmitTicket,
+  saveCloudState, setEditorActive, setPortalPin, stateForCloud, supabase,
+  upsertEditor,
+  type EditorProfile, type EditorRecord, type PortalBoarderOption,
+  type PublicSettings,
 } from "@/lib/supabase";
 import {
   arrangeBoarders, bnNum, compareBoarderLocation, compareBoarderSerial, diningCharge,
@@ -1485,6 +1487,9 @@ export default function Page() {
         {tab === "settings" && (
           <SettingsView
             state={state} actor={actor} showToast={showToast} cloudMode={CLOUD_MODE}
+            myEmail={editorProfile?.email || ""}
+            onAudit={(summary: string, oldValue = "", newValue = "") =>
+              commit((s) => s, { summary, oldValue, newValue })}
             onSave={async (patch: Partial<AppState["settings"]>, summary: string) => {
               if (CLOUD_MODE && patch.pin) {
                 try {
@@ -3084,7 +3089,192 @@ function TicketCard({ ticket, boarder, onUpdate }: any) {
   );
 }
 
-function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast, cloudMode }: any) {
+/** Super Admin only: add/change/deactivate admins from inside the website.
+ *  The database RPCs enforce the role check and the last-Super-Admin guard;
+ *  this UI only presents them. A newly added admin still needs an account:
+ *  they create it themselves on the editor login page ("নতুন admin account")
+ *  with the same email — access is granted by this allowlist, so a stranger
+ *  signing up sees no accounts. */
+function AdminManagement({ myEmail, showToast, onAudit }: any) {
+  const [editors, setEditors] = useState<EditorRecord[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newRole, setNewRole] = useState<Actor>("Editor 1");
+  // Per-row edits (name/role) before saving
+  const [drafts, setDrafts] = useState<Record<string, { name: string; role: Actor }>>({});
+
+  const reload = async () => {
+    try {
+      const rows = await listEditors();
+      setEditors(rows);
+      setLoadError("");
+      setDrafts(Object.fromEntries(rows.map((r) => [r.email, { name: r.name, role: r.role }])));
+    } catch {
+      setLoadError("Admin তালিকা আনা যায়নি। Internet সংযোগ দেখে আবার চেষ্টা করুন।");
+    }
+  };
+  useEffect(() => { reload(); }, []);
+
+  const errText = (e: any): string => {
+    const m = String(e?.message || e || "");
+    if (m.includes("last_super_admin"))
+      return "শেষ সক্রিয় Super Admin-কে বন্ধ করা বা ভূমিকা নামানো যাবে না — আগে আরেকজনকে Super Admin করুন।";
+    if (m.includes("bad_email")) return "Email ঠিকমতো লিখুন।";
+    if (m.includes("not_super_admin")) return "শুধু Super Admin admin বদলাতে পারবেন।";
+    return "সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।";
+  };
+
+  const addAdmin = async () => {
+    const email = newEmail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      showToast("নতুন admin-এর email ঠিকমতো লিখুন।"); return;
+    }
+    if (!confirm(`${email}-কে ${newRole} হিসেবে যোগ করবেন?`)) return;
+    setBusy(true);
+    try {
+      await upsertEditor(email, newName.trim(), newRole);
+      onAudit(`অ্যাডমিন যোগ: ${newName.trim() || email} (${email})`, "", newRole);
+      showToast(`Admin যোগ হয়েছে। এখন তিনি এডিটর লগইন পেজে “নতুন admin account” থেকে এই email দিয়ে নিজের password বসিয়ে ঢুকতে পারবেন।`);
+      setNewName(""); setNewEmail("");
+      await reload();
+    } catch (e) { showToast(errText(e)); }
+    setBusy(false);
+  };
+
+  const saveRow = async (row: EditorRecord) => {
+    const d = drafts[row.email] || { name: row.name, role: row.role };
+    if (d.name.trim() === row.name && d.role === row.role) {
+      showToast("কোনো বদল করা হয়নি।"); return;
+    }
+    if (!confirm(`${row.email}-এর ভূমিকা ${row.role} থেকে ${d.role} করবেন?`)) return;
+    setBusy(true);
+    try {
+      await upsertEditor(row.email, d.name.trim(), d.role);
+      onAudit(`অ্যাডমিন বদল: ${d.name.trim() || row.email} (${row.email})`,
+        row.role, d.role);
+      showToast("Admin হালনাগাদ হয়েছে।");
+      await reload();
+    } catch (e) { showToast(errText(e)); }
+    setBusy(false);
+  };
+
+  const toggleActive = async (row: EditorRecord) => {
+    const next = !row.is_active;
+    if (!confirm(next
+      ? `${row.email}-কে আবার চালু করবেন? তিনি আবার login করে হিসাব দেখতে পারবেন।`
+      : `${row.email}-কে বন্ধ করবেন? তিনি আর login করে হিসাব দেখতে পারবেন না।`)) return;
+    setBusy(true);
+    try {
+      await setEditorActive(row.email, next);
+      onAudit(`অ্যাডমিন ${next ? "চালু" : "বন্ধ"}: ${row.name || row.email} (${row.email})`,
+        row.is_active ? "চালু" : "বন্ধ", next ? "চালু" : "বন্ধ");
+      showToast(next ? "Admin চালু হয়েছে।" : "Admin বন্ধ করা হয়েছে।");
+      await reload();
+    } catch (e) { showToast(errText(e)); }
+    setBusy(false);
+  };
+
+  const roleBadge = (role: Actor) => role === "Super Admin"
+    ? "bg-amber-50 text-amber-800 ring-amber-200"
+    : "bg-teal-50 text-teal-800 ring-teal-100";
+
+  return (
+    <div className={cardCls}>
+      <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><Users size={18} /></span>
+        অ্যাডমিন ব্যবস্থাপনা
+        <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">শুধু Super Admin</span>
+      </h2>
+      <p className="mb-4 text-sm leading-relaxed text-slate-600">
+        এখান থেকে admin যোগ, ভূমিকা বদল ও বন্ধ/চালু করা যায়।
+        নতুন admin যোগ করার পর তিনি <b>এডিটর লগইন</b> পেজে
+        <b> “নতুন admin account”</b> থেকে একই email দিয়ে নিজের password বসিয়ে
+        account খুলবেন (email-এ confirmation link এলে তা চাপতে হবে) —
+        তারপর login করলেই এই হিসাব দেখতে পাবেন। তালিকার বাইরের কেউ
+        account খুললেও কোনো হিসাব দেখতে পাবেন না।
+      </p>
+
+      {loadError && (
+        <p className="mb-4 rounded-2xl bg-red-50 px-4 py-3 font-medium text-red-800 ring-1 ring-red-100">
+          {loadError}{" "}
+          <button className="font-bold underline" onClick={reload}>আবার চেষ্টা করুন</button>
+        </p>
+      )}
+      {editors === null && !loadError && (
+        <p className="mb-4 text-slate-600">Admin তালিকা আনা হচ্ছে…</p>
+      )}
+
+      <div className="space-y-3">
+        {(editors || []).map((row) => {
+          const d = drafts[row.email] || { name: row.name, role: row.role };
+          const isMe = myEmail && row.email.toLowerCase() === String(myEmail).toLowerCase();
+          return (
+            <div key={row.email}
+              className={`rounded-2xl border p-4 ${row.is_active ? "border-slate-200 bg-slate-50/70" : "border-slate-200 bg-slate-100/80 opacity-75"}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-900">{row.name || row.email}</span>
+                {isMe && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-800 ring-1 ring-violet-200">আপনি</span>}
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ring-1 ${roleBadge(row.role)}`}>{row.role}</span>
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ring-1 ${row.is_active ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : "bg-red-50 text-red-700 ring-red-200"}`}>
+                  {row.is_active ? "চালু" : "বন্ধ"}
+                </span>
+              </div>
+              <p className="mt-0.5 break-all text-sm text-slate-500">{row.email}</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto_auto_auto] sm:items-end">
+                <Field label="নাম">
+                  <input className={inputCls} value={d.name}
+                    onChange={(e) => setDrafts({ ...drafts, [row.email]: { ...d, name: e.target.value } })} />
+                </Field>
+                <Field label="ভূমিকা">
+                  <select className={inputCls} value={d.role}
+                    onChange={(e) => setDrafts({ ...drafts, [row.email]: { ...d, role: e.target.value as Actor } })}>
+                    {ACTORS.map((a) => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                </Field>
+                <button className={btnPrimary} disabled={busy} onClick={() => saveRow(row)}>
+                  সংরক্ষণ
+                </button>
+                <button className={row.is_active
+                    ? "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-500 to-rose-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+                    : btnGhost}
+                  disabled={busy} onClick={() => toggleActive(row)}>
+                  {row.is_active ? "বন্ধ করুন" : "চালু করুন"}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mt-5 rounded-2xl border border-dashed border-teal-300 bg-teal-50/60 p-4">
+        <h3 className="mb-3 font-bold text-slate-900">নতুন admin যোগ করুন</h3>
+        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
+          <Field label="নাম">
+            <input className={inputCls} value={newName} placeholder="নতুন admin-এর নাম"
+              onChange={(e) => setNewName(e.target.value)} />
+          </Field>
+          <Field label="Email">
+            <input className={inputCls} type="email" value={newEmail} placeholder="তাঁর email"
+              onChange={(e) => setNewEmail(e.target.value)} />
+          </Field>
+          <Field label="ভূমিকা">
+            <select className={inputCls} value={newRole}
+              onChange={(e) => setNewRole(e.target.value as Actor)}>
+              {ACTORS.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </Field>
+          <button className={btnAccent} disabled={busy} onClick={addAdmin}>
+            <Plus size={17} /> যোগ করুন
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast, cloudMode, myEmail, onAudit }: any) {
   const [address, setAddress] = useState(state.settings.address);
   const [phone, setPhone] = useState(state.settings.phone);
   const [whatsapp, setWhatsapp] = useState(state.settings.whatsapp);
@@ -3181,6 +3371,23 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
         )}
       </div>
 
+      {actor === "Super Admin" && (
+        cloudMode ? (
+          <AdminManagement myEmail={myEmail} showToast={showToast} onAudit={onAudit} />
+        ) : (
+          <div className={cardCls}>
+            <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><Users size={18} /></span>
+              অ্যাডমিন ব্যবস্থাপনা
+            </h2>
+            <p className="text-sm leading-relaxed text-slate-600">
+              Database চালু হলে এখান থেকে admin যোগ, ভূমিকা বদল ও বন্ধ/চালু করা যাবে।
+              এখন হিসাব এই browser-এই থাকে, তাই আলাদা admin account নেই।
+            </p>
+          </div>
+        )
+      )}
+
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-5 text-white shadow-[0_20px_48px_-22px_rgba(6,60,60,0.65)] sm:p-6">
         <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
         <span aria-hidden className="pointer-events-none absolute -right-14 -top-16 h-48 w-48 rounded-full bg-amber-400/25 blur-3xl" />
@@ -3221,10 +3428,27 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"login" | "signup">("login");
 
   const signIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    if (mode === "signup") {
+      // New admin account: access still comes from the editors allowlist —
+      // signing up alone grants nothing, so this is safe to offer publicly.
+      const { data, error } = await supabase().auth.signUp({
+        email: email.trim(), password,
+        options: { emailRedirectTo: window.location.origin + window.location.pathname },
+      });
+      setBusy(false);
+      if (error) {
+        showToast("Account খোলা যায়নি। Email/password দেখে আবার চেষ্টা করুন (password কমপক্ষে ৬ অক্ষর)।");
+      } else if (!data.session) {
+        showToast("Account খোলা হয়েছে। আপনার email-এ confirmation link পাঠানো হয়েছে — link-এ চাপ দিয়ে তারপর login করুন।");
+        setMode("login");
+      }
+      return;
+    }
     const { error } = await supabase().auth.signInWithPassword({
       email: email.trim(), password,
     });
@@ -3275,15 +3499,29 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
         </Field>
         <button type="submit" disabled={busy || !authChecked}
           className={`${btnPrimary} min-h-[52px] w-full text-[16px]`}>
-          {busy ? "ঢোকা হচ্ছে…" : "লগইন করুন"} <ArrowRight size={17} />
+          {busy ? "অপেক্ষা করুন…" : mode === "signup" ? "নতুন admin account খুলুন" : "লগইন করুন"} <ArrowRight size={17} />
         </button>
-        <button type="button" onClick={resetPassword}
-          className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
-          Password ভুলে গেছেন?
-        </button>
+        {mode === "login" ? (
+          <>
+            <button type="button" onClick={resetPassword}
+              className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
+              Password ভুলে গেছেন?
+            </button>
+            <button type="button" onClick={() => setMode("signup")}
+              className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
+              নতুন admin account
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={() => setMode("login")}
+            className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
+            আগে থেকে account আছে? লগইন করুন
+          </button>
+        )}
         <p className="text-center text-[13px] leading-relaxed text-slate-500">
-          শুধু admin তালিকায় থাকা email দিয়েই ঢোকা যাবে।
-          নতুন account খোলার অপশন এখানে নেই।
+          {mode === "signup"
+            ? "Super Admin আপনার email admin তালিকায় যোগ করে থাকলেই account খোলার পর হিসাব দেখতে পাবেন। তালিকার বাইরের email দিয়ে account খুললে কোনো হিসাব দেখা যাবে না।"
+            : "শুধু admin তালিকায় থাকা email দিয়েই ঢোকা যাবে।"}
         </p>
       </form>
     </div>

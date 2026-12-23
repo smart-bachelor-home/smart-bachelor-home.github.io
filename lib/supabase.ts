@@ -164,3 +164,39 @@ export async function setPortalPin(pin: string): Promise<void> {
   const { error } = await supabase().rpc("set_portal_pin", { p_pin: pin });
   if (error) throw error;
 }
+
+export interface EditorRecord {
+  email: string;
+  name: string;
+  role: Actor;
+  is_active: boolean;
+}
+
+/** Admin management — Super Admin only, enforced inside each RPC,
+ *  including the guard that the last active Super Admin cannot be
+ *  demoted or deactivated (lockout protection). */
+export async function listEditors(): Promise<EditorRecord[]> {
+  const { data, error } = await supabase().rpc("list_editors");
+  if (error) throw error;
+  return (data as EditorRecord[]) ?? [];
+}
+
+export async function upsertEditor(
+  email: string, name: string, role: Actor
+): Promise<EditorRecord> {
+  const { data, error } = await supabase().rpc("upsert_editor", {
+    p_email: email, p_name: name, p_role: role,
+  });
+  if (error) throw error;
+  return data as EditorRecord;
+}
+
+export async function setEditorActive(
+  email: string, active: boolean
+): Promise<EditorRecord> {
+  const { data, error } = await supabase().rpc("set_editor_active", {
+    p_email: email, p_active: active,
+  });
+  if (error) throw error;
+  return data as EditorRecord;
+}

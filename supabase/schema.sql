@@ -396,6 +396,102 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
+-- Admin ব্যবস্থাপনা (শুধু Super Admin, website-এর সেটিংস থেকে)
+-- শেষ সক্রিয় Super Admin-কে বন্ধ/ভূমিকা নামানো যায় না — lockout আটকাতে।
+-- ---------------------------------------------------------------------
+
+create or replace function public.list_editors()
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+begin
+  if not public.is_super_admin() then
+    raise exception 'not_super_admin' using errcode = '42501';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'email', e.email, 'name', e.name, 'role', e.role_label,
+      'is_active', e.is_active
+    ) order by case e.role_label
+        when 'Super Admin' then 0 when 'Editor 1' then 1 else 2 end, e.email)
+    from public.editors e
+  ), '[]'::jsonb);
+end;
+$$;
+
+-- নতুন admin যোগ বা বিদ্যমানের নাম/ভূমিকা বদল। যোগ করলে সক্রিয় হয়।
+create or replace function public.upsert_editor(p_email text, p_name text, p_role text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  clean_email text := lower(trim(coalesce(p_email, '')));
+  existing public.editors%rowtype;
+  active_supers int;
+begin
+  if not public.is_super_admin() then
+    raise exception 'not_super_admin' using errcode = '42501';
+  end if;
+  if clean_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'bad_email' using errcode = '22023';
+  end if;
+  if p_role not in ('Super Admin', 'Editor 1', 'Editor 2') then
+    raise exception 'bad_role' using errcode = '22023';
+  end if;
+
+  select * into existing from public.editors where lower(email) = clean_email;
+  -- শেষ সক্রিয় Super Admin-এর ভূমিকা নামানো যাবে না
+  if existing.email is not null and existing.is_active
+     and existing.role_label = 'Super Admin' and p_role <> 'Super Admin' then
+    select count(*) into active_supers from public.editors
+     where is_active and role_label = 'Super Admin';
+    if active_supers <= 1 then
+      raise exception 'last_super_admin' using errcode = '23514';
+    end if;
+  end if;
+
+  insert into public.editors (email, name, role_label, is_active)
+  values (clean_email, coalesce(trim(p_name), ''), p_role, true)
+  on conflict (email) do update
+    set name = excluded.name, role_label = excluded.role_label, is_active = true;
+  return jsonb_build_object('email', clean_email,
+    'name', coalesce(trim(p_name), ''), 'role', p_role, 'is_active', true);
+end;
+$$;
+
+-- Admin বন্ধ/চালু করা। শেষ সক্রিয় Super Admin বন্ধ করা যাবে না।
+create or replace function public.set_editor_active(p_email text, p_active boolean)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  clean_email text := lower(trim(coalesce(p_email, '')));
+  existing public.editors%rowtype;
+  active_supers int;
+begin
+  if not public.is_super_admin() then
+    raise exception 'not_super_admin' using errcode = '42501';
+  end if;
+  select * into existing from public.editors where lower(email) = clean_email;
+  if existing.email is null then
+    raise exception 'editor_not_found' using errcode = 'P0002';
+  end if;
+  if not coalesce(p_active, false) and existing.is_active
+     and existing.role_label = 'Super Admin' then
+    select count(*) into active_supers from public.editors
+     where is_active and role_label = 'Super Admin';
+    if active_supers <= 1 then
+      raise exception 'last_super_admin' using errcode = '23514';
+    end if;
+  end if;
+  update public.editors set is_active = coalesce(p_active, false)
+   where lower(email) = clean_email;
+  return jsonb_build_object('email', existing.email, 'name', existing.name,
+    'role', existing.role_label, 'is_active', coalesce(p_active, false));
+end;
+$$;
+
+-- ---------------------------------------------------------------------
 -- Execute অধিকার: যার যেটা দরকার শুধু সেটাই
 -- ---------------------------------------------------------------------
 revoke all on function public.current_editor_role() from public, anon, authenticated;
@@ -414,6 +510,15 @@ grant execute on function public.save_app_state(jsonb, bigint) to authenticated;
 revoke all on function public.set_portal_pin(text) from public, anon;
 grant execute on function public.set_portal_pin(text) to authenticated;
 
+revoke all on function public.list_editors() from public, anon;
+grant execute on function public.list_editors() to authenticated;
+
+revoke all on function public.upsert_editor(text, text, text) from public, anon;
+grant execute on function public.upsert_editor(text, text, text) to authenticated;
+
+revoke all on function public.set_editor_active(text, boolean) from public, anon;
+grant execute on function public.set_editor_active(text, boolean) to authenticated;
+
 grant execute on function public.public_settings() to anon, authenticated;
 grant execute on function public.portal_boarders() to anon, authenticated;
 grant execute on function public.portal_login(text, text) to anon, authenticated;
@@ -429,7 +534,10 @@ grant execute on function public.portal_submit_ticket(text, text, text, text) to
 -- on conflict (email) do update
 --   set name = excluded.name, role_label = excluded.role_label, is_active = true;
 --
--- তারপর Dashboard → Authentication → Users → Add user দিয়ে একই email-এ
--- ৩টি account তৈরি করুন এবং Authentication → Providers → Email-এ
--- "Allow new users to sign up" বন্ধ করে দিন।
+-- তারপর প্রত্যেক admin website-এর এডিটর লগইন পেজে "নতুন admin account"
+-- থেকে ওই email দিয়ে নিজের password বসিয়ে account খুলবেন (email
+-- confirmation link এলে তা চাপতে হবে)। তাই Authentication → Providers →
+-- Email-এ "Allow new users to sign up" চালু রাখুন — allowlist-এর বাইরের
+-- কেউ account খুললেও কোনো হিসাব দেখতে পারবে না (RPC-তে যাচাই হয়)।
+-- পরের admin বদল website-এর সেটিংস → অ্যাডমিন ব্যবস্থাপনা থেকেই হবে।
 -- ---------------------------------------------------------------------

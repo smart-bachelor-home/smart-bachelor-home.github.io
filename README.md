@@ -98,11 +98,14 @@ Local-only mode চাইলে `NEXT_PUBLIC_SUPABASE_URL=off` বসিয়�
    on conflict (email) do update
      set name = excluded.name, role_label = excluded.role_label, is_active = true;
    ```
-3. **Account তৈরি:** Dashboard → **Authentication → Users → Add user** দিয়ে
-   একই ৩টি email-এ account তৈরি করুন (প্রত্যেকের নিজের password)।
-4. **Public sign-up বন্ধ:** **Authentication → Providers → Email**-এ
-   "Allow new users to sign up" বন্ধ করে দিন। (allowlist-এর বাইরের কেউ
-   account পেলেও হিসাব দেখতে পারবে না, তবু sign-up বন্ধ রাখাই নিয়ম।)
+3. **Account তৈরি:** প্রত্যেক admin website-এর **এডিটর লগইন** পেজে
+   **"নতুন admin account"** থেকে ওই email দিয়ে নিজের password বসিয়ে
+   account খুলবেন (email-এ confirmation link এলে তা চাপতে হবে)।
+   Dashboard থেকে Add user/invite করলেও হবে, বাধ্যতামূলক নয়।
+4. **Public sign-up চালু রাখুন:** **Authentication → Providers → Email**-এ
+   "Allow new users to sign up" **চালু** থাকতে হবে, নইলে নতুন admin নিজে
+   account খুলতে পারবেন না। নিরাপত্তা allowlist-এই: তালিকার বাইরের কেউ
+   account খুললেও কোনো হিসাব দেখতে পারবে না (প্রতিটা RPC যাচাই করে)।
 5. **Site URL:** **Authentication → URL Configuration**-এ Site URL
    `https://smart-bachelor-home.github.io/` বসান (password reset link-এর জন্য)।
 6. **Deploy:** code push করলেই GitHub Actions build করে deploy করবে।
@@ -110,6 +113,24 @@ Local-only mode চাইলে `NEXT_PUBLIC_SUPABASE_URL=off` বসিয়�
    Super Admin login করলে "এই ব্রাউজারের হিসাব অনলাইনে তুলুন" ধাপ আসবে —
    confirm করলেই বর্ডার/হিসাব/PIN online-এ উঠে যাবে। তারপর বাকি admin-রা
    নিজের ফোন থেকে login করলেই একই হিসাব দেখবেন।
+
+### Admin পরিবর্তন (website থেকেই)
+
+Super Admin **সেটিংস → অ্যাডমিন ব্যবস্থাপনা** থেকে SQL/dashboard ছোঁয়া
+ছাড়াই admin যোগ, নাম/ভূমিকা বদল ও বন্ধ/চালু করতে পারবেন। প্রতিটা
+পরিবর্তন **পরিবর্তনের খাতা**য় লেখা থাকে।
+
+- **নতুন admin:** নাম, email, ভূমিকা বসিয়ে যোগ করুন। তারপর তিনি
+  **এডিটর লগইন → নতুন admin account** থেকে একই email দিয়ে নিজের
+  password বসিয়ে account খুলবেন (confirmation link এলে চাপতে হবে),
+  তারপর login করলেই হিসাব দেখতে পাবেন। Password reset link দিয়ে
+  নতুন account হয় না — reset শুধু আগের account-এর জন্য।
+- **ভূমিকা বদল:** তালিকায় ভূমিকা বেছে সংরক্ষণ করুন; পরের login থেকে
+  (বা পেজ reload করলে) নতুন ভূমিকা কার্যকর হবে।
+- **বন্ধ করা:** বন্ধ admin login করলেও হিসাব দেখতে পাবেন না; আবার
+  চালু করলেই আগের মতো ঢুকতে পারবেন। Account মুছে যায় না।
+- **Lockout সুরক্ষা:** শেষ সক্রিয় Super Admin-কে বন্ধ করা বা তাঁর
+  ভূমিকা নামানো যায় না — আগে আরেকজনকে Super Admin করতে হবে।
 
 ### নিরাপত্তা ও আচরণ
 
