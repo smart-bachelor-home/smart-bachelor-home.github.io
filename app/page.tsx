@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, BookOpen, Building2, CalendarDays,
   Check, CheckCircle2, ChevronRight, ClipboardList, Copy, Crown, Download,
-  HandCoins, Home, Image as ImageIcon, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
+  FileText, HandCoins, Home, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
   Phone, Plus, Printer, Receipt, ScrollText, Search, Settings as SettingsIcon,
   Share2, ShieldCheck, Sparkles, Trash2, TrendingUp, UserRound, Users,
   UtensilsCrossed, Wallet, Wifi, Wrench, X,
@@ -28,7 +28,7 @@ import {
   money, MONTHS_BN, monthLabel, normalizeRoomName, normalizeUsername, todayISO, uid,
 } from "@/lib/utils";
 import { receiptPngBlob } from "@/lib/receipt-png";
-import { downloadSheetPng, shareSheetPng, type SheetData } from "@/lib/sheet-png";
+import { downloadSheetPdf, shareSheetPdf, type SheetData } from "@/lib/sheet-pdf";
 import {
   SAMPLE_MEAL_RATE, SAMPLE_WIFI, addSampleData, hasSampleData, removeSampleData,
 } from "@/lib/sample";
@@ -851,7 +851,7 @@ export default function Page() {
 
   const allMonthRows = month ? state.entries.filter((e) => e.monthId === month.id) : [];
 
-  /** নির্বাচিত মাসের সম্পূর্ণ হিসাবের শিট-ছবি (PNG) — ফ্ল্যাট/তলা
+  /** নির্বাচিত মাসের সম্পূর্ণ হিসাবের শিট PDF — ফ্ল্যাট/তলা
    *  filter থাকলেও পুরো মাসটাই যাবে, শেষে মোট সারি। মাস বদলালে
    *  সেই মাসেরই। Excel নয়, ফোনে খোলে এমন ছবি (মালিকের নির্দেশ)। */
   const monthlySheet = (): SheetData | null => {
@@ -913,14 +913,14 @@ export default function Page() {
     };
   };
 
-  const downloadMonthlyPng = async () => {
+  const downloadMonthlyPdf = async () => {
     const sheet = monthlySheet();
     if (!sheet || !month) return;
     try {
-      await downloadSheetPng(
-        `মাসিক-হিসাব-${MONTHS_BN[month.month - 1]}-${month.year}.png`, sheet);
-      showToast(`${monthLabel(month.year, month.month)}-এর হিসাবের ছবি (PNG) ডাউনলোড হয়েছে।`);
-    } catch { showToast("ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
+      await downloadSheetPdf(
+        `মাসিক-হিসাব-${MONTHS_BN[month.month - 1]}-${month.year}.pdf`, sheet);
+      showToast(`${monthLabel(month.year, month.month)}-এর হিসাবের PDF ডাউনলোড হয়েছে।`);
+    } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
 
   const printLedger = () => {
@@ -961,21 +961,21 @@ export default function Page() {
     w.document.close();
   };
 
-  /** মাসিক হিসাবের শিট-ছবি (PNG) share — ফোনে WhatsApp-এ ছবি হিসেবেই
-   *  যাবে; file share না চললে ছবি download হয়ে যাবে। */
+  /** মাসিক হিসাবের শিট PDF share — ফোনে WhatsApp-এ PDF file হিসেবেই
+   *  যাবে; file share না চললে PDF download হয়ে যাবে। */
   const shareLedger = async () => {
     const sheet = monthlySheet();
     if (!sheet || !month) return;
     try {
-      const result = await shareSheetPng(
-        `মাসিক-হিসাব-${MONTHS_BN[month.month - 1]}-${month.year}.png`,
+      const result = await shareSheetPdf(
+        `মাসিক-হিসাব-${MONTHS_BN[month.month - 1]}-${month.year}.pdf`,
         sheet,
         `স্মার্ট ব্যাচেলর হোম — মাসিক হিসাব ${monthLabel(month.year, month.month)}`,
       );
       if (result === "downloaded") {
-        showToast("এখানে সরাসরি শেয়ার চলে না — হিসাবের ছবি ডাউনলোড হয়েছে, সেটা পাঠিয়ে দিন।");
+        showToast("এখানে সরাসরি শেয়ার চলে না — হিসাবের PDF ডাউনলোড হয়েছে, সেটা পাঠিয়ে দিন।");
       }
-    } catch { showToast("শেয়ার করা যায়নি। ছবি ডাউনলোড করে পাঠান।"); }
+    } catch { showToast("শেয়ার করা যায়নি। PDF ডাউনলোড করে পাঠান।"); }
   };
 
   const floors = useMemo(
@@ -1575,7 +1575,7 @@ export default function Page() {
             onRollover={rollover} onAddMonth={addMonthManual} onToggleLock={toggleLock}
             onPayment={(e: BillingEntry) => setPaymentFor(e)}
             onSignature={(e: BillingEntry) => setSignatureFor(e)}
-            onPrint={printLedger} onPng={downloadMonthlyPng} onShare={shareLedger}
+            onPrint={printLedger} onPdf={downloadMonthlyPdf} onShare={shareLedger}
             paymentsOf={(e: BillingEntry) => state.payments.filter((p) => p.monthId === e.monthId && p.boarderId === e.boarderId)}
             onReceipt={(p: Payment) => setReceipt(p)}
             showToast={showToast}
@@ -1615,17 +1615,15 @@ export default function Page() {
                 sub="কে কখন কী বদলালেন।" />
               <button className={btnGhost} onClick={async () => {
                 try {
-                  await downloadSheetPng(`পরিবর্তনের-খাতা-${todayISO().slice(0, 7)}.png`, {
+                  await downloadSheetPdf(`পরিবর্তনের-খাতা-${todayISO().slice(0, 7)}.pdf`, {
                     title: "পরিবর্তনের খাতা",
-                    subtitle: state.audit.length > 100
-                      ? `সর্বশেষ ${bnNum(100)}টি · ${fmtDate(todayISO())}`
-                      : `${bnNum(state.audit.length)}টি · ${fmtDate(todayISO())}`,
+                    subtitle: `মোট ${bnNum(state.audit.length)}টি · ${fmtDate(todayISO())}`,
                     columns: [
                       { header: "সময়", width: 2.2 },
                       { header: "কে", width: 1.6 },
                       { header: "কী বদলালেন", width: 5 },
                     ],
-                    rows: state.audit.slice(0, 100).map((a) => [
+                    rows: state.audit.map((a) => [
                       { text: fmtDateTime(a.at), tone: "muted" as const },
                       { text: a.actor },
                       { text: a.summary,
@@ -1634,10 +1632,10 @@ export default function Page() {
                     ]),
                     emptyText: "এখনো কোনো পরিবর্তন হয়নি।",
                   });
-                  showToast("পরিবর্তনের খাতার ছবি (PNG) ডাউনলোড হয়েছে।");
-                } catch { showToast("ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
+                  showToast("পরিবর্তনের খাতার PDF ডাউনলোড হয়েছে।");
+                } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
               }}>
-                <ImageIcon size={17} /> ছবি ডাউনলোড (PNG)
+                <FileText size={17} /> PDF ডাউনলোড
               </button>
             </div>
             {state.audit.length === 0 ? (
@@ -1825,12 +1823,12 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
   const vacantSeats = Math.max(0, totalSeats - activeCount);
   const seatsOver = totalSeats > 0 && activeCount > totalSeats;
 
-  /** সব বর্ডারের তালিকার শিট-ছবি (PNG) — শুধু প্রয়োজনীয় তথ্য:
+  /** সব বর্ডারের তালিকার শিট PDF — শুধু প্রয়োজনীয় তথ্য:
    *  ক্রমিক, নাম (নিচে username), ফ্ল্যাট/রুম, ভাড়া, মোবাইল, অবস্থা। */
-  const downloadBoardersPng = async () => {
+  const downloadBoardersPdf = async () => {
     const sorted = [...state.boarders].sort(compareBoarderSerial);
     try {
-      await downloadSheetPng(`বর্ডার-তালিকা-${todayISO().slice(0, 7)}.png`, {
+      await downloadSheetPdf(`বর্ডার-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
         title: "বর্ডার তালিকা",
         subtitle: `মোট ${bnNum(sorted.length)} জন · ${fmtDate(todayISO())}`,
         columns: [
@@ -1853,8 +1851,8 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
         ]),
         emptyText: "এখনো কোনো বর্ডার নেই।",
       });
-      showToast("বর্ডার তালিকার ছবি (PNG) ডাউনলোড হয়েছে।");
-    } catch { showToast("ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
+      showToast("বর্ডার তালিকার PDF ডাউনলোড হয়েছে।");
+    } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
 
   const dueBadge = (e?: BillingEntry) => {
@@ -1875,8 +1873,8 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
         <PageTitle icon={Users} title="বর্ডার তালিকা"
           sub={<>{month ? <>{monthLabel(month.year, month.month)}-এর হিসাব · </> : null}বর্ডারে চাপ দিলে বিস্তারিত হিসাব খুলবে।</>} />
         <div className="flex flex-wrap gap-2">
-          <button className={btnGhost} onClick={downloadBoardersPng}>
-            <ImageIcon size={17} /> ছবি ডাউনলোড (PNG)
+          <button className={btnGhost} onClick={downloadBoardersPdf}>
+            <FileText size={17} /> PDF ডাউনলোড
           </button>
           <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}>
             <Plus size={20} /> বর্ডার যোগ করুন
@@ -2374,9 +2372,9 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
 /** Read-only arrangement: floor (countdown) → flat → room (A/B/C) → boarders.
  *  Structure is derived from boarders; the only add action is বর্ডার যোগ করুন. */
 function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFlat, showToast }: any) {
-  /** তলা → ফ্ল্যাট → রুম → বর্ডার তালিকার শিট-ছবি (PNG):
+  /** তলা → ফ্ল্যাট → রুম → বর্ডার তালিকার শিট PDF:
    *  ফ্ল্যাট/রুম, নাম, ভাড়া, মোবাইল — শুধু প্রয়োজনীয় তথ্য। */
-  const downloadFlatsPng = async () => {
+  const downloadFlatsPdf = async () => {
     const rows: { text: string; sub?: string; tone?: "strong" | "muted" }[][] = [];
     for (const floorGroup of arrangement) {
       for (const flat of floorGroup.flats) {
@@ -2394,7 +2392,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
       }
     }
     try {
-      await downloadSheetPng(`ফ্ল্যাট-রুম-তালিকা-${todayISO().slice(0, 7)}.png`, {
+      await downloadSheetPdf(`ফ্ল্যাট-রুম-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
         title: "ফ্ল্যাট/রুম অনুযায়ী বর্ডার",
         subtitle: `মোট ${bnNum(rows.length)} জন · ${fmtDate(todayISO())}`,
         columns: [
@@ -2406,8 +2404,8 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
         rows,
         emptyText: "এখনো কোনো বর্ডার নেই।",
       });
-      showToast("ফ্ল্যাট/রুম তালিকার ছবি (PNG) ডাউনলোড হয়েছে।");
-    } catch { showToast("ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
+      showToast("ফ্ল্যাট/রুম তালিকার PDF ডাউনলোড হয়েছে।");
+    } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
   return (
     <div className="animate-rise space-y-7">
@@ -2415,8 +2413,8 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
         <PageTitle icon={Building2} title="ফ্ল্যাট/রুম অনুযায়ী" chip="from-sky-500 to-blue-600"
           sub="তলা → ফ্ল্যাট → রুম অনুযায়ী সাজানো।" />
         <div className="flex flex-wrap gap-2">
-          <button className={btnGhost} onClick={downloadFlatsPng}>
-            <ImageIcon size={17} /> ছবি ডাউনলোড (PNG)
+          <button className={btnGhost} onClick={downloadFlatsPdf}>
+            <FileText size={17} /> PDF ডাউনলোড
           </button>
           <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}><Plus size={20} /> বর্ডার যোগ করুন</button>
         </div>
@@ -2499,7 +2497,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
   );
 }
 
-function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, ledgerFloor, setLedgerFloor, ledgerFlat, setLedgerFlat, setMonthId, boarderById, paidOf, diningOf, dueOf, onUpdateEntry, onSaveSettings, onToggleService, onRollover, onAddMonth, onToggleLock, onPayment, onSignature, onPrint, onPng, onShare, paymentsOf, onReceipt, showToast }: any) {
+function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, ledgerFloor, setLedgerFloor, ledgerFlat, setLedgerFlat, setMonthId, boarderById, paidOf, diningOf, dueOf, onUpdateEntry, onSaveSettings, onToggleService, onRollover, onAddMonth, onToggleLock, onPayment, onSignature, onPrint, onPdf, onShare, paymentsOf, onReceipt, showToast }: any) {
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
   const displayRows = rows.filter((e: BillingEntry) => {
@@ -2601,7 +2599,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
             {month.dueDate && <> · জমার শেষ তারিখ <b className="text-red-700">{fmtDate(month.dueDate)}</b></>}
           </>} />
         <div className="flex flex-wrap gap-2">
-          <button className={btnPrimary} onClick={onPng}><ImageIcon size={17} /> ছবি ডাউনলোড (PNG)</button>
+          <button className={btnPrimary} onClick={onPdf}><FileText size={17} /> PDF ডাউনলোড</button>
           <button className={btnAccent} onClick={onShare}><Share2 size={17} /> শেয়ার করুন</button>
           <button className={btnGhost} onClick={onPrint}><Printer size={17} /> প্রিন্ট</button>
         </div>
@@ -3298,9 +3296,9 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
 function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const downloadNoticesPng = async () => {
+  const downloadNoticesPdf = async () => {
     try {
-      await downloadSheetPng(`নোটিশ-তালিকা-${todayISO().slice(0, 7)}.png`, {
+      await downloadSheetPdf(`নোটিশ-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
         title: "নোটিশ",
         subtitle: `মোট ${bnNum(state.notices.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
@@ -3315,16 +3313,16 @@ function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
         ]),
         emptyText: "এখনো কোনো নোটিশ প্রকাশ করা হয়নি।",
       });
-      showToast("নোটিশের ছবি (PNG) ডাউনলোড হয়েছে।");
-    } catch { showToast("ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
+      showToast("নোটিশের PDF ডাউনলোড হয়েছে।");
+    } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
   return (
     <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Bell} title="নোটিশ বোর্ড" chip="from-amber-500 to-orange-600"
           sub="বর্ডাররা পোর্টালে দেখতে পাবেন।" />
-        <button className={btnGhost} onClick={downloadNoticesPng}>
-          <ImageIcon size={17} /> ছবি ডাউনলোড (PNG)
+        <button className={btnGhost} onClick={downloadNoticesPdf}>
+          <FileText size={17} /> PDF ডাউনলোড
         </button>
       </div>
       <form className={cardCls} onSubmit={(e) => {
@@ -3379,9 +3377,9 @@ const TICKET_STATUS: Record<Ticket["status"], string> = {
 };
 
 function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
-  const downloadTicketsPng = async () => {
+  const downloadTicketsPdf = async () => {
     try {
-      await downloadSheetPng(`অভিযোগ-তালিকা-${todayISO().slice(0, 7)}.png`, {
+      await downloadSheetPdf(`অভিযোগ-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
         title: "অভিযোগ ও অনুরোধ",
         subtitle: `মোট ${bnNum(state.tickets.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
@@ -3406,16 +3404,16 @@ function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
         }),
         emptyText: "এখনো কোনো অভিযোগ বা অনুরোধ আসেনি।",
       });
-      showToast("অভিযোগের ছবি (PNG) ডাউনলোড হয়েছে।");
-    } catch { showToast("ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
+      showToast("অভিযোগের PDF ডাউনলোড হয়েছে।");
+    } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
   return (
     <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
           sub="বর্ডারদের অভিযোগ এখানে আসবে।" />
-        <button className={btnGhost} onClick={downloadTicketsPng}>
-          <ImageIcon size={17} /> ছবি ডাউনলোড (PNG)
+        <button className={btnGhost} onClick={downloadTicketsPdf}>
+          <FileText size={17} /> PDF ডাউনলোড
         </button>
       </div>
       {state.tickets.length === 0 ? (
@@ -4058,7 +4056,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
         "খালি সিট: সেটিংসে পুরো বাসার মোট সিট সংখ্যা একবার বসান — খালি সিট (মোট − সক্রিয় বর্ডার) auto হিসাব হয়ে পাবলিক পেজে দেখাবে।",
         "নোটিশ: নোটিশ ট্যাব থেকে ঘোষণা দিন — বর্ডাররা পোর্টালে দেখবেন।",
         "অভিযোগ: অভিযোগ ট্যাবে বর্ডারদের পাঠানো অভিযোগ দেখে অবস্থা বদলান।",
-        "ছবি download: প্রত্যেক page-এর ওপরে “ছবি ডাউনলোড (PNG)” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, অভিযোগ সব সাজানো শিট-ছবি হয়ে নামবে, ফোনেও খুলবে। মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের ছবি download বা share করা যাবে।",
+        "PDF download: প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, অভিযোগ সব সাজানো PDF হয়ে নামবে, তথ্য বেশি হলে একাধিক পেজ হবে, ফোনেও খুলবে, print-ও করা যাবে। মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে।",
         "ব্যাকআপ: সেটিংস থেকে সপ্তাহে বা মাসে একবার ব্যাকআপ ফাইল রাখুন।",
       ],
     },
