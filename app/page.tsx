@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, Building2, CalendarDays,
+  AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, BookOpen, Building2, CalendarDays,
   Check, CheckCircle2, ChevronRight, ClipboardList, Copy, Crown, Download, FileText,
   HandCoins, Home, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
   Phone, Plus, Printer, Receipt, ScrollText, Search, Settings as SettingsIcon,
@@ -132,7 +132,7 @@ function migrateState(raw: unknown): AppState | null {
   };
 }
 
-type View = "home" | "editor" | "portal";
+type View = "home" | "editor" | "portal" | "guide";
 type Tab = "overview" | "flats" | "ledger" | "notices" | "tickets" | "audit" | "settings";
 
 const inputCls =
@@ -958,6 +958,9 @@ export default function Page() {
           </span>
         </button>
         <div className="flex shrink-0 gap-2">
+          <button aria-label="গাইডলাইন" onClick={() => setView("guide")} className="glass inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold transition hover:bg-white/25 active:scale-[0.97] sm:px-4 sm:text-sm">
+            <BookOpen size={16} /> <span className="hidden sm:inline">গাইডলাইন</span>
+          </button>
           <button onClick={() => setView("portal")} className="glass inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold transition hover:bg-white/25 active:scale-[0.97] sm:px-4 sm:text-sm">
             <UserRound size={16} /> <span className="hidden xs:inline sm:inline">বর্ডার পোর্টাল</span><span className="sm:hidden">পোর্টাল</span>
           </button>
@@ -991,10 +994,10 @@ export default function Page() {
   // ---------- Public landing ----------
   if (view === "home") {
     const facilities = [
-      { icon: BedDouble, title: "থাকার ব্যবস্থা", text: "পরিষ্কার ও আরামদায়ক ফ্ল্যাট ও রুম — একক ও শেয়ার, দুই ধরনের ব্যবস্থাই রয়েছে।", tile: "from-teal-500 to-emerald-600", glow: "bg-emerald-400/25" },
-      { icon: UtensilsCrossed, title: "ডাইনিং ব্যবস্থা", text: "প্রতিদিনের খাবারের ব্যবস্থা, মিল অনুযায়ী সম্পূর্ণ স্বচ্ছ হিসাব।", tile: "from-amber-500 to-orange-600", glow: "bg-orange-400/25" },
-      { icon: Wifi, title: "হাই-স্পিড ওয়াইফাই", text: "পড়াশোনা ও কাজের জন্য দ্রুতগতির ইন্টারনেট সংযোগ।", tile: "from-sky-500 to-blue-600", glow: "bg-sky-400/25" },
-      { icon: ShieldCheck, title: "নিরাপত্তা ও পরিচ্ছন্নতা", text: "নিরাপদ পরিবেশ ও নিয়মিত পরিচ্ছন্নতা বজায় রাখা হয়।", tile: "from-violet-500 to-purple-600", glow: "bg-violet-400/25" },
+      { icon: BedDouble, title: "থাকার ব্যবস্থা", text: "একক ও শেয়ার — দুই ধরনের রুম।", tile: "from-teal-500 to-emerald-600", glow: "bg-emerald-400/25" },
+      { icon: UtensilsCrossed, title: "ডাইনিং ব্যবস্থা", text: "মিল অনুযায়ী হিসাব।", tile: "from-amber-500 to-orange-600", glow: "bg-orange-400/25" },
+      { icon: Wifi, title: "হাই-স্পিড ওয়াইফাই", text: "দ্রুতগতির ইন্টারনেট।", tile: "from-sky-500 to-blue-600", glow: "bg-sky-400/25" },
+      { icon: ShieldCheck, title: "নিরাপত্তা ও পরিচ্ছন্নতা", text: "নিরাপদ ও পরিষ্কার পরিবেশ।", tile: "from-violet-500 to-purple-600", glow: "bg-violet-400/25" },
     ];
     const pubSettings = CLOUD_MODE && publicSettings && !actor
       ? { ...state.settings, ...publicSettings }
@@ -1017,8 +1020,7 @@ export default function Page() {
                 স্মার্ট ব্যাচেলর হোমে <span className="bg-gradient-to-r from-amber-300 to-orange-300 bg-clip-text text-transparent">স্বাগতম</span>
               </h1>
               <p className="mx-auto mt-4 max-w-2xl text-[17px] leading-relaxed text-teal-50/95">
-                থাকা, খাওয়া আর ওয়াইফাই — সব সুবিধা এক ঠিকানায়। মাসিক হিসাব সম্পূর্ণ স্বচ্ছ,
-                প্রত্যেক বর্ডার নিজের হিসাব নিজেই দেখতে পারেন।
+                থাকা, ডাইনিং আর ওয়াইফাই — সব এক ঠিকানায়।
               </p>
               <div className="mt-8 flex flex-wrap justify-center gap-3">
                 <button className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-7 py-3 text-[16px] font-bold text-white shadow-xl shadow-orange-600/35 transition hover:brightness-110 active:scale-[0.98]" onClick={() => setView("portal")}>
@@ -1026,6 +1028,9 @@ export default function Page() {
                 </button>
                 <button className="glass inline-flex min-h-[52px] items-center gap-2 rounded-2xl px-7 py-3 text-[16px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => setView("editor")}>
                   <KeyRound size={19} /> অ্যাডমিন লগইন
+                </button>
+                <button className="glass inline-flex min-h-[52px] items-center gap-2 rounded-2xl px-7 py-3 text-[16px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => setView("guide")}>
+                  <BookOpen size={19} /> গাইডলাইন বুক
                 </button>
               </div>
               <div className="mx-auto mt-9 grid max-w-lg grid-cols-3 gap-2.5 text-center sm:gap-3">
@@ -1070,7 +1075,7 @@ export default function Page() {
                   <p className="mt-3 whitespace-pre-wrap text-[16px] leading-relaxed text-white/95">{pubSettings.vacancyInfo}</p>
                 ) : (
                   <p className="mt-3 text-[16px] leading-relaxed text-white/95">
-                    খালি সিট আছে কিনা জানতে যোগাযোগ করুন — আসন সীমিত, আগে যোগাযোগ করলেই ভালো।
+                    খালি সিট আছে কিনা জানতে যোগাযোগ করুন।
                   </p>
                 )}
                 {(pubSettings.phone || pubSettings.whatsapp) && (
@@ -1147,6 +1152,19 @@ export default function Page() {
             )}
           </div>
         )}
+        {toastEl}
+      </div>
+    );
+  }
+
+  // ---------- Guideline book (before login) ----------
+  if (view === "guide") {
+    return (
+      <div className="min-h-screen">
+        {header}{storageBanner}
+        <main className="mx-auto max-w-3xl px-4 py-6 pb-16">
+          <GuidelineBook onPortal={() => setView("portal")} onEditor={() => setView("editor")} />
+        </main>
         {toastEl}
       </div>
     );
@@ -1291,13 +1309,12 @@ export default function Page() {
                 <div className="min-w-0">
                   <h1 className="text-xl font-bold leading-tight">অ্যাডমিন লগইন</h1>
                   <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">
-                    আপনার ভূমিকা বেছে নিন। কে কী বদলালেন, তা পরিবর্তনের খাতায় লেখা থাকবে।
+                    আপনার ভূমিকা বেছে নিন।
                   </p>
                 </div>
               </div>
               <p className="relative mt-3 rounded-xl bg-white/10 px-3.5 py-2 text-[13px] font-medium leading-relaxed text-teal-50 ring-1 ring-white/20">
-                এখানে পাসওয়ার্ড নেই — এটা শুধু ভূমিকা বাছাই। সব তথ্য এই ব্রাউজারেই থাকে,
-                তাই অন্য কেউ এই ব্রাউজার খুললে হিসাব দেখতে পাবেন। নিয়মিত ব্যাকআপ নিন।
+                এখানে পাসওয়ার্ড নেই, তথ্য এই ব্রাউজারেই থাকে। নিয়মিত ব্যাকআপ নিন।
               </p>
             </div>
             <div className="stagger space-y-2.5 p-5">
@@ -1538,7 +1555,7 @@ export default function Page() {
         {tab === "audit" && (
           <div className="animate-rise space-y-5">
             <PageTitle icon={ScrollText} title="পরিবর্তনের খাতা" chip="from-violet-500 to-purple-600"
-              sub="কে কখন কী বদলালেন — সবকিছুর রেকর্ড এখানে থাকে।" />
+              sub="কে কখন কী বদলালেন।" />
             {state.audit.length === 0 ? (
               <EmptyState icon={ScrollText} title="এখনো কোনো পরিবর্তন হয়নি"
                 text="বর্ডার যোগ, আদায় বা সেটিংস বদলালেই এখানে রেকর্ড জমা হবে।" />
@@ -1735,7 +1752,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
     <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Users} title="বর্ডার তালিকা"
-          sub={<>{month ? <>{monthLabel(month.year, month.month)}-এর হিসাব · </> : null}ফ্ল্যাট নম্বর → রুম (A/B/C) → নাম অনুযায়ী সিরিয়ালি সাজানো। বর্ডারে চাপ দিলে বিস্তারিত হিসাব খুলবে।</>} />
+          sub={<>{month ? <>{monthLabel(month.year, month.month)}-এর হিসাব · </> : null}বর্ডারে চাপ দিলে বিস্তারিত হিসাব খুলবে।</>} />
         <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}>
           <Plus size={20} /> বর্ডার যোগ করুন
         </button>
@@ -1862,7 +1879,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
 
       {all.length === 0 ? (
         <EmptyState icon={Users} title="এখনো কোনো বর্ডার যোগ করা হয়নি"
-          text="শুধু বর্ডার যোগ করুন — ফ্ল্যাট নম্বর আর রুম (A/B/C) বসালেই এই তালিকায় সিরিয়ালি সাজিয়ে যাবে। হিসাব শূন্য থেকে শুরু হবে।">
+          text="“বর্ডার যোগ করুন” চাপলেই শুরু।">
           <button className={`${btnAccent} mt-6 min-h-[52px] px-7 text-[16px]`} onClick={onAddBoarder}>
             <Plus size={19} /> বর্ডার যোগ করুন
           </button>
@@ -2222,12 +2239,12 @@ function FlatsView({ arrangement, onAddBoarder, onEditBoarder, goLedgerFlat }: a
     <div className="animate-rise space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Building2} title="ফ্ল্যাট/রুম অনুযায়ী" chip="from-sky-500 to-blue-600"
-          sub="বর্ডারের ফ্ল্যাট নম্বর ও রুম (A/B/C) অনুযায়ী নিজে থেকে সাজানো। ফ্ল্যাট নম্বরের প্রথম সংখ্যা থেকেই তলা — যেমন 603 মানে ৬ষ্ঠ তলা।" />
+          sub="তলা → ফ্ল্যাট → রুম অনুযায়ী সাজানো।" />
         <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}><Plus size={20} /> বর্ডার যোগ করুন</button>
       </div>
       {arrangement.length === 0 ? (
         <EmptyState icon={Building2} title="এখনো কোনো বর্ডার নেই"
-          text="বর্ডার যোগ করার সময় ফ্ল্যাট নম্বর ও রুম বসালেই এখানে তলা → ফ্ল্যাট → রুম অনুযায়ী সাজিয়ে দেখা যাবে।">
+          text="বর্ডার যোগ করলেই এখানে সাজিয়ে দেখা যাবে।">
           <button className={`${btnAccent} mt-6 min-h-[52px] px-7 text-[16px]`} onClick={onAddBoarder}>
             <Plus size={19} /> বর্ডার যোগ করুন
           </button>
@@ -3070,7 +3087,7 @@ function NoticesView({ state, actor, onAdd, onDelete }: any) {
   return (
     <div className="animate-rise space-y-5">
       <PageTitle icon={Bell} title="নোটিশ বোর্ড" chip="from-amber-500 to-orange-600"
-        sub="নোটিশ প্রকাশ করলে বর্ডাররা পোর্টালে দেখতে পাবেন।" />
+        sub="বর্ডাররা পোর্টালে দেখতে পাবেন।" />
       <form className={cardCls} onSubmit={(e) => {
         e.preventDefault();
         if (!title.trim()) return;
@@ -3126,7 +3143,7 @@ function TicketsView({ state, boarderById, onUpdate }: any) {
   return (
     <div className="animate-rise space-y-5">
       <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
-        sub="বর্ডারদের পাঠানো অভিযোগ ও অনুরোধ এখানে আসবে।" />
+        sub="বর্ডারদের অভিযোগ এখানে আসবে।" />
       {state.tickets.length === 0 ? (
         <EmptyState icon={Wrench} title="এখনো কোনো অভিযোগ বা অনুরোধ আসেনি"
           text="বর্ডার পোর্টাল থেকে কেউ পাঠালে এখানে দেখা যাবে।" />
@@ -3331,20 +3348,8 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
         <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">শুধু Admin</span>
       </h2>
       <p className="mb-4 text-sm leading-relaxed text-slate-600">
-        এখান থেকে <b>Admin</b> ও <b>Moderator</b> নিয়োগ, ভূমিকা বদল ও বন্ধ/চালু করা যায়
-        (সংখ্যা নির্দিষ্ট নয়)। হিসাবের সব কাজ দুই ভূমিকাই পারবেন — শুধু এই
-        নিয়োগ/বাদ দেওয়ার ক্ষমতা Admin-এর। Login পেজে নতুন account খোলার
-        কোনো option নেই: নতুন কাউকে যোগ করার সময় <b>আপনিই তাঁর password
-        বসিয়ে দেবেন</b>, তারপর email আর password-টা তাঁকে বুঝিয়ে দিলেই তিনি
-        login করে এই হিসাব দেখতে পাবেন। যাঁদের email ও password দেওয়া হবে
-        শুধু তাঁরাই ঢুকতে পারবেন।
-      </p>
-      <p className="mb-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900 ring-1 ring-amber-100">
-        <b>হস্তান্তর:</b> Developer এখান থেকে client-কে <b>Admin</b> নিয়োগ দিয়ে
-        email ও password বুঝিয়ে দেবেন। Client login করার পর এই তালিকা থেকেই
-        developer-কে <b>বন্ধ</b> করে দিতে পারবেন — তখন developer আর হিসাব
-        দেখতে পাবেন না। শেষ সক্রিয় Admin-কে বন্ধ করা যায় না, তাই client
-        Admin হওয়ার পরই developer-কে সরানো যাবে।
+        নতুন কাউকে যোগ করার সময় <b>আপনিই তাঁর password বসিয়ে দেবেন</b> —
+        email আর password বুঝিয়ে দিলেই তিনি login করতে পারবেন।
       </p>
 
       {loadError && (
@@ -3428,10 +3433,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
           </div>
         </div>
         <p className="mt-3 text-[13px] leading-relaxed text-slate-600">
-          যোগ করলেই ওই email ও password দিয়ে তাঁর account তৈরি হয়ে যাবে।
-          Email আর password-টা তাঁকে বুঝিয়ে দিন — তিনি শুধু login করবেন।
-          পরে password বদলাতে চাইলে তিনি login পেজে
-          “Password ভুলে গেছেন?” দিয়ে নিজেই নতুন বসাতে পারবেন।
+          Email আর password তাঁকে বুঝিয়ে দিন — তিনি শুধু login করবেন।
         </p>
       </div>
     </div>
@@ -3494,7 +3496,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
         <div className="mt-4">
           <Field label="খালি সিটের তথ্য (পাবলিক পেজে দেখা যাবে)">
             <textarea className={inputCls} rows={2} value={vacancyInfo}
-              placeholder="যেমন: ৬ষ্ঠ তলায় ২টি সিট খালি আছে। খালি রাখলে লেখা থাকবে — খালি সিট আছে কিনা জানতে যোগাযোগ করুন।"
+              placeholder="যেমন: ৬ষ্ঠ তলায় ২টি সিট খালি আছে।"
               onChange={(e) => setVacancyInfo(e.target.value)} />
           </Field>
         </div>
@@ -3513,8 +3515,8 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
             : <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">সেট করা হয়নি</span>}
         </h2>
         <p className="mb-4 text-sm text-slate-600">
-          প্রত্যেক বর্ডার নিজের username (নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম, যেমন উদ্দিন603B) আর সবার একই common PIN দিয়ে নিজের হিসাব দেখবেন। Username বর্ডার তালিকা ও বর্ডারের বিস্তারিত পেজে দেখা যায়।
-          {(state.settings.pin || state.settings.pinSet) ? " PIN সেট করা আছে।" : " এখনো PIN সেট করা হয়নি — সেট না করলে বর্ডাররা পোর্টালে ঢুকতে পারবেন না।"}
+          সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।
+          {(state.settings.pin || state.settings.pinSet) ? "" : " PIN সেট না করলে বর্ডাররা ঢুকতে পারবেন না।"}
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="নতুন PIN">
@@ -3541,8 +3543,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
               অ্যাডমিন ব্যবস্থাপনা
             </h2>
             <p className="text-sm leading-relaxed text-slate-600">
-              Database চালু হলে এখান থেকে Admin/Moderator নিয়োগ, ভূমিকা বদল ও
-              বন্ধ/চালু করা যাবে। এখন হিসাব এই browser-এই থাকে, তাই আলাদা account নেই।
+              Database চালু হলে এখান থেকে Admin/Moderator নিয়োগ করা যাবে।
             </p>
           </div>
         )
@@ -3557,11 +3558,9 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
             : <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600 ring-1 ring-slate-200">যোগ করা হয়নি</span>}
         </h2>
         <p className="mb-4 text-sm leading-relaxed text-slate-600">
-          সব category বোঝার জন্য নমুনা বর্ডার, হিসাব, আদায়, নোটিশ ও অভিযোগ
-          আসল তথ্যের পাশাপাশি যোগ হবে — নামে “নমুনা” লেখা থাকবে, আসল তথ্য
-          মুছবে না। মিল রেট {money(SAMPLE_MEAL_RATE)} ও ওয়াইফাই বিল {money(SAMPLE_WIFI)} ধরে
-          হিসাব হবে। বোঝা হয়ে গেলে মুছে ফেলুন, শুধু নমুনাগুলোই মুছবে।
-          {hasSampleData(state) && " নমুনা তথ্য আগেই যোগ করা আছে — আবার যোগ করতে আগে মুছে ফেলুন।"}
+          বোঝার জন্য নমুনা তথ্য যোগ হবে (মিল রেট {money(SAMPLE_MEAL_RATE)}, ওয়াইফাই {money(SAMPLE_WIFI)})।
+          আসল তথ্য মুছবে না।
+          {hasSampleData(state) && " আবার যোগ করতে আগে মুছে ফেলুন।"}
         </p>
         <div className="flex flex-wrap gap-2.5">
           <button className={btnPrimary} onClick={onAddSample} disabled={hasSampleData(state)}>
@@ -3585,8 +3584,8 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
         </h2>
         <p className="mb-4 max-w-2xl text-sm leading-relaxed text-teal-50/95">
           {cloudMode
-            ? "হিসাব অনলাইনে সংরক্ষিত থাকে, সব Admin/Moderator একই হিসাব দেখেন। তবু সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে নিরাপদ জায়গায় রাখুন। ব্যাকআপ ফিরিয়ে আনলে অনলাইনের হিসাব বদলে যাবে।"
-            : "সব তথ্য এই ব্রাউজারেই সংরক্ষিত থাকে। সপ্তাহে অন্তত একবার ব্যাকআপ ফাইল ডাউনলোড করে নিরাপদ জায়গায় রাখুন (ফাইলে PIN-সহ সব তথ্য থাকে)। অন্য কম্পিউটার বা ব্রাউজারে নিতে ব্যাকআপ ফিরিয়ে আনুন।"}
+            ? "সপ্তাহে বা মাসে একবার ব্যাকআপ রাখুন। ফিরিয়ে আনলে অনলাইনের হিসাব বদলে যাবে।"
+            : "তথ্য এই ব্রাউজারেই থাকে। সপ্তাহে একবার ব্যাকআপ রাখুন (ফাইলে PIN-সহ সব তথ্য থাকে)।"}
         </p>
         <div className="flex flex-wrap gap-2.5">
           <button className={btnAccent} onClick={exportBackup}>
@@ -3650,7 +3649,7 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
           <div className="min-w-0">
             <h1 className="text-xl font-bold leading-tight">অ্যাডমিন লগইন</h1>
             <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">
-              আপনার email ও password দিয়ে ঢুকুন। সব Admin/Moderator একই অনলাইন হিসাব দেখবেন।
+              Email ও password দিয়ে ঢুকুন।
             </p>
           </div>
         </div>
@@ -3684,8 +3683,7 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
           </button>
         </div>
         <p className="text-center text-[13px] leading-relaxed text-slate-500">
-          এখান থেকে নতুন account খোলা যায় না — শুধু Admin-এর দেওয়া
-          email ও password দিয়েই ঢোকা যাবে।
+          শুধু Admin-এর দেওয়া email ও password দিয়েই ঢোকা যাবে।
         </p>
       </form>
     </div>
@@ -3731,7 +3729,7 @@ function SetPasswordForm({ showToast, onDone }: any) {
           <div className="min-w-0">
             <h1 className="text-xl font-bold leading-tight">নতুন password বসান</h1>
             <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">
-              নিজের পছন্দের password বসান — এরপর থেকে এই password দিয়েই login করবেন।
+              নিজের পছন্দের password বসান।
             </p>
           </div>
         </div>
@@ -3754,6 +3752,108 @@ function SetPasswordForm({ showToast, onDone }: any) {
           {busy ? "অপেক্ষা করুন…" : "Password বসান"} <ArrowRight size={17} />
         </button>
       </form>
+    </div>
+  );
+}
+
+/** Guideline book: shown before login (public page button), so the
+ *  client/Admin/Moderator/boarder can read how everything works
+ *  without logging in. Short numbered steps, no long paragraphs. */
+function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor: () => void }) {
+  const chapters: { icon: typeof Crown; title: string; tile: string; steps: string[] }[] = [
+    {
+      icon: Crown, title: "Admin-এর কাজ", tile: "from-amber-500 to-orange-600",
+      steps: [
+        "অ্যাডমিন লগইন: Admin-এর দেওয়া email ও password দিয়ে ঢুকুন।",
+        "বর্ডার যোগ: “বর্ডার যোগ করুন” — নাম, ফ্ল্যাট নম্বর, রুম (A/B/C) আর তাঁর ভাড়া বসান। তালিকা নিজে থেকে সাজিয়ে যাবে।",
+        "মাসিক হিসাব: প্রতি মাসে মিল রেট বসান। বকেয়া = আগের বকেয়া + ভাড়া + ওয়াইফাই ৳১০০ + ডাইনিং (মিল সংখ্যা × মিল রেট) − আদায়।",
+        "আদায় ও রশিদ: বর্ডারের হিসাব থেকে টাকা নিলে “আদায়” বসান — রশিদ তৈরি হবে, print/share করা যাবে।",
+        "Admin/Moderator নিয়োগ: সেটিংস → অ্যাডমিন ব্যবস্থাপনা। নাম, email, ভূমিকা আর password বসিয়ে যোগ করুন, তারপর email ও password তাঁকে বুঝিয়ে দিন।",
+        "বাদ দেওয়া: একই তালিকা থেকে কাউকে বন্ধ করুন — তিনি আর হিসাব দেখতে পাবেন না।",
+        "বর্ডার PIN: সেটিংস থেকে সবার common PIN ঠিক করুন (৪–৮ সংখ্যা) আর বর্ডারদের জানিয়ে দিন।",
+        "নোটিশ: নোটিশ ট্যাব থেকে ঘোষণা দিন — বর্ডাররা পোর্টালে দেখবেন।",
+        "অভিযোগ: অভিযোগ ট্যাবে বর্ডারদের পাঠানো অভিযোগ দেখে অবস্থা বদলান।",
+        "ব্যাকআপ: সেটিংস থেকে সপ্তাহে বা মাসে একবার ব্যাকআপ ফাইল রাখুন।",
+      ],
+    },
+    {
+      icon: ShieldCheck, title: "Moderator-এর কাজ", tile: "from-teal-500 to-emerald-600",
+      steps: [
+        "অ্যাডমিন লগইন: Admin-এর দেওয়া email ও password দিয়ে ঢুকুন।",
+        "হিসাবের সব কাজ পারবেন — বর্ডার যোগ, মাসিক হিসাব, আদায়, রশিদ, নোটিশ, অভিযোগ।",
+        "শুধু Admin/Moderator নিয়োগ আর বাদ দেওয়া Admin-এর কাজ।",
+      ],
+    },
+    {
+      icon: UserRound, title: "বর্ডারের কাজ", tile: "from-sky-500 to-blue-600",
+      steps: [
+        "Username: আপনার নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম। যেমন রহিম উদ্দিন, ফ্ল্যাট 603, রুম B — username উদ্দিন603B।",
+        "বর্ডার পোর্টাল: username আর সবার common PIN দিয়ে ঢুকুন।",
+        "নিজের হিসাব দেখুন — ভাড়া, ওয়াইফাই, ডাইনিং, আদায় আর বকেয়া। শুধু নিজেরটাই দেখা যাবে।",
+        "অভিযোগ পাঠান: পোর্টালের নিচে বিষয় বেছে লিখে পাঠান।",
+        "Username বা PIN না জানলে Admin-এর কাছ থেকে জেনে নিন।",
+      ],
+    },
+    {
+      icon: CheckCircle2, title: "সাধারণ নিয়ম", tile: "from-violet-500 to-purple-600",
+      steps: [
+        "তথ্য বসালেই auto online save হয় — আলাদা করে save চাপতে হয় না।",
+        "সব Admin/Moderator একই হিসাব দেখেন, যেকোনো phone বা laptop থেকে।",
+        "কে কী বদলালেন, তা “পরিবর্তনের খাতা”-য় লেখা থাকে।",
+        "ব্যাকআপ সপ্তাহে বা মাসে একবার রাখলেই চলবে — backup ছাড়াও সবাই হিসাব দেখতে পাবেন।",
+      ],
+    },
+  ];
+  return (
+    <div className="animate-rise space-y-5">
+      <div className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-6 text-white shadow-[0_24px_52px_-22px_rgba(6,60,60,0.65)] sm:px-7">
+        <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
+              <BookOpen size={24} />
+            </span>
+            <div>
+              <h1 className="text-2xl font-bold leading-tight">গাইডলাইন বুক</h1>
+              <p className="mt-0.5 text-sm text-teal-50/95">কে কীভাবে ব্যবহার করবেন — ছোট ছোট ধাপে।</p>
+            </div>
+          </div>
+          <button className="glass no-print inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition hover:bg-white/25 active:scale-[0.97]"
+            onClick={() => window.print()}>
+            <Printer size={16} /> Print করুন
+          </button>
+        </div>
+      </div>
+
+      {chapters.map((c) => (
+        <section key={c.title} className={cardCls}>
+          <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+            <span className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br ${c.tile} text-white shadow`}>
+              <c.icon size={18} />
+            </span>
+            {c.title}
+          </h2>
+          <ol className="space-y-2.5">
+            {c.steps.map((s, i) => (
+              <li key={i} className="flex gap-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-50 text-[13px] font-bold text-teal-800 ring-1 ring-teal-100">
+                  {bnNum(i + 1)}
+                </span>
+                <span className="leading-relaxed text-slate-700">{s}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
+
+      <div className="no-print flex flex-wrap gap-3">
+        <button className={`${btnAccent} flex-1`} onClick={onPortal}>
+          <UserRound size={17} /> বর্ডার পোর্টাল
+        </button>
+        <button className={`${btnPrimary} flex-1`} onClick={onEditor}>
+          <KeyRound size={17} /> অ্যাডমিন লগইন
+        </button>
+      </div>
     </div>
   );
 }
@@ -3820,8 +3920,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
               আমার হিসাব দেখুন <ArrowRight size={17} />
             </button>
             <p className="text-center text-[13px] leading-snug text-slate-500">
-              Username হলো আপনার নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম।
-              না জানলে অফিস/Admin-এর কাছ থেকে জেনে নিন।
+              Username না জানলে Admin-এর কাছ থেকে জেনে নিন।
             </p>
           </form>
         </div>
