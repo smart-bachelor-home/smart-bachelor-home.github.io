@@ -132,6 +132,10 @@ type Tab = "overview" | "flats" | "ledger" | "notices" | "tickets" | "audit" | "
 const inputCls =
   "w-full min-h-[48px] rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-[15px] font-medium text-slate-900 shadow-[inset_0_1px_2px_rgba(15,40,60,0.05)] outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:opacity-60";
 const labelCls = "mb-1.5 block text-sm font-bold text-slate-700";
+// Compact variant for login/portal cards so the whole card fits a laptop screen.
+const inputClsCompact =
+  "w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2 text-[15px] font-medium text-slate-900 shadow-[inset_0_1px_2px_rgba(15,40,60,0.05)] outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:opacity-60";
+const labelClsCompact = "mb-1 block text-[13px] font-bold text-slate-700";
 const btnPrimary =
   "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-700 via-emerald-600 to-teal-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:shadow-xl hover:shadow-emerald-700/30 hover:brightness-110 active:scale-[0.98] disabled:opacity-50 disabled:shadow-none";
 const btnAccent =
@@ -1136,7 +1140,7 @@ export default function Page() {
     return (
       <div className="min-h-screen">
         {header}{storageBanner}
-        <main className="mx-auto max-w-4xl px-4 py-8 pb-16">
+        <main className="mx-auto max-w-4xl px-4 py-4 pb-10 sm:py-5">
           <PortalView
             state={portalState} boarderId={portalBoarderId}
             cloudMode={CLOUD_MODE}
@@ -1188,7 +1192,7 @@ export default function Page() {
     return (
       <div className="min-h-screen">
         {header}{storageBanner}
-        <main className="mx-auto max-w-md px-4 py-10 sm:py-14">
+        <main className="mx-auto max-w-md px-4 py-4 sm:py-6">
           <EditorLoginForm
             authChecked={authChecked}
             cloudError={cloudError}
@@ -1207,24 +1211,28 @@ export default function Page() {
     return (
       <div className="min-h-screen">
         {header}{storageBanner}
-        <main className="mx-auto max-w-md px-4 py-10 sm:py-14">
+        <main className="mx-auto max-w-md px-4 py-4 sm:py-6">
           <div className="animate-rise overflow-hidden rounded-[28px] border border-white/70 bg-white/95 shadow-[0_24px_56px_-22px_rgba(8,47,73,0.45)] ring-1 ring-slate-900/[0.04]">
-            <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-6 py-7 text-center text-white">
+            <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-4 text-white sm:px-6">
               <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
               <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-amber-400/30 blur-3xl" />
-              <span className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
-                <KeyRound size={30} />
-              </span>
-              <h1 className="relative mt-4 text-2xl font-bold">অ্যাডমিন লগইন</h1>
-              <p className="relative mt-1 text-sm leading-relaxed text-teal-50/95">
-                আপনার ভূমিকা বেছে নিন। কে কী বদলালেন, তা পরিবর্তনের খাতায় লেখা থাকবে।
-              </p>
-              <p className="relative mx-auto mt-3 max-w-sm rounded-xl bg-white/10 px-3.5 py-2.5 text-[13px] font-medium leading-relaxed text-teal-50 ring-1 ring-white/20">
+              <div className="relative flex items-center gap-3.5">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
+                  <KeyRound size={24} />
+                </span>
+                <div className="min-w-0">
+                  <h1 className="text-xl font-bold leading-tight">অ্যাডমিন লগইন</h1>
+                  <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">
+                    আপনার ভূমিকা বেছে নিন। কে কী বদলালেন, তা পরিবর্তনের খাতায় লেখা থাকবে।
+                  </p>
+                </div>
+              </div>
+              <p className="relative mt-3 rounded-xl bg-white/10 px-3.5 py-2 text-[13px] font-medium leading-relaxed text-teal-50 ring-1 ring-white/20">
                 এখানে পাসওয়ার্ড নেই — এটা শুধু ভূমিকা বাছাই। সব তথ্য এই ব্রাউজারেই থাকে,
                 তাই অন্য কেউ এই ব্রাউজার খুললে হিসাব দেখতে পাবেন। নিয়মিত ব্যাকআপ নিন।
               </p>
             </div>
-            <div className="stagger space-y-3 p-5 sm:p-6">
+            <div className="stagger space-y-2.5 p-5">
               {ACTORS.map((a) => (
                 <button key={a}
                   className={`group flex w-full items-center gap-3.5 rounded-2xl border-2 border-slate-100 bg-slate-50/60 px-4 py-3.5 text-left transition active:scale-[0.99] ${actorStyles[a].ring}`}
@@ -3461,51 +3469,59 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
 
   return (
     <div className="animate-rise overflow-hidden rounded-[28px] border border-white/70 bg-white/95 shadow-[0_24px_56px_-22px_rgba(8,47,73,0.45)] ring-1 ring-slate-900/[0.04]">
-      <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-6 py-7 text-center text-white">
+      <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-4 text-white sm:px-6">
         <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
         <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-amber-400/30 blur-3xl" />
-        <span className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
-          <KeyRound size={30} />
-        </span>
-        <h1 className="relative mt-4 text-2xl font-bold">অ্যাডমিন লগইন</h1>
-        <p className="relative mt-1 text-sm leading-relaxed text-teal-50/95">
-          আপনার email ও password দিয়ে ঢুকুন। সব Admin/Moderator একই অনলাইন হিসাব দেখবেন।
-        </p>
+        <div className="relative flex items-center gap-3.5">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
+            <KeyRound size={24} />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold leading-tight">অ্যাডমিন লগইন</h1>
+            <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">
+              আপনার email ও password দিয়ে ঢুকুন। সব Admin/Moderator একই অনলাইন হিসাব দেখবেন।
+            </p>
+          </div>
+        </div>
       </div>
-      <form className="space-y-4 p-5 sm:p-6" onSubmit={signIn}>
+      <form className="space-y-3 p-5" onSubmit={signIn}>
         {cloudError && (
           <p className="rounded-2xl bg-red-50 px-4 py-3 font-medium text-red-800 ring-1 ring-red-100">
             {cloudError}
           </p>
         )}
-        <Field label="Email">
-          <input className={inputCls} type="email" autoComplete="email" required
+        <label className="block">
+          <span className={labelClsCompact}>Email</span>
+          <input className={inputClsCompact} type="email" autoComplete="email" required
             value={email} onChange={(e) => setEmail(e.target.value)}
             placeholder="আপনার email" />
-        </Field>
-        <Field label="Password">
-          <input className={inputCls} type="password" autoComplete="current-password" required
+        </label>
+        <label className="block">
+          <span className={labelClsCompact}>Password</span>
+          <input className={inputClsCompact} type="password" autoComplete="current-password" required
             value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="আপনার password" />
-        </Field>
-        <button type="submit" disabled={busy || !authChecked}
-          className={`${btnPrimary} min-h-[52px] w-full text-[16px]`}>
-          {busy ? "অপেক্ষা করুন…" : mode === "signup" ? "নতুন অ্যাকাউন্ট খুলুন" : "লগইন করুন"} <ArrowRight size={17} />
-        </button>
-        {mode === "login" ? (
-          <>
+        </label>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5">
+          <button type="submit" disabled={busy || !authChecked}
+            className={`${btnPrimary} min-h-[46px] flex-1 text-[15px]`}>
+            {busy ? "অপেক্ষা করুন…" : mode === "signup" ? "নতুন অ্যাকাউন্ট খুলুন" : "লগইন করুন"} <ArrowRight size={17} />
+          </button>
+          {mode === "login" && (
             <button type="button" onClick={resetPassword}
-              className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
+              className="shrink-0 text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
               Password ভুলে গেছেন?
             </button>
-            <button type="button" onClick={() => setMode("signup")}
-              className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
-              নতুন অ্যাকাউন্ট (Admin/Moderator)
-            </button>
-          </>
+          )}
+        </div>
+        {mode === "login" ? (
+          <button type="button" onClick={() => setMode("signup")}
+            className="text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
+            নতুন অ্যাকাউন্ট (Admin/Moderator)
+          </button>
         ) : (
           <button type="button" onClick={() => setMode("login")}
-            className="w-full text-center text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
+            className="text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
             আগে থেকে account আছে? লগইন করুন
           </button>
         )}
@@ -3540,20 +3556,24 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   if (!me) {
     return (
       <div className="animate-rise mx-auto max-w-md overflow-hidden rounded-[28px] border border-white/70 bg-white/95 shadow-[0_24px_56px_-22px_rgba(8,47,73,0.45)] ring-1 ring-slate-900/[0.04]">
-        <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-6 py-7 text-center text-white">
+        <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-4 text-white sm:px-6">
           <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
           <span aria-hidden className="pointer-events-none absolute -left-10 -top-14 h-40 w-40 rounded-full bg-amber-400/30 blur-3xl" />
-          <span className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
-            <UserRound size={30} />
-          </span>
-          <h1 className="relative mt-4 text-2xl font-bold">বর্ডার পোর্টাল</h1>
-          <p className="relative mt-1 text-sm text-teal-50/95">নিজের নাম বেছে PIN দিয়ে নিজের হিসাব দেখুন।</p>
+          <div className="relative flex items-center gap-3.5">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
+              <UserRound size={24} />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold leading-tight">বর্ডার পোর্টাল</h1>
+              <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">নিজের নাম বেছে PIN দিয়ে নিজের হিসাব দেখুন।</p>
+            </div>
+          </div>
         </div>
-        <div className="p-5 sm:p-6">
+        <div className="p-5">
         {active.length === 0 ? (
           <p className="text-slate-600">এখনো কোনো বর্ডার যোগ করা হয়নি।</p>
         ) : (
-          <form className="space-y-4" onSubmit={async (e) => {
+          <form className="space-y-3" onSubmit={async (e) => {
             e.preventDefault();
             if (!selected) { showToast("আগে নিজের নাম বেছে নিন।"); return; }
             if (cloudMode) {
@@ -3564,12 +3584,14 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             if (pin !== state.settings.pin) { showToast("PIN ঠিক হয়নি। আবার চেষ্টা করুন।"); return; }
             onLogin(selected);
           }}>
-            <Field label="নাম লিখে খুঁজুন">
-              <input className={inputCls} value={nameSearch} placeholder="আপনার নামের অংশ লিখুন"
+            <label className="block">
+              <span className={labelClsCompact}>নাম লিখে খুঁজুন</span>
+              <input className={inputClsCompact} value={nameSearch} placeholder="আপনার নামের অংশ লিখুন"
                 onChange={(e) => setNameSearch(e.target.value)} />
-            </Field>
-            <Field label="আপনার নাম">
-              <select className={inputCls} value={selected} onChange={(e) => setSelected(e.target.value)}>
+            </label>
+            <label className="block">
+              <span className={labelClsCompact}>আপনার নাম</span>
+              <select className={inputClsCompact} value={selected} onChange={(e) => setSelected(e.target.value)}>
                 <option value="">নাম বেছে নিন</option>
                 {active
                   .filter((b: Boarder) => !nameSearch.trim() ||
@@ -3582,12 +3604,13 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
                     </option>
                   ))}
               </select>
-            </Field>
-            <Field label="PIN">
-              <input className={inputCls} type="password" inputMode="numeric" value={pin}
+            </label>
+            <label className="block">
+              <span className={labelClsCompact}>PIN</span>
+              <input className={inputClsCompact} type="password" inputMode="numeric" value={pin}
                 onChange={(e) => setPin(e.target.value)} />
-            </Field>
-            <button type="submit" className={`${btnAccent} min-h-[52px] w-full text-[16px]`}>
+            </label>
+            <button type="submit" className={`${btnAccent} min-h-[46px] w-full text-[15px]`}>
               আমার হিসাব দেখুন <ArrowRight size={17} />
             </button>
           </form>
