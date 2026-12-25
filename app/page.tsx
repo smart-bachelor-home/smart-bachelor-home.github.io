@@ -25,9 +25,10 @@ import {
   arrangeBoarders, bnNum, boarderUsernameBase, boarderUsernames,
   compareBoarderLocation, compareBoarderSerial, diningCharge,
   findBoarderByUsername, floorLabel, floorOf, fmtDate, fmtDateTime, ledgerDue,
-  money, monthLabel, normalizeRoomName, normalizeUsername, todayISO, uid,
+  money, MONTHS_BN, monthLabel, normalizeRoomName, normalizeUsername, todayISO, uid,
 } from "@/lib/utils";
 import { receiptPngBlob } from "@/lib/receipt-png";
+import { downloadExcel } from "@/lib/excel";
 import {
   SAMPLE_MEAL_RATE, SAMPLE_WIFI, addSampleData, hasSampleData, removeSampleData,
 } from "@/lib/sample";
@@ -867,15 +868,49 @@ export default function Page() {
     return "\uFEFF" + [head.join(","), ...lines].join("\n");
   };
 
-  const downloadCSV = () => {
+  /** নির্বাচিত মাসের সম্পূর্ণ হিসাব Excel (.xlsx) — ফ্ল্যাট/তলা filter
+   *  থাকলেও পুরো মাসটাই যাবে, শেষে মোট সারি। মাস বদলালে সেই মাসেরই। */
+  const downloadMonthlyExcel = () => {
     if (!month) return;
-    const blob = new Blob([ledgerCSV()], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `smart-bachelor-home-${month.year}-${String(month.month).padStart(2, "0")}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    showToast("Excel/CSV ফাইল ডাউনলোড হয়েছে।");
+    const usernames = boarderUsernames(state.boarders);
+    const entries = [...allMonthRows].sort((a, b) =>
+      a.flatSnapshot.localeCompare(b.flatSnapshot, undefined, { numeric: true }) ||
+      a.roomSnapshot.localeCompare(b.roomSnapshot, undefined, { numeric: true }) ||
+      (boarderById(a.boarderId)?.name || "").localeCompare(boarderById(b.boarderId)?.name || ""));
+    const rows = entries.map((e, i) => {
+      const b = boarderById(e.boarderId);
+      const dining = diningOf(e);
+      const paid = paidOf(e);
+      const due = dueOf(e);
+      const total = e.previousDue + e.runningRent + e.wifiBill + dining;
+      return [
+        i + 1, b?.name || "", usernames.get(e.boarderId) || "", b?.code || "",
+        e.flatSnapshot, e.roomSnapshot, e.previousDue, e.runningRent, e.wifiBill,
+        e.diningEnabled === false ? "ডাইনিং বন্ধ" : e.mealCount,
+        e.diningEnabled === false ? "" : month.mealRate,
+        dining, total, paid, Math.max(due, 0), Math.max(-due, 0),
+        e.remarks, e.signature,
+      ];
+    });
+    const sum = (idx: number) =>
+      rows.reduce((s, r) => s + (typeof r[idx] === "number" ? (r[idx] as number) : 0), 0);
+    rows.push([
+      "", "মোট", "", "", "", "",
+      sum(6), sum(7), sum(8), sum(9), "", sum(11), sum(12), sum(13),
+      sum(14), sum(15), "", "",
+    ]);
+    downloadExcel(`মাসিক-হিসাব-${MONTHS_BN[month.month - 1]}-${month.year}.xlsx`, {
+      name: monthLabel(month.year, month.month),
+      headers: ["ক্রমিক", "নাম", "Username", "আইডি", "ফ্ল্যাট", "রুম",
+        "পূর্বের বকেয়া (৳)", "ভাড়া (৳)", "ওয়াইফাই (৳)", "মিল সংখ্যা",
+        "মিল রেট (৳)", "ডাইনিং চার্জ (৳)", "মোট ধার্য (৳)", "আদায় (৳)",
+        "বকেয়া (৳)", "অগ্রিম (৳)", "মন্তব্য", "স্বাক্ষর"],
+      rows,
+      widths: [8, 24, 18, 12, 9, 8, 14, 12, 12, 11, 11, 14, 13, 12, 12, 12, 24, 18],
+      moneyCols: [6, 7, 8, 10, 11, 12, 13, 14, 15],
+      boldLastRow: true,
+    });
+    showToast(`${monthLabel(month.year, month.month)}-এর সম্পূর্ণ হিসাব Excel-এ ডাউনলোড হয়েছে।`);
   };
 
   const printLedger = () => {
@@ -1520,12 +1555,12 @@ export default function Page() {
             lastBackupAt={lastBackupAt}
             onAddBoarder={() => setBoarderModal("new")}
             onOpenBoarder={(b: Boarder) => setDetailBoarderId(b.id)}
-            goTab={(t: Tab) => setTab(t)}
+            goTab={(t: Tab) => setTab(t)} showToast={showToast}
           />
         )}
         {tab === "flats" && (
           <FlatsView
-            arrangement={arrangement}
+            state={state} arrangement={arrangement} showToast={showToast}
             onAddBoarder={() => setBoarderModal("new")}
             onEditBoarder={(b: Boarder) => setBoarderModal(b)}
             goLedgerFlat={(flat: string) => { setLedgerFlat(flat); setLedgerFloor("all"); setTab("ledger"); }}
@@ -1544,14 +1579,14 @@ export default function Page() {
             onRollover={rollover} onAddMonth={addMonthManual} onToggleLock={toggleLock}
             onPayment={(e: BillingEntry) => setPaymentFor(e)}
             onSignature={(e: BillingEntry) => setSignatureFor(e)}
-            onDownload={printLedger} onCSV={downloadCSV} onShare={shareLedger}
+            onDownload={printLedger} onExcel={downloadMonthlyExcel} onShare={shareLedger}
             paymentsOf={(e: BillingEntry) => state.payments.filter((p) => p.monthId === e.monthId && p.boarderId === e.boarderId)}
             onReceipt={(p: Payment) => setReceipt(p)}
             showToast={showToast}
           />
         )}
         {tab === "notices" && (
-          <NoticesView state={state} actor={actor}
+          <NoticesView state={state} actor={actor} showToast={showToast}
             onAdd={(title: string, body: string) => {
               commit((s) => {
                 s.notices.unshift({ id: uid(), title, body, createdAt: new Date().toISOString(), createdBy: actor });
@@ -1566,7 +1601,7 @@ export default function Page() {
           />
         )}
         {tab === "tickets" && (
-          <TicketsView state={state} boarderById={boarderById}
+          <TicketsView state={state} boarderById={boarderById} showToast={showToast}
             onUpdate={(t: Ticket, status: Ticket["status"], note: string) => {
               commit((s) => {
                 s.tickets = s.tickets.map((x) => x.id === t.id
@@ -1579,8 +1614,23 @@ export default function Page() {
         )}
         {tab === "audit" && (
           <div className="animate-rise space-y-5">
-            <PageTitle icon={ScrollText} title="পরিবর্তনের খাতা" chip="from-violet-500 to-purple-600"
-              sub="কে কখন কী বদলালেন।" />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <PageTitle icon={ScrollText} title="পরিবর্তনের খাতা" chip="from-violet-500 to-purple-600"
+                sub="কে কখন কী বদলালেন।" />
+              <button className={btnGhost} onClick={() => {
+                downloadExcel(`পরিবর্তনের-খাতা-${todayISO().slice(0, 7)}.xlsx`, {
+                  name: "পরিবর্তনের খাতা",
+                  headers: ["ক্রমিক", "সময়", "কে", "কী বদলালেন", "আগের মান", "নতুন মান"],
+                  rows: state.audit.map((a, i) => [
+                    i + 1, fmtDateTime(a.at), a.actor, a.summary, a.oldValue, a.newValue,
+                  ]),
+                  widths: [8, 26, 18, 56, 20, 20],
+                });
+                showToast("পরিবর্তনের খাতা Excel-এ ডাউনলোড হয়েছে।");
+              }}>
+                <FileText size={17} /> Excel ডাউনলোড
+              </button>
+            </div>
             {state.audit.length === 0 ? (
               <EmptyState icon={ScrollText} title="এখনো কোনো পরিবর্তন হয়নি"
                 text="বর্ডার যোগ, আদায় বা সেটিংস বদলালেই এখানে রেকর্ড জমা হবে।" />
@@ -1715,7 +1765,7 @@ export default function Page() {
 
 /** Admin main page: serial boarder list — flat number → room (A/B/C) → name,
  *  with ক্রমিক নং and this month's account summary. Click a boarder for detail. */
-function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBackupAt, onAddBoarder, onOpenBoarder, goTab }: any) {
+function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBackupAt, onAddBoarder, onOpenBoarder, goTab, showToast }: any) {
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
   const [showLeft, setShowLeft] = useState(false);
@@ -1766,6 +1816,28 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
   const vacantSeats = Math.max(0, totalSeats - activeCount);
   const seatsOver = totalSeats > 0 && activeCount > totalSeats;
 
+  /** সব বর্ডারের তালিকা Excel (.xlsx) — চলে যাওয়া বর্ডারসহ, অবস্থা কলামে। */
+  const downloadBoardersExcel = () => {
+    const sorted = [...state.boarders].sort(compareBoarderSerial);
+    downloadExcel(`বর্ডার-তালিকা-${todayISO().slice(0, 7)}.xlsx`, {
+      name: "বর্ডার তালিকা",
+      headers: ["ক্রমিক", "নাম", "Username", "আইডি", "ফ্ল্যাট", "রুম",
+        "ভাড়া (৳)", "ওয়াইফাই", "ডাইনিং", "জামানত (৳)", "মোবাইল",
+        "জরুরি যোগাযোগ", "যোগদান", "অবস্থা", "মন্তব্য"],
+      rows: sorted.map((b: Boarder, i: number) => [
+        i + 1, b.name, usernames.get(b.id) || "", b.code, b.flatNumber,
+        b.roomName, b.rent, b.wifi ? "হ্যাঁ" : "না", b.dining ? "হ্যাঁ" : "না",
+        b.deposit, b.mobile, b.emergency,
+        b.joinDate ? fmtDate(b.joinDate) : "",
+        b.status === "active" ? "সক্রিয়" : `চলে গেছেন${b.leaveDate ? ` (${fmtDate(b.leaveDate)})` : ""}`,
+        b.remarks,
+      ]),
+      widths: [8, 24, 18, 12, 9, 8, 12, 10, 10, 13, 15, 16, 16, 20, 26],
+      moneyCols: [6, 9],
+    });
+    showToast("সব বর্ডারের তালিকা Excel-এ ডাউনলোড হয়েছে।");
+  };
+
   const dueBadge = (e?: BillingEntry) => {
     if (!e) return <span className="text-slate-400">—</span>;
     const due = dueOf(e);
@@ -1783,9 +1855,14 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Users} title="বর্ডার তালিকা"
           sub={<>{month ? <>{monthLabel(month.year, month.month)}-এর হিসাব · </> : null}বর্ডারে চাপ দিলে বিস্তারিত হিসাব খুলবে।</>} />
-        <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}>
-          <Plus size={20} /> বর্ডার যোগ করুন
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button className={btnGhost} onClick={downloadBoardersExcel}>
+            <FileText size={17} /> Excel ডাউনলোড
+          </button>
+          <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}>
+            <Plus size={20} /> বর্ডার যোগ করুন
+          </button>
+        </div>
       </div>
 
       <div className="stagger grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -2277,13 +2354,47 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
 
 /** Read-only arrangement: floor (countdown) → flat → room (A/B/C) → boarders.
  *  Structure is derived from boarders; the only add action is বর্ডার যোগ করুন. */
-function FlatsView({ arrangement, onAddBoarder, onEditBoarder, goLedgerFlat }: any) {
+function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFlat, showToast }: any) {
+  /** তলা → ফ্ল্যাট → রুম → বর্ডার তালিকা Excel (.xlsx)। */
+  const downloadFlatsExcel = () => {
+    const usernames = boarderUsernames(state.boarders);
+    const rows: (string | number)[][] = [];
+    for (const floorGroup of arrangement) {
+      for (const flat of floorGroup.flats) {
+        for (const room of flat.rooms) {
+          for (const b of room.boarders as Boarder[]) {
+            rows.push([
+              floorGroup.floor > 0 ? floorLabel(floorGroup.floor) : "তলা জানা নেই",
+              flat.flatNumber, room.roomName, rows.length + 1, b.name,
+              usernames.get(b.id) || "", b.code, b.rent, b.mobile,
+              b.wifi ? "হ্যাঁ" : "না", b.dining ? "হ্যাঁ" : "না", b.deposit,
+              b.joinDate ? fmtDate(b.joinDate) : "",
+            ]);
+          }
+        }
+      }
+    }
+    downloadExcel(`ফ্ল্যাট-রুম-তালিকা-${todayISO().slice(0, 7)}.xlsx`, {
+      name: "ফ্ল্যাট/রুম অনুযায়ী",
+      headers: ["তলা", "ফ্ল্যাট", "রুম", "ক্রমিক", "নাম", "Username", "আইডি",
+        "ভাড়া (৳)", "মোবাইল", "ওয়াইফাই", "ডাইনিং", "জামানত (৳)", "যোগদান"],
+      rows,
+      widths: [14, 9, 8, 8, 24, 18, 12, 12, 15, 10, 10, 13, 16],
+      moneyCols: [7, 11],
+    });
+    showToast("ফ্ল্যাট/রুম অনুযায়ী তালিকা Excel-এ ডাউনলোড হয়েছে।");
+  };
   return (
     <div className="animate-rise space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Building2} title="ফ্ল্যাট/রুম অনুযায়ী" chip="from-sky-500 to-blue-600"
           sub="তলা → ফ্ল্যাট → রুম অনুযায়ী সাজানো।" />
-        <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}><Plus size={20} /> বর্ডার যোগ করুন</button>
+        <div className="flex flex-wrap gap-2">
+          <button className={btnGhost} onClick={downloadFlatsExcel}>
+            <FileText size={17} /> Excel ডাউনলোড
+          </button>
+          <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}><Plus size={20} /> বর্ডার যোগ করুন</button>
+        </div>
       </div>
       {arrangement.length === 0 ? (
         <EmptyState icon={Building2} title="এখনো কোনো বর্ডার নেই"
@@ -2363,7 +2474,7 @@ function FlatsView({ arrangement, onAddBoarder, onEditBoarder, goLedgerFlat }: a
   );
 }
 
-function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, ledgerFloor, setLedgerFloor, ledgerFlat, setLedgerFlat, setMonthId, boarderById, paidOf, diningOf, dueOf, onUpdateEntry, onSaveSettings, onToggleService, onRollover, onAddMonth, onToggleLock, onPayment, onSignature, onDownload, onCSV, onShare, paymentsOf, onReceipt, showToast }: any) {
+function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, ledgerFloor, setLedgerFloor, ledgerFlat, setLedgerFlat, setMonthId, boarderById, paidOf, diningOf, dueOf, onUpdateEntry, onSaveSettings, onToggleService, onRollover, onAddMonth, onToggleLock, onPayment, onSignature, onDownload, onExcel, onShare, paymentsOf, onReceipt, showToast }: any) {
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
   const displayRows = rows.filter((e: BillingEntry) => {
@@ -2467,7 +2578,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
         <div className="flex flex-wrap gap-2">
           <button className={btnPrimary} onClick={onDownload}><Download size={17} /> ডাউনলোড</button>
           <button className={btnAccent} onClick={onShare}><Share2 size={17} /> শেয়ার করুন</button>
-          <button className={btnGhost} onClick={onCSV}><FileText size={17} /> Excel/CSV</button>
+          <button className={btnGhost} onClick={onExcel}><FileText size={17} /> Excel ডাউনলোড</button>
           <button className={btnGhost} onClick={onDownload}><Printer size={17} /> প্রিন্ট</button>
         </div>
       </div>
@@ -3160,13 +3271,29 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
   );
 }
 
-function NoticesView({ state, actor, onAdd, onDelete }: any) {
+function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const downloadNoticesExcel = () => {
+    downloadExcel(`নোটিশ-তালিকা-${todayISO().slice(0, 7)}.xlsx`, {
+      name: "নোটিশ",
+      headers: ["ক্রমিক", "শিরোনাম", "বিস্তারিত", "প্রকাশ করেছেন", "তারিখ ও সময়"],
+      rows: state.notices.map((n: any, i: number) => [
+        i + 1, n.title, n.body, n.createdBy, fmtDateTime(n.createdAt),
+      ]),
+      widths: [8, 34, 60, 16, 24],
+    });
+    showToast("নোটিশের তালিকা Excel-এ ডাউনলোড হয়েছে।");
+  };
   return (
     <div className="animate-rise space-y-5">
-      <PageTitle icon={Bell} title="নোটিশ বোর্ড" chip="from-amber-500 to-orange-600"
-        sub="বর্ডাররা পোর্টালে দেখতে পাবেন।" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageTitle icon={Bell} title="নোটিশ বোর্ড" chip="from-amber-500 to-orange-600"
+          sub="বর্ডাররা পোর্টালে দেখতে পাবেন।" />
+        <button className={btnGhost} onClick={downloadNoticesExcel}>
+          <FileText size={17} /> Excel ডাউনলোড
+        </button>
+      </div>
       <form className={cardCls} onSubmit={(e) => {
         e.preventDefault();
         if (!title.trim()) return;
@@ -3218,11 +3345,33 @@ const TICKET_STATUS: Record<Ticket["status"], string> = {
   pending: "অপেক্ষমাণ", ongoing: "চলমান", resolved: "সমাধান হয়েছে",
 };
 
-function TicketsView({ state, boarderById, onUpdate }: any) {
+function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
+  const downloadTicketsExcel = () => {
+    downloadExcel(`অভিযোগ-তালিকা-${todayISO().slice(0, 7)}.xlsx`, {
+      name: "অভিযোগ",
+      headers: ["ক্রমিক", "তারিখ ও সময়", "নাম", "আইডি", "ফ্ল্যাট / রুম",
+        "বিষয়", "অভিযোগ", "অবস্থা", "অফিসের মন্তব্য", "শেষ হালনাগাদ"],
+      rows: state.tickets.map((t: Ticket, i: number) => {
+        const b = boarderById(t.boarderId);
+        return [
+          i + 1, fmtDateTime(t.createdAt), b?.name || "", b?.code || "",
+          t.locationSnapshot, t.category, t.description,
+          TICKET_STATUS[t.status], t.editorNote, fmtDateTime(t.updatedAt),
+        ];
+      }),
+      widths: [8, 24, 24, 12, 18, 16, 50, 16, 34, 24],
+    });
+    showToast("অভিযোগের তালিকা Excel-এ ডাউনলোড হয়েছে।");
+  };
   return (
     <div className="animate-rise space-y-5">
-      <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
-        sub="বর্ডারদের অভিযোগ এখানে আসবে।" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
+          sub="বর্ডারদের অভিযোগ এখানে আসবে।" />
+        <button className={btnGhost} onClick={downloadTicketsExcel}>
+          <FileText size={17} /> Excel ডাউনলোড
+        </button>
+      </div>
       {state.tickets.length === 0 ? (
         <EmptyState icon={Wrench} title="এখনো কোনো অভিযোগ বা অনুরোধ আসেনি"
           text="বর্ডার পোর্টাল থেকে কেউ পাঠালে এখানে দেখা যাবে।" />
@@ -3863,6 +4012,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
         "খালি সিট: সেটিংসে পুরো বাসার মোট সিট সংখ্যা একবার বসান — খালি সিট (মোট − সক্রিয় বর্ডার) auto হিসাব হয়ে পাবলিক পেজে দেখাবে।",
         "নোটিশ: নোটিশ ট্যাব থেকে ঘোষণা দিন — বর্ডাররা পোর্টালে দেখবেন।",
         "অভিযোগ: অভিযোগ ট্যাবে বর্ডারদের পাঠানো অভিযোগ দেখে অবস্থা বদলান।",
+        "Excel download: প্রত্যেক page-এর ওপরে “Excel ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, অভিযোগ সব Excel file-এ নামবে। মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবও Excel-এ download হবে।",
         "ব্যাকআপ: সেটিংস থেকে সপ্তাহে বা মাসে একবার ব্যাকআপ ফাইল রাখুন।",
       ],
     },
