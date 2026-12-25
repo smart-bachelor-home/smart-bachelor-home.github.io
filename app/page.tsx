@@ -57,9 +57,19 @@ const WhatsAppIcon = ({ size = 18 }: { size?: number }) => (
 
 /** ছোট WhatsApp icon বাটন — click করলে সরাসরি ওই বর্ডারের WhatsApp
  *  chat খুলবে। কার্ড/সারিতে বসালে click যেন info না খোলে, তাই
- *  stopPropagation করা। নম্বর না থাকলে কিছুই দেখায় না। */
-const WhatsAppButton = ({ num, name, small }: { num?: string; name?: string; small?: boolean }) => {
-  if (!num || !num.replace(/\D/g, "")) return null;
+ *  stopPropagation করা। নম্বর না থাকলে showEmpty দিলে ধূসর icon
+ *  দেখায় (মালিকের নির্দেশ 2026-12-25: icon সবসময় দেখাবে, যাতে
+ *  নম্বর না থাকলেও বোঝা যায় কোথায় যোগ করতে হবে)। */
+const WhatsAppButton = ({ num, name, small, showEmpty }: { num?: string; name?: string; small?: boolean; showEmpty?: boolean }) => {
+  if (!num || !num.replace(/\D/g, "")) {
+    if (!showEmpty) return null;
+    return (
+      <span aria-label="WhatsApp নম্বর নেই" title="WhatsApp নম্বর নেই"
+        className={`inline-flex shrink-0 items-center justify-center rounded-full bg-slate-300/70 text-slate-500 ring-1 ring-slate-400/40 ${small ? "h-8 w-8" : "h-10 w-10"}`}>
+        <WhatsAppIcon size={small ? 16 : 20} />
+      </span>
+    );
+  }
   return (
     <a href={waLink(num)} target="_blank" rel="noreferrer"
       onClick={(e) => e.stopPropagation()}
@@ -2600,12 +2610,10 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                 <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[13px] font-bold text-sky-800 ring-1 ring-sky-100">{floorLabel(floorOf(b.flatNumber))}</span>
               )}
             </span>
-            {b.mobile && (
-              <span className="mt-1 flex items-center gap-2 text-sm font-medium text-slate-500">
-                {b.mobile}
-                <WhatsAppButton num={b.mobile} name={b.name} small />
-              </span>
-            )}
+            <span className="mt-1 flex items-center gap-2 text-sm font-medium text-slate-500">
+              <WhatsAppButton num={b.mobile} name={b.name} small showEmpty />
+              {b.mobile ? b.mobile : <span className="text-[13px] font-semibold text-slate-400">WhatsApp নম্বর নেই</span>}
+            </span>
             <span className="mt-0.5 block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
             {left && b.leaveDate && (
               <span className="mt-0.5 block text-[13px] font-semibold text-slate-500">চলে গেছেন: {fmtDate(b.leaveDate)}</span>
@@ -2662,12 +2670,10 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                       <b className="text-slate-900">{b.name}</b>
                       <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
                       {left && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">বিদায়ী</span>}
-                      {b.mobile && (
-                        <span className="flex items-center gap-2 text-sm font-medium text-slate-500">
-                          {b.mobile}
-                          <WhatsAppButton num={b.mobile} name={b.name} small />
-                        </span>
-                      )}
+                      <span className="flex items-center gap-2 text-sm font-medium text-slate-500">
+                        <WhatsAppButton num={b.mobile} name={b.name} small showEmpty />
+                        {b.mobile ? b.mobile : <span className="text-[13px] font-semibold text-slate-400">WhatsApp নম্বর নেই</span>}
+                      </span>
                       <span className="block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
                       {left && b.leaveDate && (
                         <span className="block text-[13px] font-semibold text-slate-500">চলে গেছেন: {fmtDate(b.leaveDate)}</span>
@@ -3052,12 +3058,14 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
               {b.status === "left" && <span className="rounded-full bg-white/25 px-2.5 py-0.5 text-[13px] font-bold">চলে গেছেন</span>}
             </p>
             <p className="mt-2.5 text-sm leading-relaxed text-teal-50/95">
-              {b.mobile && (
-                <span className="mb-1 flex items-center gap-2">
-                  WhatsApp: <b>{b.mobile}</b>
-                  <WhatsAppButton num={b.mobile} name={b.name} />
-                </span>
-              )}
+              <span className="mb-1 flex flex-wrap items-center gap-2">
+                <WhatsAppButton num={b.mobile} name={b.name} showEmpty />
+                {b.mobile ? (
+                  <span>WhatsApp: <b>{b.mobile}</b></span>
+                ) : (
+                  <span className="font-semibold text-teal-100/90">WhatsApp নম্বর নেই — তথ্য বদলান থেকে যোগ করুন</span>
+                )}
+              </span>
               {b.emergency && <>জরুরি যোগাযোগ: {b.emergency}<br /></>}
               যোগদান: {fmtDate(b.joinDate)}
               {b.leaveDate && <> · চলে গেছেন: {fmtDate(b.leaveDate)}</>}
@@ -5515,7 +5523,7 @@ function AdminGuideline() {
             "“বর্ডার তালিকা” হলো প্রধান page — মূল অংশে ক্রমিক নম্বরসহ সক্রিয় বর্ডাররা, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে; নিচে আলাদা “বিদায়ী বর্ডার” section-এ চেক-আউট করা বর্ডাররা নিজস্ব ক্রমিকসহ। ওপরের “মাস” dropdown থেকে মাস বদলে বিগত মাসের আদায়/বকেয়াও দেখা যাবে।",
             "নাম, username, ফ্ল্যাট বা মোবাইল লিখে খুঁজতে পারবেন।",
             "কোনো বর্ডারের ওপর চাপ দিলে তাঁর বিস্তারিত page খুলবে — তথ্য, মাসে মাসে হিসাব, আদায়ের ইতিহাস আর রশিদ।",
-            "বর্ডারের WhatsApp নম্বরের পাশে সবুজ WhatsApp icon থাকবে (তালিকার কার্ডে আর বিস্তারিত page-এ) — icon-এ চাপ দিলেই সরাসরি তাঁর WhatsApp chat খুলবে, message দেওয়া যাবে।",
+            "বর্ডারের WhatsApp icon সবসময় দেখা যাবে (তালিকার কার্ডে আর বিস্তারিত page-এ) — নম্বর থাকলে সবুজ icon-এ চাপ দিলেই সরাসরি তাঁর WhatsApp chat খুলবে, message দেওয়া যাবে; নম্বর না থাকলে ধূসর icon-এর পাশে “WhatsApp নম্বর নেই” লেখা থাকবে, তখন তথ্য বদলান থেকে নম্বর যোগ করুন।",
             "“ফ্ল্যাট/রুম অনুযায়ী” tab-এ তলা → ফ্ল্যাট → রুম সাজানো অবস্থায় কে কোথায় আছেন দেখা যাবে।",
           ],
         },
