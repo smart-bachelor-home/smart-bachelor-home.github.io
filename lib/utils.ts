@@ -132,3 +132,82 @@ export function compareBoarderSerial(
     natural(a.name, b.name)
   );
 }
+
+/** বর্ডার username: নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম (A/B/C)।
+ *  যেমন "রহিম উদ্দিন", ফ্ল্যাট 603, রুম B → "উদ্দিন603B";
+ *  "Rahim Uddin" → "Uddin603B"। Login-এর সময় বড়/ছোট হাতের অক্ষর,
+ *  ফাঁকা জায়গা আর বাংলা সংখ্যা উপেক্ষা করে মেলানো হয়।
+ *  Database-এর portal_boarder_id() RPC হুবহু একই নিয়ম ব্যবহার করে —
+ *  একটা বদলালে অন্যটাও বদলাতে হবে। */
+export interface UsernameBoarder {
+  id: string; name: string; flatNumber: string; roomName: string;
+  code?: string; joinDate?: string; status?: string;
+}
+
+const BN_TO_EN_DIGITS: Record<string, string> = {
+  "০": "0", "১": "1", "২": "2", "৩": "3", "৪": "4",
+  "৫": "5", "৬": "6", "৭": "7", "৮": "8", "৯": "9",
+};
+
+/** তুলনার জন্য username স্বাভাবিক করা: ফাঁকা জায়গা বাদ, ছোট হাতের
+ *  অক্ষর, বাংলা সংখ্যা → ইংরেজি সংখ্যা। */
+export const normalizeUsername = (v: string): string =>
+  v.replace(/\s+/g, "")
+    .replace(/[০-৯]/g, (d) => BN_TO_EN_DIGITS[d])
+    .toLowerCase();
+
+/** নামের শেষ শব্দ + ফ্ল্যাট + রুম (duplicate বাদে মূল username)। */
+export function boarderUsernameBase(
+  b: Pick<UsernameBoarder, "name" | "flatNumber" | "roomName">
+): string {
+  const words = b.name.trim().split(/\s+/).filter(Boolean);
+  const last = (words[words.length - 1] || "").replace(/[.,।]+$/g, "");
+  const flat = b.flatNumber.trim().replace(/\s+/g, "");
+  const room = normalizeRoomName(b.roomName);
+  return `${last}${flat}${room}`;
+}
+
+/** সব বর্ডারের username (id → username)। একই মূল username দুজনের হলে
+ *  যোগদানের তারিখ → code → id ক্রমে প্রথমজন মূলটা পাবেন, পরেরজনদের
+ *  শেষে 2, 3… যোগ হবে — দুজন এক username-এ ঢুকতে পারবেন না।
+ *  চলে যাওয়া বর্ডারও হিসাবে থাকে, যাতে কারো username হঠাৎ বদলে না যায়।
+ *  নমুনা বর্ডার (sample- id) সবার পরে থাকে — নমুনা যোগ করলে আসল
+ *  বর্ডারের username বদলাবে না, নমুনাটাই শেষে সংখ্যা পাবে। */
+export function boarderUsernames(
+  boarders: UsernameBoarder[]
+): Map<string, string> {
+  const groups = new Map<string, UsernameBoarder[]>();
+  for (const b of boarders) {
+    const key = normalizeUsername(boarderUsernameBase(b));
+    const group = groups.get(key) || [];
+    group.push(b);
+    groups.set(key, group);
+  }
+  const result = new Map<string, string>();
+  for (const group of groups.values()) {
+    const sampleRank = (b: UsernameBoarder) => (b.id.startsWith("sample-") ? 1 : 0);
+    const sorted = [...group].sort((a, b) =>
+      sampleRank(a) - sampleRank(b) ||
+      ((a.joinDate || "") < (b.joinDate || "") ? -1
+      : (a.joinDate || "") > (b.joinDate || "") ? 1
+      : (a.code || "") < (b.code || "") ? -1
+      : (a.code || "") > (b.code || "") ? 1
+      : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    sorted.forEach((b, i) => {
+      result.set(b.id, boarderUsernameBase(b) + (i > 0 ? String(i + 1) : ""));
+    });
+  }
+  return result;
+}
+
+/** Username দিয়ে সক্রিয় বর্ডার খোঁজা (local portal login-এর জন্য)। */
+export function findBoarderByUsername<T extends UsernameBoarder>(
+  boarders: T[], username: string
+): T | undefined {
+  const target = normalizeUsername(username);
+  if (!target) return undefined;
+  const usernames = boarderUsernames(boarders);
+  return boarders.find((b) =>
+    (b.status || "active") === "active" &&
+    normalizeUsername(usernames.get(b.id) || "") === target);
+}

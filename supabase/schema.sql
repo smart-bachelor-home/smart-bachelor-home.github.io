@@ -14,10 +14,11 @@
 --     নিয়োগ, ভূমিকা বদল ও কাউকে বন্ধ/চালু করতে পারবেন।
 --   * Login = Supabase Auth email/password + editors allowlist।
 --     allowlist-এ না থাকলে login হলেও কোনো তথ্য পাওয়া যাবে না।
---   * বর্ডার portal: নাম/ID + common PIN, যাচাই database-এর ভিতরে (RPC),
+--   * বর্ডার portal: username (নামের শেষ অংশ + ফ্ল্যাট + রুম) + common PIN,
+--     যাচাই database-এর ভিতরে (RPC),
 --     শুধু ওই বর্ডারের হিসাবই ফেরত আসে। PIN bcrypt hash-এ থাকে।
---   * anon (login ছাড়া) শুধু public_settings / portal_boarders /
---     portal_login / portal_submit_ticket RPC চালাতে পারে — কোনো table
+--   * anon (login ছাড়া) শুধু public_settings / portal_login /
+--     portal_submit_ticket RPC চালাতে পারে — কোনো table
 --     সরাসরি পড়তে পারে না।
 -- =====================================================================
 
@@ -235,22 +236,88 @@ as $$
   from public.app_state s where s.id = 1;
 $$;
 
--- Portal-এ নাম বাছার তালিকা (শুধু সক্রিয় বর্ডারের নাম/ID/ফ্ল্যাট/রুম)
-create or replace function public.portal_boarders()
-returns jsonb
-language sql stable security definer set search_path = public
+-- বর্ডার username: নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম (A/B/C)।
+-- যেমন "রহিম উদ্দিন", ফ্ল্যাট 603, রুম B → উদ্দিন603B।
+-- তুলনার সময় বড়/ছোট হাতের অক্ষর, ফাঁকা জায়গা আর বাংলা সংখ্যা
+-- উপেক্ষা করা হয়। Website-এর lib/utils.ts হুবহু একই নিয়ম ব্যবহার
+-- করে — একটা বদলালে অন্যটাও বদলাতে হবে।
+-- আগের নাম-বাছার তালিকা (portal_boarders) আর নেই: সবার নাম প্রকাশ
+-- পায় না, বর্ডার নিজের username + common PIN দিয়ে ঢোকেন।
+drop function if exists public.portal_boarders();
+
+create or replace function public.portal_normalize_username(p_value text)
+returns text
+language sql immutable
 as $$
-  select coalesce(jsonb_agg(jsonb_build_object(
-    'id', b ->> 'id',
-    'code', b ->> 'code',
-    'name', b ->> 'name',
-    'flatNumber', b ->> 'flatNumber',
-    'roomName', b ->> 'roomName'
-  ) order by b ->> 'flatNumber', b ->> 'roomName', b ->> 'name'), '[]'::jsonb)
-  from public.app_state s,
-       jsonb_array_elements(coalesce(s.data -> 'boarders', '[]'::jsonb)) b
-  where s.id = 1 and coalesce(b ->> 'status', 'active') = 'active';
+  select translate(
+    lower(regexp_replace(coalesce(p_value, ''), '\s+', '', 'g')),
+    '০১২৩৪৫৬৭৮৯', '0123456789');
 $$;
+revoke all on function public.portal_normalize_username(text)
+  from public, anon, authenticated;
+
+-- একজন বর্ডারের মূল username (duplicate বাদে), তুলনার রূপে
+create or replace function public.portal_username_base(p_boarder jsonb)
+returns text
+language sql immutable
+as $$
+  select public.portal_normalize_username(
+    regexp_replace(coalesce(
+      (regexp_split_to_array(trim(coalesce(p_boarder ->> 'name', '')), '\s+'))
+        [array_length(regexp_split_to_array(trim(coalesce(p_boarder ->> 'name', '')), '\s+'), 1)],
+      ''), '[.,।]+$', '')
+    || coalesce(p_boarder ->> 'flatNumber', '')
+    || upper(trim(coalesce(p_boarder ->> 'roomName', ''))));
+$$;
+revoke all on function public.portal_username_base(jsonb)
+  from public, anon, authenticated;
+
+-- Username দিয়ে সক্রিয় বর্ডারের id। একই মূল username দুজনের হলে
+-- যোগদানের তারিখ → code → id ক্রমে প্রথমজন মূলটা, পরেরজনদের শেষে
+-- 2, 3… (website-এর boarderUsernames-এর সঙ্গে মিলিয়ে)।
+-- চলে যাওয়া বর্ডারও ক্রমে থাকে, যাতে কারো username হঠাৎ বদলে না যায়;
+-- কিন্তু login শুধু সক্রিয় বর্ডারেরই হবে। নমুনা বর্ডার (sample- id)
+-- সবার পরে — নমুনা যোগে আসল বর্ডারের username বদলাবে না।
+create or replace function public.portal_boarder_id(p_username text)
+returns text
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  target text := public.portal_normalize_username(p_username);
+  found_id text;
+begin
+  if target = '' then
+    return null;
+  end if;
+  with boarders as (
+    select b
+    from public.app_state s,
+         jsonb_array_elements(coalesce(s.data -> 'boarders', '[]'::jsonb)) b
+    where s.id = 1
+  ),
+  ranked as (
+    select b,
+           public.portal_username_base(b) as base,
+           row_number() over (
+             partition by public.portal_username_base(b)
+             order by case when coalesce(b ->> 'id', '') like 'sample-%'
+                           then 1 else 0 end,
+                      coalesce(b ->> 'joinDate', ''),
+                      coalesce(b ->> 'code', ''),
+                      coalesce(b ->> 'id', '')
+           ) as rn
+    from boarders
+  )
+  select b ->> 'id' into found_id
+  from ranked
+  where coalesce(b ->> 'status', 'active') = 'active'
+    and base || case when rn > 1 then rn::text else '' end = target
+  limit 1;
+  return found_id;
+end;
+$$;
+revoke all on function public.portal_boarder_id(text)
+  from public, anon, authenticated;
 
 -- PIN যাচাইয়ের ভিতরের কাজ: ঠিক হলে true, ভুল হলে false + lockout হিসাব।
 -- বাইরে থেকে সরাসরি চালানো যায় না (execute অধিকার দেওয়া হয়নি)।
@@ -297,16 +364,24 @@ end;
 $$;
 revoke all on function public.verify_portal_pin(text, text) from public, anon, authenticated;
 
--- বর্ডারের নিজের হিসাব (PIN ঠিক হলেই; অন্য কারো তথ্য আসে না)
-create or replace function public.portal_login(p_boarder_id text, p_pin text)
+-- বর্ডারের নিজের হিসাব (username + PIN ঠিক হলেই; অন্য কারো তথ্য আসে না।
+-- ভুল username আর ভুল PIN-এর ফল একই — কোনটা ভুল তা জানা যায় না)
+create or replace function public.portal_login(p_username text, p_pin text)
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
 declare
   state jsonb;
   me jsonb;
+  v_boarder_id text := public.portal_boarder_id(p_username);
 begin
-  if not public.verify_portal_pin(p_boarder_id, p_pin) then
+  if v_boarder_id is null then
+    -- অজানা username-এও PIN চেষ্টার lockout হিসাব চলবে
+    perform public.verify_portal_pin(
+      'username:' || public.portal_normalize_username(p_username), p_pin);
+    return null;
+  end if;
+  if not public.verify_portal_pin(v_boarder_id, p_pin) then
     return null;
   end if;
   select data into state from public.app_state where id = 1;
@@ -316,7 +391,7 @@ begin
 
   select b into me
   from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
-  where b ->> 'id' = p_boarder_id
+  where b ->> 'id' = v_boarder_id
   limit 1;
   if me is null then
     return null;
@@ -336,16 +411,16 @@ begin
     'months', coalesce(state -> 'months', '[]'::jsonb),
     'entries', coalesce((
       select jsonb_agg(e) from jsonb_array_elements(coalesce(state -> 'entries', '[]'::jsonb)) e
-      where e ->> 'boarderId' = p_boarder_id
+      where e ->> 'boarderId' = v_boarder_id
     ), '[]'::jsonb),
     'payments', coalesce((
       select jsonb_agg(p) from jsonb_array_elements(coalesce(state -> 'payments', '[]'::jsonb)) p
-      where p ->> 'boarderId' = p_boarder_id
+      where p ->> 'boarderId' = v_boarder_id
     ), '[]'::jsonb),
     'notices', coalesce(state -> 'notices', '[]'::jsonb),
     'tickets', coalesce((
       select jsonb_agg(t) from jsonb_array_elements(coalesce(state -> 'tickets', '[]'::jsonb)) t
-      where t ->> 'boarderId' = p_boarder_id
+      where t ->> 'boarderId' = v_boarder_id
     ), '[]'::jsonb),
     'audit', '[]'::jsonb,
     'boarderCounter', 0,
@@ -357,7 +432,7 @@ $$;
 -- Portal থেকে অভিযোগ/অনুরোধ (PIN যাচাইসহ; state-এর version বাড়ে,
 -- তাই কারো খোলা পেজ পুরনো version দিয়ে overwrite করতে পারবে না)
 create or replace function public.portal_submit_ticket(
-  p_boarder_id text, p_pin text, p_category text, p_description text
+  p_username text, p_pin text, p_category text, p_description text
 )
 returns boolean
 language plpgsql security definer set search_path = public
@@ -367,12 +442,18 @@ declare
   me jsonb;
   ticket jsonb;
   audit_entry jsonb;
+  v_boarder_id text := public.portal_boarder_id(p_username);
 begin
   if p_description is null or length(trim(p_description)) = 0
      or length(p_description) > 2000 then
     return false;
   end if;
-  if not public.verify_portal_pin(p_boarder_id, p_pin) then
+  if v_boarder_id is null then
+    perform public.verify_portal_pin(
+      'username:' || public.portal_normalize_username(p_username), p_pin);
+    return false;
+  end if;
+  if not public.verify_portal_pin(v_boarder_id, p_pin) then
     return false;
   end if;
 
@@ -382,7 +463,7 @@ begin
   end if;
   select b into me
   from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
-  where b ->> 'id' = p_boarder_id
+  where b ->> 'id' = v_boarder_id
   limit 1;
   if me is null then
     return false;
@@ -390,7 +471,7 @@ begin
 
   ticket := jsonb_build_object(
     'id', gen_random_uuid()::text,
-    'boarderId', p_boarder_id,
+    'boarderId', v_boarder_id,
     'locationSnapshot', 'ফ্ল্যাট ' || coalesce(me ->> 'flatNumber', '')
       || ' · রুম ' || coalesce(me ->> 'roomName', ''),
     'category', coalesce(nullif(trim(p_category), ''), 'অন্যান্য'),
@@ -550,7 +631,6 @@ revoke all on function public.set_editor_active(text, boolean) from public, anon
 grant execute on function public.set_editor_active(text, boolean) to authenticated;
 
 grant execute on function public.public_settings() to anon, authenticated;
-grant execute on function public.portal_boarders() to anon, authenticated;
 grant execute on function public.portal_login(text, text) to anon, authenticated;
 grant execute on function public.portal_submit_ticket(text, text, text, text) to anon, authenticated;
 

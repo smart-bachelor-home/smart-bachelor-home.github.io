@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, Building2, CalendarDays,
-  Check, CheckCircle2, ChevronRight, ClipboardList, Crown, Download, FileText,
+  Check, CheckCircle2, ChevronRight, ClipboardList, Copy, Crown, Download, FileText,
   HandCoins, Home, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
   Phone, Plus, Printer, Receipt, ScrollText, Search, Settings as SettingsIcon,
   Share2, ShieldCheck, Sparkles, Trash2, TrendingUp, UserRound, Users,
@@ -14,17 +14,18 @@ import type {
   Payment, Ticket,
 } from "@/lib/types";
 import {
-  CLOUD_MODE, createEditorAccount, fetchCloudState, fetchEditorProfile, fetchPortalBoarders,
+  CLOUD_MODE, createEditorAccount, fetchCloudState, fetchEditorProfile,
   fetchPublicSettings, listEditors, portalLogin, portalSubmitTicket,
   saveCloudState, setEditorActive, setPortalPin, stateForCloud, supabase,
   upsertEditor,
-  type EditorProfile, type EditorRecord, type PortalBoarderOption,
+  type EditorProfile, type EditorRecord,
   type PublicSettings,
 } from "@/lib/supabase";
 import {
-  arrangeBoarders, bnNum, compareBoarderLocation, compareBoarderSerial, diningCharge,
-  floorLabel, floorOf, fmtDate, fmtDateTime, ledgerDue, money, monthLabel,
-  normalizeRoomName, todayISO, uid,
+  arrangeBoarders, bnNum, boarderUsernameBase, boarderUsernames,
+  compareBoarderLocation, compareBoarderSerial, diningCharge,
+  findBoarderByUsername, floorLabel, floorOf, fmtDate, fmtDateTime, ledgerDue,
+  money, monthLabel, normalizeRoomName, normalizeUsername, todayISO, uid,
 } from "@/lib/utils";
 import {
   SAMPLE_MEAL_RATE, SAMPLE_WIFI, addSampleData, hasSampleData, removeSampleData,
@@ -277,9 +278,8 @@ export default function Page() {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localStateRef = useRef<AppState | null>(null);
   const [publicSettings, setPublicSettings] = useState<PublicSettings | null>(null);
-  const [portalOptions, setPortalOptions] = useState<PortalBoarderOption[]>([]);
   const [portalCloudState, setPortalCloudState] = useState<AppState | null>(null);
-  const portalCredsRef = useRef<{ id: string; pin: string } | null>(null);
+  const portalCredsRef = useRef<{ username: string; pin: string } | null>(null);
   const cloudLoadedForRef = useRef("");
   const [syncError, setSyncError] = useState("");
 
@@ -415,11 +415,11 @@ export default function Page() {
     }
   };
 
-  // Public তথ্য + portal তালিকা (login ছাড়াই, সীমিত RPC দিয়ে)
+  // Public তথ্য (login ছাড়াই, সীমিত RPC দিয়ে)। বর্ডারদের নামের তালিকা
+  // আর প্রকাশ হয় না — portal-এ username + common PIN দিয়ে ঢুকতে হয়।
   useEffect(() => {
     if (!CLOUD_MODE) return;
     fetchPublicSettings().then(setPublicSettings).catch(() => {});
-    fetchPortalBoarders().then(setPortalOptions).catch(() => {});
   }, [view]);
 
   // Auth session → editor profile → হিসাব load
@@ -1154,15 +1154,15 @@ export default function Page() {
 
   // ---------- Boarder portal ----------
   if (view === "portal") {
-    const cloudPortalLogin = async (id: string, pin: string): Promise<boolean> => {
+    const cloudPortalLogin = async (username: string, pin: string): Promise<boolean> => {
       try {
-        const data = await portalLogin(id, pin);
+        const data = await portalLogin(username, pin);
         if (!data) return false;
         const migrated = migrateState(data);
-        if (!migrated) return false;
-        portalCredsRef.current = { id, pin };
+        if (!migrated || !migrated.boarders.length) return false;
+        portalCredsRef.current = { username, pin };
         setPortalCloudState(migrated);
-        setPortalBoarderId(id);
+        setPortalBoarderId(migrated.boarders[0].id);
         return true;
       } catch {
         showToast("সার্ভারে যোগাযোগ করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।");
@@ -1194,7 +1194,6 @@ export default function Page() {
           <PortalView
             state={portalState} boarderId={portalBoarderId}
             cloudMode={CLOUD_MODE}
-            portalOptions={portalOptions}
             pinSet={CLOUD_MODE ? Boolean(publicSettings?.pinSet || portalCloudState) : Boolean(state.settings.pin)}
             onCloudLogin={cloudPortalLogin}
             onLogin={(id: string) => setPortalBoarderId(id)}
@@ -1208,10 +1207,10 @@ export default function Page() {
                 const creds = portalCredsRef.current;
                 if (!creds) return;
                 try {
-                  const ok = await portalSubmitTicket(creds.id, creds.pin, category, description);
+                  const ok = await portalSubmitTicket(creds.username, creds.pin, category, description);
                   if (!ok) { showToast("অনুরোধ পাঠানো যায়নি। আবার চেষ্টা করুন।"); return; }
                   showToast("আপনার অনুরোধ পাঠানো হয়েছে।");
-                  await cloudPortalLogin(creds.id, creds.pin);
+                  await cloudPortalLogin(creds.username, creds.pin);
                 } catch {
                   showToast("সার্ভারে যোগাযোগ করা যায়নি। আবার চেষ্টা করুন।");
                 }
@@ -1619,6 +1618,7 @@ export default function Page() {
           onDelete={(b: Boarder) => { deleteBoarder(b); setDetailBoarderId(null); }}
           onPayment={(e: BillingEntry) => { setDetailBoarderId(null); setPaymentFor(e); }}
           onReceipt={(p: Payment) => setReceipt(p)}
+          showToast={showToast}
         />
       )}
       {boarderModal && (
@@ -1690,6 +1690,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
   const entryOf = (boarderId: string): BillingEntry | undefined =>
     month ? state.entries.find((e: BillingEntry) => e.monthId === month.id && e.boarderId === boarderId) : undefined;
 
+  const usernames = boarderUsernames(state.boarders);
   const q = search.trim().toLowerCase();
   const all = state.boarders
     .filter((b: Boarder) => showLeft || b.status === "active")
@@ -1699,6 +1700,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
     if (dueOnly && (!e || dueOf(e) <= 0)) return false;
     if (!q) return true;
     return b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q) ||
+      normalizeUsername(usernames.get(b.id) || "").includes(normalizeUsername(search)) ||
       b.mobile.includes(q) || b.flatNumber.includes(q) || b.roomName.toLowerCase() === q;
   });
   const activeCount = state.boarders.filter((b: Boarder) => b.status === "active").length;
@@ -1843,7 +1845,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
           <div className="relative min-w-[220px] flex-1">
             <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input className={`${inputCls} pl-11`} value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder="নাম, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="বর্ডার খুঁজুন" />
+              placeholder="নাম, username, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="বর্ডার খুঁজুন" />
           </div>
           <button onClick={() => setDueOnly(!dueOnly)} aria-pressed={dueOnly}
             className={`inline-flex min-h-[46px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition active:scale-[0.97] ${
@@ -1896,6 +1898,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
                         )}
                       </span>
                       {b.mobile && <span className="mt-1 block text-sm font-medium text-slate-500">{b.mobile}</span>}
+                      <span className="mt-0.5 block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
                     </span>
                     {dueBadge(e)}
                   </div>
@@ -1947,6 +1950,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
                             <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
                             {b.status === "left" && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">চলে গেছেন</span>}
                             {b.mobile && <span className="block text-sm font-medium text-slate-500">{b.mobile}</span>}
+                            <span className="block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
                           </span>
                         </span>
                       </td>
@@ -2061,7 +2065,7 @@ function MonthlyEntries({ entries, state, paidOf, diningOf, dueOf, showFlat }: a
 
 /** Boarder detail: info, every month's full account, payment history with
  *  receipts, and actions (আদায় / বদলান / চেক-আউট / মুছুন). */
-function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, onClose, onEdit, onCheckout, onDelete, onPayment, onReceipt }: any) {
+function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, onClose, onEdit, onCheckout, onDelete, onPayment, onReceipt, showToast }: any) {
   const b: Boarder = boarder;
   const myEntries = state.entries
     .filter((e: BillingEntry) => e.boarderId === b.id)
@@ -2077,6 +2081,8 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
   const currentEntry = month
     ? myEntries.find((e: BillingEntry) => e.monthId === month.id) : undefined;
   const currentDue = myEntries.length ? dueOf(myEntries[0]) : 0;
+  const username = boarderUsernames(state.boarders).get(b.id) || boarderUsernameBase(b);
+  const usernameHasSuffix = username !== boarderUsernameBase(b);
 
   return (
     <Modal title={`${b.name} — বিস্তারিত`} onClose={onClose} wide>
@@ -2106,6 +2112,25 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
               {b.deposit > 0 && ` · জামানত ${money(b.deposit)}`}
             </p>
             {b.remarks && <p className="mt-1 text-sm text-teal-100/85">মন্তব্য: {b.remarks}</p>}
+            <p className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-sm font-bold text-teal-100/90">পোর্টাল Username:</span>
+              <span className="rounded-lg bg-white px-2.5 py-1 font-bold text-teal-950">{username}</span>
+              <button type="button" className="glass inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 py-1 text-sm font-bold transition hover:bg-white/25 active:scale-[0.97]"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(username);
+                    showToast?.("Username copy হয়েছে — বর্ডারকে জানিয়ে দিন।");
+                  } catch {
+                    showToast?.(`Username: ${username}`);
+                  }
+                }}>
+                <Copy size={14} /> Copy
+              </button>
+            </p>
+            <p className="mt-1 text-[13px] text-teal-100/85">
+              বর্ডার এই username আর সবার common PIN দিয়ে পোর্টালে ঢুকবেন।
+              {usernameHasSuffix && " একই username আরেকজনের থাকায় শেষে সংখ্যা যোগ হয়েছে।"}
+            </p>
             </div>
           </div>
           <div className="glass rounded-2xl px-4 py-3 text-right">
@@ -3488,7 +3513,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
             : <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">সেট করা হয়নি</span>}
         </h2>
         <p className="mb-4 text-sm text-slate-600">
-          সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।
+          প্রত্যেক বর্ডার নিজের username (নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম, যেমন উদ্দিন603B) আর সবার একই common PIN দিয়ে নিজের হিসাব দেখবেন। Username বর্ডার তালিকা ও বর্ডারের বিস্তারিত পেজে দেখা যায়।
           {(state.settings.pin || state.settings.pinSet) ? " PIN সেট করা আছে।" : " এখনো PIN সেট করা হয়নি — সেট না করলে বর্ডাররা পোর্টালে ঢুকতে পারবেন না।"}
         </p>
         <div className="flex flex-wrap items-end gap-3">
@@ -3733,15 +3758,11 @@ function SetPasswordForm({ showToast, onDone }: any) {
   );
 }
 
-function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, showToast, cloudMode, portalOptions, pinSet, onCloudLogin }: any) {
-  const [selected, setSelected] = useState("");
-  const [nameSearch, setNameSearch] = useState("");
+function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, showToast, cloudMode, pinSet, onCloudLogin }: any) {
+  const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
   const [category, setCategory] = useState("রক্ষণাবেক্ষণ");
   const [description, setDescription] = useState("");
-  const active = cloudMode && portalOptions?.length
-    ? portalOptions
-    : state.boarders.filter((b: Boarder) => b.status === "active");
   const me: Boarder | undefined = state.boarders.find((b: Boarder) => b.id === boarderId);
 
   if (cloudMode ? !pinSet && !me : !state.settings.pin) {
@@ -3763,56 +3784,46 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             </span>
             <div className="min-w-0">
               <h1 className="text-xl font-bold leading-tight">বর্ডার পোর্টাল</h1>
-              <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">নিজের নাম বেছে PIN দিয়ে নিজের হিসাব দেখুন।</p>
+              <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">Username আর PIN দিয়ে নিজের হিসাব দেখুন।</p>
             </div>
           </div>
         </div>
         <div className="p-5">
-        {active.length === 0 ? (
-          <p className="text-slate-600">এখনো কোনো বর্ডার যোগ করা হয়নি।</p>
-        ) : (
           <form className="space-y-3" onSubmit={async (e) => {
             e.preventDefault();
-            if (!selected) { showToast("আগে নিজের নাম বেছে নিন।"); return; }
+            if (!username.trim()) { showToast("Username লিখুন।"); return; }
             if (cloudMode) {
-              const ok = await onCloudLogin(selected, pin);
-              if (!ok) showToast("PIN ঠিক হয়নি, বা বারবার ভুল চেষ্টায় কিছুক্ষণ বন্ধ আছে। পরে আবার চেষ্টা করুন।");
+              const ok = await onCloudLogin(username.trim(), pin);
+              if (!ok) showToast("Username বা PIN ঠিক হয়নি, বা বারবার ভুল চেষ্টায় কিছুক্ষণ বন্ধ আছে। পরে আবার চেষ্টা করুন।");
               return;
             }
-            if (pin !== state.settings.pin) { showToast("PIN ঠিক হয়নি। আবার চেষ্টা করুন।"); return; }
-            onLogin(selected);
+            const found = findBoarderByUsername(state.boarders, username);
+            if (!found || pin !== state.settings.pin) {
+              showToast("Username বা PIN ঠিক হয়নি। আবার চেষ্টা করুন।");
+              return;
+            }
+            onLogin(found.id);
           }}>
             <label className="block">
-              <span className={labelClsCompact}>নাম লিখে খুঁজুন</span>
-              <input className={inputClsCompact} value={nameSearch} placeholder="আপনার নামের অংশ লিখুন"
-                onChange={(e) => setNameSearch(e.target.value)} />
-            </label>
-            <label className="block">
-              <span className={labelClsCompact}>আপনার নাম</span>
-              <select className={inputClsCompact} value={selected} onChange={(e) => setSelected(e.target.value)}>
-                <option value="">নাম বেছে নিন</option>
-                {active
-                  .filter((b: Boarder) => !nameSearch.trim() ||
-                    b.name.toLowerCase().includes(nameSearch.trim().toLowerCase()) ||
-                    b.code.toLowerCase().includes(nameSearch.trim().toLowerCase()))
-                  .sort(compareBoarderLocation)
-                  .map((b: Boarder) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.code}){b.flatNumber ? ` · ফ্ল্যাট ${b.flatNumber} · রুম ${b.roomName}` : ""}
-                    </option>
-                  ))}
-              </select>
+              <span className={labelClsCompact}>Username</span>
+              <input className={inputClsCompact} value={username} autoComplete="username"
+                placeholder="যেমন উদ্দিন603B"
+                onChange={(e) => setUsername(e.target.value)} />
             </label>
             <label className="block">
               <span className={labelClsCompact}>PIN</span>
               <input className={inputClsCompact} type="password" inputMode="numeric" value={pin}
+                autoComplete="current-password"
                 onChange={(e) => setPin(e.target.value)} />
             </label>
             <button type="submit" className={`${btnAccent} min-h-[46px] w-full text-[15px]`}>
               আমার হিসাব দেখুন <ArrowRight size={17} />
             </button>
+            <p className="text-center text-[13px] leading-snug text-slate-500">
+              Username হলো আপনার নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম।
+              না জানলে অফিস/Admin-এর কাছ থেকে জেনে নিন।
+            </p>
           </form>
-        )}
         </div>
       </div>
     );

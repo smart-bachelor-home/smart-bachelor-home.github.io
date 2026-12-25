@@ -1,5 +1,4 @@
 import type { AppState, BillingMonth, Boarder, Payment } from "./types";
-import { bnNum } from "./utils";
 
 /** নমুনা তথ্য: সব category বোঝার জন্য। প্রতিটা নমুনা record-এর id-তে
  *  "sample-" prefix আর নামে "নমুনা" থাকে, তাই আসল তথ্য থেকে আলাদা করে
@@ -16,6 +15,7 @@ export const hasSampleData = (s: AppState): boolean =>
   s.tickets.some((t) => t.id.startsWith(PREFIX));
 
 interface SampleSpec {
+  name: string;
   flat: string; room: string; rent: number; meals: number;
   dining: boolean; previousDue: number; deposit: number;
   status: "active" | "left"; note: string;
@@ -26,34 +26,34 @@ interface SampleSpec {
  *  বকেয়া টানা, ডাইনিং বন্ধ, মিল ০, একাধিক কিস্তি, চেক-আউট করা বর্ডার।
  *  ডাইনিং = মিল × ৳৪৫, ওয়াইফাই সবার ৳১০০। */
 const SPECS: SampleSpec[] = [
-  { flat: "603", room: "A", rent: 2500, meals: 30, dining: true, previousDue: 0,
+  { name: "নমুনা আরিফ হোসেন", flat: "603", room: "A", rent: 2500, meals: 30, dining: true, previousDue: 0,
     deposit: 5000, status: "active", note: "নমুনা — পুরো পরিশোধ (বকেয়া ৳০)",
     payments: [{ day: 5, amount: 3950, method: "cash" }] },
-  { flat: "603", room: "B", rent: 2200, meals: 24, dining: true, previousDue: 0,
+  { name: "নমুনা রহিম উদ্দিন", flat: "603", room: "B", rent: 2200, meals: 24, dining: true, previousDue: 0,
     deposit: 4000, status: "active", note: "নমুনা — আংশিক আদায়, বাকি বকেয়া",
     payments: [{ day: 7, amount: 2000, method: "bkash" }] },
-  { flat: "602", room: "A", rent: 2000, meals: 0, dining: false, previousDue: 0,
+  { name: "নমুনা সাকিব হাসান", flat: "602", room: "A", rent: 2000, meals: 0, dining: false, previousDue: 0,
     deposit: 3000, status: "active", note: "নমুনা — ডাইনিং বন্ধ, বেশি দিয়ে অগ্রিম",
     payments: [{ day: 3, amount: 2500, method: "nagad" }] },
-  { flat: "503", room: "A", rent: 1800, meals: 18, dining: true, previousDue: 500,
+  { name: "নমুনা তানভীর আহমেদ", flat: "503", room: "A", rent: 1800, meals: 18, dining: true, previousDue: 500,
     deposit: 3000, status: "active", note: "নমুনা — আগের মাসের বকেয়া টানা, দুই কিস্তিতে আদায়",
     payments: [
       { day: 6, amount: 1000, method: "bkash" },
       { day: 15, amount: 500, method: "cash" },
     ] },
-  { flat: "503", room: "B", rent: 1800, meals: 0, dining: true, previousDue: 0,
+  { name: "নমুনা নাঈম ইসলাম", flat: "503", room: "B", rent: 1800, meals: 0, dining: true, previousDue: 0,
     deposit: 2000, status: "active", note: "নমুনা — মিল ০, এখনো কোনো আদায় হয়নি",
     payments: [] },
-  { flat: "503", room: "C", rent: 1600, meals: 40, dining: true, previousDue: 0,
+  { name: "নমুনা ফাহিম চৌধুরী", flat: "503", room: "C", rent: 1600, meals: 40, dining: true, previousDue: 0,
     deposit: 2000, status: "active", note: "নমুনা — বেশি মিল, দুই কিস্তিতে পুরো পরিশোধ",
     payments: [
       { day: 8, amount: 2000, method: "nagad" },
       { day: 20, amount: 1500, method: "bkash" },
     ] },
-  { flat: "402", room: "A", rent: 1500, meals: 10, dining: true, previousDue: 0,
+  { name: "নমুনা রাকিব খান", flat: "402", room: "A", rent: 1500, meals: 10, dining: true, previousDue: 0,
     deposit: 1500, status: "active", note: "নমুনা — কম ভাড়া, পুরো পরিশোধ",
     payments: [{ day: 4, amount: 2050, method: "cash" }] },
-  { flat: "402", room: "B", rent: 1500, meals: 0, dining: true, previousDue: 0,
+  { name: "নমুনা সিয়াম সরকার", flat: "402", room: "B", rent: 1500, meals: 0, dining: true, previousDue: 0,
     deposit: 1500, status: "left", note: "নমুনা — চেক-আউট করে চলে গেছেন",
     payments: [] },
 ];
@@ -86,7 +86,7 @@ export function addSampleData(s: AppState, month: BillingMonth, actor: string): 
     const boarder: Boarder = {
       id: `${PREFIX}boarder-${n}`,
       code: `SAMPLE-${String(n).padStart(2, "0")}`,
-      name: `নমুনা বর্ডার ${bnNum(n)}`,
+      name: spec.name,
       mobile: "", emergency: "",
       joinDate: isoDay(month, 1),
       leaveDate: spec.status === "left" ? isoDay(month, 2) : "",

@@ -126,27 +126,15 @@ export async function fetchPublicSettings(): Promise<PublicSettings | null> {
   return (data as PublicSettings) ?? null;
 }
 
-export interface PortalBoarderOption {
-  id: string;
-  code: string;
-  name: string;
-  flatNumber: string;
-  roomName: string;
-}
-
-export async function fetchPortalBoarders(): Promise<PortalBoarderOption[]> {
-  const { data, error } = await supabase().rpc("portal_boarders");
-  if (error) throw error;
-  return (data as PortalBoarderOption[]) ?? [];
-}
-
-/** PIN is verified inside the database; only this boarder's slice of the
- *  accounts comes back. Returns null for a wrong PIN / unknown boarder. */
+/** Boarder portal login: username (নামের শেষ অংশ + ফ্ল্যাট + রুম) +
+ *  common PIN. PIN is verified inside the database; only this boarder's
+ *  slice of the accounts comes back. Returns null for a wrong username
+ *  or PIN (the caller shows one generic message for both). */
 export async function portalLogin(
-  boarderId: string, pin: string
+  username: string, pin: string
 ): Promise<AppState | null> {
   const { data, error } = await supabase().rpc("portal_login", {
-    p_boarder_id: boarderId,
+    p_username: username,
     p_pin: pin,
   });
   if (error) throw error;
@@ -154,10 +142,10 @@ export async function portalLogin(
 }
 
 export async function portalSubmitTicket(
-  boarderId: string, pin: string, category: string, description: string
+  username: string, pin: string, category: string, description: string
 ): Promise<boolean> {
   const { data, error } = await supabase().rpc("portal_submit_ticket", {
-    p_boarder_id: boarderId,
+    p_username: username,
     p_pin: pin,
     p_category: category,
     p_description: description,
