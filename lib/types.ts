@@ -25,7 +25,12 @@ export interface Boarder {
   id: string;
   code: string;
   name: string;
-  mobile: string;
+  mobile: string; // WhatsApp নম্বর
+  // Facebook profile link (মালিকের নির্দেশ 2026-12-25) — icon-এ
+  // click করলেই তাঁর Facebook খুলবে। পুরনো তথ্যে না থাকলে ""।
+  facebook: string;
+  // NID নম্বর — পরে লোকটাকে ধরার জন্য রেখে দেওয়া (2026-12-25)।
+  nid: string;
   emergency: string;
   joinDate: string;
   leaveDate: string;

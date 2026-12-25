@@ -81,6 +81,51 @@ const WhatsAppButton = ({ num, name, small, showEmpty }: { num?: string; name?: 
   );
 };
 
+/** Facebook link থেকে খোলার মতো ঠিকানা বানানো (মালিকের নির্দেশ
+ *  2026-12-25): পুরো link, facebook.com/নাম, কিংবা শুধু username —
+ *  সবই চলবে। খালি ঘর বা skip-এর চিহ্নমাত্র (-, +, একটা অক্ষর)
+ *  থাকলে "" ফেরত আসে, তখন icon ধূসর দেখায়। */
+const fbLink = (v?: string): string => {
+  const t = (v || "").trim();
+  if (!t) return "";
+  if (/^https?:\/\//i.test(t)) return t.includes(".") ? t : "";
+  if (/^(www\.|m\.)?(facebook|fb)\.com\/.+/i.test(t)) return `https://${t}`;
+  if (/^[A-Za-z0-9][A-Za-z0-9.]{4,}$/.test(t)) return `https://www.facebook.com/${t}`;
+  return "";
+};
+
+/** Facebook brand glyph (f), lucide-তে brand icon নেই বলে inline। */
+const FacebookIcon = ({ size = 18 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.09 10.13 24v-8.44H7.08v-3.49h3.04V9.41c0-3.02 1.8-4.7 4.54-4.7 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.26h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07Z" />
+  </svg>
+);
+
+/** ছোট Facebook icon বাটন — WhatsApp বাটনের পাশে থাকে, click
+ *  করলে সরাসরি ওই বর্ডারের Facebook খুলবে; link না থাকলে/
+ *  চিহ্নমাত্র থাকলে ধূসর icon (showEmpty দিলে)। */
+const FacebookButton = ({ link, name, small, showEmpty }: { link?: string; name?: string; small?: boolean; showEmpty?: boolean }) => {
+  const href = fbLink(link);
+  if (!href) {
+    if (!showEmpty) return null;
+    return (
+      <span aria-label="Facebook link নেই" title="Facebook link নেই"
+        className={`inline-flex shrink-0 items-center justify-center rounded-full bg-slate-300/70 text-slate-500 ring-1 ring-slate-400/40 ${small ? "h-8 w-8" : "h-10 w-10"}`}>
+        <FacebookIcon size={small ? 16 : 20} />
+      </span>
+    );
+  }
+  return (
+    <a href={href} target="_blank" rel="noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      aria-label={name ? `${name}-এর Facebook খুলুন` : "Facebook খুলুন"}
+      title="Facebook খুলুন"
+      className={`inline-flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-blue-700 text-white shadow-md shadow-blue-600/30 transition hover:brightness-110 active:scale-95 ${small ? "h-8 w-8" : "h-10 w-10"}`}>
+      <FacebookIcon size={small ? 16 : 20} />
+    </a>
+  );
+};
+
 const ACTORS: Actor[] = ["Admin", "Moderator"];
 
 /** Cash is "ক্যাশ" so it never reads like the "নগদ (Nagad)" mobile wallet.
@@ -162,7 +207,13 @@ function migrateState(raw: unknown): AppState | null {
       spentBy: roleLabel(x.spentBy || ""), createdAt: x.createdAt || "",
       updatedAt: x.updatedAt || "",
     }));
-  if (p.version === 2) return { ...relabel(p), settings, expenses } as AppState;
+  // Facebook link ও NID পরে যোগ হয়েছে (2026-12-25) — পুরনো
+  // তথ্য/backup-এ না থাকলে খালি ধরা হয়, পুরনো হিসাব ভাঙে না।
+  const normBoarders = (list: any[]) => (list || []).map((b: any) => ({
+    ...b, mobile: b.mobile || "", facebook: b.facebook || "",
+    nid: b.nid || "", emergency: b.emergency || "", remarks: b.remarks || "",
+  }));
+  if (p.version === 2) return { ...relabel(p), settings, expenses, boarders: normBoarders(p.boarders) } as AppState;
   if (p.version !== 1 || !Array.isArray(p.rooms) || !Array.isArray(p.seats)) return null;
   const roomNum = (id: string | null) => p.rooms.find((r: any) => r.id === id)?.number || "";
   const seatLabel = (id: string | null) => p.seats.find((x: any) => x.id === id)?.label || "";
@@ -170,6 +221,7 @@ function migrateState(raw: unknown): AppState | null {
     version: 2, settings,
     boarders: p.boarders.map((b: any) => ({
       id: b.id, code: b.code || "", name: b.name || "", mobile: b.mobile || "",
+      facebook: b.facebook || "", nid: b.nid || "",
       emergency: b.emergency || "", joinDate: b.joinDate || "", leaveDate: b.leaveDate || "",
       flatNumber: roomNum(b.roomId), roomName: normalizeRoomName(seatLabel(b.seatId)) || "A",
       rent: b.rent || 0, wifi: !!b.wifi, dining: !!b.dining, deposit: b.deposit || 0,
@@ -322,6 +374,9 @@ const labelCls = "mb-1.5 block text-sm font-bold text-slate-700";
 const inputClsCompact =
   "w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2 text-[15px] font-medium text-slate-900 shadow-[inset_0_1px_2px_rgba(15,40,60,0.05)] outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:opacity-60";
 const labelClsCompact = "mb-1 block text-[13px] font-bold text-slate-700";
+// Mandatory ঘর খালি থাকলে লাল border (মালিকের নির্দেশ 2026-12-25)।
+const inputErrClsCompact =
+  "w-full min-h-[44px] rounded-xl border-2 border-red-500 bg-red-50 px-3.5 py-2 text-[15px] font-medium text-slate-900 outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-red-500 focus:bg-white focus:ring-4 focus:ring-red-500/15 disabled:opacity-60";
 const btnPrimary =
   "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-700 via-emerald-600 to-teal-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:shadow-xl hover:shadow-emerald-700/30 hover:brightness-110 active:scale-[0.98] disabled:opacity-50 disabled:shadow-none";
 const btnAccent =
@@ -403,11 +458,20 @@ function EmptyState({ icon: Icon, title, text, children }: any) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children, error, required }: {
+  label: string; children: React.ReactNode; error?: string; required?: boolean;
+}) {
   return (
     <label className="block">
-      <span className={labelCls}>{label}</span>
+      <span className={`${labelCls} ${error ? "text-red-700" : ""}`}>
+        {label}{required && <span className="text-red-600"> *</span>}
+      </span>
       {children}
+      {error && (
+        <span className="mt-1 flex items-center gap-1 text-sm font-bold text-red-700">
+          <AlertTriangle size={14} /> {error}
+        </span>
+      )}
     </label>
   );
 }
@@ -2436,7 +2500,9 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
   const matchesSearch = (b: Boarder) => !q ||
     b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q) ||
     normalizeUsername(usernames.get(b.id) || "").includes(normalizeUsername(search)) ||
-    b.mobile.includes(q) || b.flatNumber.includes(q) || b.roomName.toLowerCase() === q;
+    b.mobile.includes(q) || (b.nid || "").includes(q) ||
+    (b.facebook || "").toLowerCase().includes(q) ||
+    b.flatNumber.includes(q) || b.roomName.toLowerCase() === q;
   const sortedBoarders = [...state.boarders].sort(compareBoarderSerial);
   const activeList = sortedBoarders.filter((b: Boarder) => {
     if (b.status !== "active" || !matchesSearch(b)) return false;
@@ -2612,7 +2678,12 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
             </span>
             <span className="mt-1 flex items-center gap-2 text-sm font-medium text-slate-500">
               <WhatsAppButton num={b.mobile} name={b.name} small showEmpty />
-              {b.mobile ? b.mobile : <span className="text-[13px] font-semibold text-slate-400">WhatsApp নম্বর নেই</span>}
+              <FacebookButton link={b.facebook} name={b.name} small showEmpty />
+              {(!b.mobile.replace(/\D/g, "") || !fbLink(b.facebook)) && (
+                <span className="text-[13px] font-semibold text-slate-400">
+                  {[!b.mobile.replace(/\D/g, "") && "WhatsApp নেই", !fbLink(b.facebook) && "Facebook নেই"].filter(Boolean).join(" · ")}
+                </span>
+              )}
             </span>
             <span className="mt-0.5 block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
             {left && b.leaveDate && (
@@ -2672,7 +2743,12 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                       {left && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">বিদায়ী</span>}
                       <span className="flex items-center gap-2 text-sm font-medium text-slate-500">
                         <WhatsAppButton num={b.mobile} name={b.name} small showEmpty />
-                        {b.mobile ? b.mobile : <span className="text-[13px] font-semibold text-slate-400">WhatsApp নম্বর নেই</span>}
+                        <FacebookButton link={b.facebook} name={b.name} small showEmpty />
+                        {(!b.mobile.replace(/\D/g, "") || !fbLink(b.facebook)) && (
+                          <span className="text-[13px] font-semibold text-slate-400">
+                            {[!b.mobile.replace(/\D/g, "") && "WhatsApp নেই", !fbLink(b.facebook) && "Facebook নেই"].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
                       </span>
                       <span className="block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
                       {left && b.leaveDate && (
@@ -3060,12 +3136,17 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
             <p className="mt-2.5 text-sm leading-relaxed text-teal-50/95">
               <span className="mb-1 flex flex-wrap items-center gap-2">
                 <WhatsAppButton num={b.mobile} name={b.name} showEmpty />
-                {b.mobile ? (
-                  <span>WhatsApp: <b>{b.mobile}</b></span>
-                ) : (
-                  <span className="font-semibold text-teal-100/90">WhatsApp নম্বর নেই — তথ্য বদলান থেকে যোগ করুন</span>
+                <FacebookButton link={b.facebook} name={b.name} showEmpty />
+                {(!b.mobile.replace(/\D/g, "") || !fbLink(b.facebook)) && (
+                  <span className="font-semibold text-teal-100/90">
+                    {[!b.mobile.replace(/\D/g, "") && "WhatsApp নম্বর নেই", !fbLink(b.facebook) && "Facebook link নেই"].filter(Boolean).join(" · ")}
+                    {" — তথ্য বদলান থেকে যোগ করুন"}
+                  </span>
                 )}
               </span>
+              {(b.nid || "").replace(/[^0-9০-৯]/g, "")
+                ? <>NID নম্বর: <b>{b.nid}</b><br /></>
+                : <span className="font-semibold text-teal-100/90">NID নম্বর নেই — তথ্য বদলান থেকে যোগ করুন<br /></span>}
               {b.emergency && <>জরুরি যোগাযোগ: {b.emergency}<br /></>}
               যোগদান: {fmtDate(b.joinDate)}
               {b.leaveDate && <> · চলে গেছেন: {fmtDate(b.leaveDate)}</>}
@@ -3350,8 +3431,10 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
                               <Avatar name={b.name} size="sm" />
                               <span className="min-w-[130px] flex-1">
                                 <b className="text-slate-900">{b.name}</b>
-                                <span className="block text-sm font-medium text-slate-500">
-                                  {b.code}{b.mobile && ` · ${b.mobile}`}
+                                <span className="flex items-center gap-2 text-sm font-medium text-slate-500">
+                                  {b.code}
+                                  <WhatsAppButton num={b.mobile} name={b.name} small showEmpty />
+                                  <FacebookButton link={b.facebook} name={b.name} small showEmpty />
                                 </span>
                               </span>
                               <span className="rounded-full bg-teal-700 px-3 py-1 text-sm font-bold text-white shadow-sm">
@@ -3864,15 +3947,26 @@ function BoarderForm({ initial, state, onClose, onSave }: {
 }) {
   const [name, setName] = useState(initial?.name || "");
   const [mobile, setMobile] = useState(initial?.mobile || "");
+  const [facebook, setFacebook] = useState(initial?.facebook || "");
+  const [nid, setNid] = useState(initial?.nid || "");
   const [emergency, setEmergency] = useState(initial?.emergency || "");
   const [joinDate, setJoinDate] = useState(initial?.joinDate || todayISO());
   const [flatNumber, setFlatNumber] = useState(initial?.flatNumber || "");
   const [roomName, setRoomName] = useState(initial?.roomName || "");
-  const [rent, setRent] = useState(String(initial?.rent ?? 0));
+  const [rent, setRent] = useState(initial ? String(initial.rent ?? 0) : "");
   const [wifi, setWifi] = useState(initial?.wifi ?? true);
   const [dining, setDining] = useState(initial?.dining ?? true);
-  const [deposit, setDeposit] = useState(String(initial?.deposit ?? 0));
+  const [deposit, setDeposit] = useState(initial ? String(initial.deposit ?? 0) : "");
   const [remarks, setRemarks] = useState(initial?.remarks || "");
+  // সব তথ্য mandatory (মালিকের নির্দেশ 2026-12-25): খালি ঘর লাল
+  // দেখাবে, save হবে না। তবে skip করতে যেকোনো একটা letter, space,
+  // dash (-) বা plus (+) দিলেই চলবে — ঘরে কিছু থাকলেই pass,
+  // একদম খালি থাকলেই লাল। যাচাই শুধু save-এর সময়, edit খুললেই
+  // পুরনো খালি ঘরের জন্য আটকে যাবে না।
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const clearErr = (key: string) =>
+    setErrors((prev) => (prev[key] ? { ...prev, [key]: "" } : prev));
+  const cls = (key: string) => (errors[key] ? inputErrClsCompact : inputClsCompact);
   const floor = floorOf(flatNumber);
   const knownFlats = [...new Set(state.boarders.map((b) => b.flatNumber).filter(Boolean))]
     .sort((a, b) => floorOf(b) - floorOf(a) || a.localeCompare(b, undefined, { numeric: true }));
@@ -3883,46 +3977,73 @@ function BoarderForm({ initial, state, onClose, onSave }: {
 
   return (
     <Modal title={initial ? "বর্ডারের তথ্য বদলান" : "বর্ডার যোগ করুন"} onClose={onClose} wide>
-      <form className="space-y-3" onSubmit={(e) => {
+      <form className="space-y-3" noValidate onSubmit={(e) => {
         e.preventDefault();
-        if (!/\d/.test(flatNumber)) {
-          alert("ফ্ল্যাট নম্বরে অন্তত একটি সংখ্যা থাকতে হবে — যেমন 603। প্রথম সংখ্যা থেকেই তলা বোঝা যাবে।");
+        const values: Record<string, string> = {
+          name, mobile, facebook, nid, flatNumber, roomName,
+          rent, joinDate, emergency, deposit, remarks,
+        };
+        const missing = Object.entries(values).filter(([, v]) => v === "");
+        if (missing.length > 0) {
+          setErrors(Object.fromEntries(
+            missing.map(([k]) => [k, "এই ঘরটি পূরণ করুন"])));
+          setTimeout(() => document.getElementById("boarder-form-errors")
+            ?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
           return;
         }
-        if (!normalizeRoomName(roomName)) {
-          alert("রুম বসান — ফ্ল্যাটের ভিতরের রুম, যেমন A, B বা C।");
-          return;
-        }
+        setErrors({});
         const mobileDigits = mobile.replace(/\D/g, "");
-        if (mobile.trim() && !/^(880)?01\d{9}$/.test(mobileDigits) &&
+        if (mobileDigits && !/^(880)?01\d{9}$/.test(mobileDigits) &&
             !confirm("WhatsApp নম্বরটি ঠিক মনে হচ্ছে না (11 সংখ্যার 01 দিয়ে শুরু হওয়ার কথা)। তবু সংরক্ষণ করবেন?")) return;
-        const dup = mobileDigits && state.boarders.some((x: Boarder) =>
+        const dup = mobileDigits.length >= 11 && state.boarders.some((x: Boarder) =>
           x.id !== initial?.id && x.status === "active" &&
           x.mobile.replace(/\D/g, "").endsWith(mobileDigits.slice(-11)));
         if (dup && !confirm("এই WhatsApp নম্বরে আরেকজন বর্তমান বর্ডার আছেন। তবু যোগ করবেন?")) return;
-        if ((Number(rent) || 0) <= 0 &&
-            !confirm("ভাড়া ০ টাকা বসানো হয়েছে। পরে হিসাবের ঘরে বদলাতে পারবেন। তবু সংরক্ষণ করবেন?")) return;
         onSave({
-          id: initial?.id || uid(), code: initial?.code || "", name: name.trim(),
-          mobile, emergency, joinDate, leaveDate: initial?.leaveDate || "",
-          flatNumber: flatNumber.trim(), roomName: normalizeRoomName(roomName),
+          id: initial?.id || uid(), code: initial?.code || "",
+          name: name.trim() || name,
+          mobile, facebook, nid, emergency, joinDate,
+          leaveDate: initial?.leaveDate || "",
+          flatNumber: flatNumber.trim() || flatNumber,
+          roomName: normalizeRoomName(roomName) || roomName,
           rent: Math.max(0, Number(rent) || 0), wifi, dining,
           deposit: Math.max(0, Number(deposit) || 0),
           status: initial?.status || "active", remarks,
         });
       }}>
+        <p className="flex items-start gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200">
+          <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber-600" />
+          <span>সব ঘর পূরণ করা বাধ্যতামূলক (<span className="text-red-600">*</span>) — খালি ঘর লাল দেখাবে, save হবে না। কোনো তথ্য না থাকলে ওই ঘরে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে।</span>
+        </p>
+        {Object.values(errors).some(Boolean) && (
+          <p id="boarder-form-errors" className="flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 font-bold text-red-800 ring-1 ring-red-200">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+            <span>লাল ঘরগুলো পূরণ করুন — তথ্য না থাকলে যেকোনো একটা চিহ্ন (- বা +) দিলেই চলবে।</span>
+          </p>
+        )}
         <div className="rounded-2xl bg-gradient-to-br from-teal-50 to-emerald-50/60 p-3 ring-1 ring-teal-100 sm:p-4">
           <h4 className="mb-2 flex items-center gap-2 font-bold text-teal-950">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow"><UserRound size={16} /></span>
             ব্যক্তিগত তথ্য
           </h4>
           <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="নাম">
-            <input className={inputClsCompact} value={name} required onChange={(e) => setName(e.target.value)} />
+          <Field label="নাম" required error={errors.name}>
+            <input className={cls("name")} value={name}
+              onChange={(e) => { setName(e.target.value); clearErr("name"); }} />
           </Field>
-          <Field label="WhatsApp নম্বর">
-            <input className={inputClsCompact} value={mobile} inputMode="tel" placeholder="01XXXXXXXXX"
-              onChange={(e) => setMobile(e.target.value)} />
+          <Field label="WhatsApp নম্বর" required error={errors.mobile}>
+            <input className={cls("mobile")} value={mobile} inputMode="tel" placeholder="01XXXXXXXXX"
+              onChange={(e) => { setMobile(e.target.value); clearErr("mobile"); }} />
+          </Field>
+          <Field label="Facebook link" required error={errors.facebook}>
+            <input className={cls("facebook")} value={facebook} inputMode="url"
+              placeholder="facebook.com/username"
+              onChange={(e) => { setFacebook(e.target.value); clearErr("facebook"); }} />
+          </Field>
+          <Field label="NID নম্বর" required error={errors.nid}>
+            <input className={cls("nid")} value={nid} inputMode="numeric"
+              placeholder="জাতীয় পরিচয়পত্রের নম্বর"
+              onChange={(e) => { setNid(e.target.value); clearErr("nid"); }} />
           </Field>
           </div>
         </div>
@@ -3932,11 +4053,11 @@ function BoarderForm({ initial, state, onClose, onSave }: {
             থাকার তথ্য — ফ্ল্যাট ও রুম
           </h4>
           <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="ফ্ল্যাট নম্বর">
+          <Field label="ফ্ল্যাট নম্বর" required error={errors.flatNumber}>
             <div className="flex items-center gap-3">
-              <input className={inputClsCompact} value={flatNumber} required placeholder="যেমন 603"
-                inputMode="numeric" list="known-flats"
-                onChange={(e) => setFlatNumber(e.target.value)} />
+              <input className={cls("flatNumber")} value={flatNumber} placeholder="যেমন 603"
+                list="known-flats"
+                onChange={(e) => { setFlatNumber(e.target.value); clearErr("flatNumber"); }} />
               {floor > 0 && (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] px-3.5 py-2.5 font-bold text-white shadow-md">
                   <Layers size={15} className="text-amber-300" /> {floorLabel(floor)}
@@ -3950,11 +4071,11 @@ function BoarderForm({ initial, state, onClose, onSave }: {
               প্রথম সংখ্যা থেকেই তলা বোঝা যাবে — 603 মানে ৬ষ্ঠ তলা।
             </span>
           </Field>
-          <Field label="রুম (ফ্ল্যাটের ভিতরে)">
+          <Field label="রুম (ফ্ল্যাটের ভিতরে)" required error={errors.roomName}>
             <div className="flex gap-2">
               {["A", "B", "C", "D"].map((r) => (
                 <button key={r} type="button"
-                  onClick={() => setRoomName(r)}
+                  onClick={() => { setRoomName(r); clearErr("roomName"); }}
                   className={`min-h-[44px] flex-1 rounded-xl border-2 text-[16px] font-bold transition active:scale-[0.97] ${
                     normalizeRoomName(roomName) === r
                       ? "border-transparent bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-lg shadow-orange-500/35"
@@ -3962,8 +4083,8 @@ function BoarderForm({ initial, state, onClose, onSave }: {
                   {r}
                 </button>
               ))}
-              <input className={`${inputClsCompact} flex-1`} value={roomName} placeholder="অন্য নাম"
-                onChange={(e) => setRoomName(e.target.value)} />
+              <input className={`${cls("roomName")} flex-1`} value={roomName} placeholder="অন্য নাম"
+                onChange={(e) => { setRoomName(e.target.value); clearErr("roomName"); }} />
             </div>
             {roomMates.length > 0 && (
               <span className="mt-1 block text-sm text-slate-500">
@@ -3979,17 +4100,21 @@ function BoarderForm({ initial, state, onClose, onSave }: {
             ভাড়া ও সুবিধা
           </h4>
           <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="এই বর্ডারের মাসিক ভাড়া (টাকা)">
-            <input className={inputClsCompact} type="number" min="0" value={rent} onChange={(e) => setRent(e.target.value)} />
+          <Field label="এই বর্ডারের মাসিক ভাড়া (টাকা)" required error={errors.rent}>
+            <input className={cls("rent")} type="number" min="0" value={rent} placeholder="যেমন ২২০০"
+              onChange={(e) => { setRent(e.target.value); clearErr("rent"); }} />
           </Field>
-          <Field label="যোগদানের তারিখ">
-            <input className={inputClsCompact} type="date" value={joinDate} onChange={(e) => setJoinDate(e.target.value)} />
+          <Field label="যোগদানের তারিখ" required error={errors.joinDate}>
+            <input className={cls("joinDate")} type="date" value={joinDate}
+              onChange={(e) => { setJoinDate(e.target.value); clearErr("joinDate"); }} />
           </Field>
-          <Field label="জরুরি যোগাযোগ (অভিভাবক)">
-            <input className={inputClsCompact} value={emergency} onChange={(e) => setEmergency(e.target.value)} />
+          <Field label="জরুরি যোগাযোগ (অভিভাবক)" required error={errors.emergency}>
+            <input className={cls("emergency")} value={emergency}
+              onChange={(e) => { setEmergency(e.target.value); clearErr("emergency"); }} />
           </Field>
-          <Field label="জামানত / অগ্রিম (টাকা)">
-            <input className={inputClsCompact} type="number" min="0" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
+          <Field label="জামানত / অগ্রিম (টাকা)" required error={errors.deposit}>
+            <input className={cls("deposit")} type="number" min="0" value={deposit} placeholder="না থাকলে ০"
+              onChange={(e) => { setDeposit(e.target.value); clearErr("deposit"); }} />
           </Field>
           <div className="grid grid-cols-2 gap-3 self-end">
             <label className={`flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 font-bold transition ${
@@ -4005,8 +4130,9 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           </div>
           </div>
         </div>
-        <Field label="মন্তব্য">
-          <textarea className={inputClsCompact} rows={1} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+        <Field label="মন্তব্য" required error={errors.remarks}>
+          <textarea className={cls("remarks")} rows={1} value={remarks}
+            onChange={(e) => { setRemarks(e.target.value); clearErr("remarks"); }} />
         </Field>
         <div className="flex gap-2.5">
           <button type="submit" className={`${btnAccent} min-h-[52px] flex-1 text-[16px]`}>
@@ -5510,7 +5636,8 @@ function AdminGuideline() {
           heading: "বর্ডার যোগ করা",
           steps: [
             "“বর্ডার তালিকা” page থেকে “বর্ডার যোগ করুন” চাপুন।",
-            "নাম, WhatsApp নম্বর, জরুরি যোগাযোগ, যোগদানের তারিখ বসান।",
+            "নাম, WhatsApp নম্বর, Facebook link, NID নম্বর, জরুরি যোগাযোগ, যোগদানের তারিখ বসান। NID নম্বরটা রেখে দেওয়া হয়, যাতে পরে দরকার হলে লোকটাকে ধরা যায় — তা বর্ডারের বিস্তারিত page-এ দেখা যাবে।",
+            "সব ঘর পূরণ করা বাধ্যতামূলক (*) — কোনো ঘর খালি রেখে save করতে চাইলে save হবে না, খালি ঘর লাল দেখাবে। কোনো তথ্য না থাকলে ওই ঘরে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে। তথ্য বদলানোর সময়ও একই নিয়ম — পুরনো খালি ঘর থাকলে save-এর আগে পূরণ বা চিহ্ন দিতে হবে।",
             "ফ্ল্যাট নম্বর (যেমন 603) আর রুম (A/B/C) বসান — তলা ফ্ল্যাট নম্বর থেকেই বোঝা যাবে, তালিকা তলা → ফ্ল্যাট → রুম অনুযায়ী নিজে সাজিয়ে যাবে।",
             "তাঁর নিজের ভাড়া বসান — একই রুমে থাকলেও প্রত্যেকের ভাড়া আলাদা হতে পারে।",
             "ওয়াইফাই ও ডাইনিং চালু থাকবে কিনা ঠিক করুন, জামানত থাকলে বসান, তারপর save করুন।",
@@ -5523,7 +5650,7 @@ function AdminGuideline() {
             "“বর্ডার তালিকা” হলো প্রধান page — মূল অংশে ক্রমিক নম্বরসহ সক্রিয় বর্ডাররা, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে; নিচে আলাদা “বিদায়ী বর্ডার” section-এ চেক-আউট করা বর্ডাররা নিজস্ব ক্রমিকসহ। ওপরের “মাস” dropdown থেকে মাস বদলে বিগত মাসের আদায়/বকেয়াও দেখা যাবে।",
             "নাম, username, ফ্ল্যাট বা মোবাইল লিখে খুঁজতে পারবেন।",
             "কোনো বর্ডারের ওপর চাপ দিলে তাঁর বিস্তারিত page খুলবে — তথ্য, মাসে মাসে হিসাব, আদায়ের ইতিহাস আর রশিদ।",
-            "বর্ডারের WhatsApp icon সবসময় দেখা যাবে (তালিকার কার্ডে আর বিস্তারিত page-এ) — নম্বর থাকলে সবুজ icon-এ চাপ দিলেই সরাসরি তাঁর WhatsApp chat খুলবে, message দেওয়া যাবে; নম্বর না থাকলে ধূসর icon-এর পাশে “WhatsApp নম্বর নেই” লেখা থাকবে, তখন তথ্য বদলান থেকে নম্বর যোগ করুন।",
+            "বর্ডারের WhatsApp আর Facebook icon পাশাপাশি সবসময় দেখা যাবে (তালিকার কার্ডে, ফ্ল্যাট/রুম page-এ আর বিস্তারিত page-এ) — নম্বর/link লেখা থাকবে না, শুধু icon-এ চাপ দিলেই সরাসরি তাঁর WhatsApp chat বা Facebook খুলবে। নম্বর/link না থাকলে বা চিহ্নমাত্র থাকলে icon ধূসর থাকবে আর পাশে “নেই” লেখা থাকবে, তখন তথ্য বদলান থেকে যোগ করুন।",
             "“ফ্ল্যাট/রুম অনুযায়ী” tab-এ তলা → ফ্ল্যাট → রুম সাজানো অবস্থায় কে কোথায় আছেন দেখা যাবে।",
           ],
         },
