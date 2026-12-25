@@ -3340,7 +3340,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
     if (!confirm(`${email}-কে ${newRole} হিসেবে যোগ করবেন?\n\nআপনার বসানো password দিয়েই তাঁর account তৈরি হবে — email আর password-টা তাঁকে বুঝিয়ে দিতে হবে।`)) return;
     setBusy(true);
     // Account first, allowlist second: if the appointment then fails, the
-    // account alone grants nothing and pressing যোগ করুন again finishes
+    // account alone grants nothing and pressing Add again finishes
     // it (the retry reports the account already exists, password kept).
     let account: string;
     try {
@@ -3364,7 +3364,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
     try {
       await upsertEditor(email, newName.trim(), newRole);
     } catch (e) {
-      showToast(`Account তৈরি হয়েছে, কিন্তু নিয়োগ সম্পন্ন হয়নি (${errText(e)}) আবার “যোগ করুন” চাপলেই নিয়োগ শেষ হবে — password আগেরটাই থাকবে।`);
+      showToast(`Account তৈরি হয়েছে, কিন্তু নিয়োগ সম্পন্ন হয়নি (${errText(e)}) আবার “Add” চাপলেই নিয়োগ শেষ হবে — password আগেরটাই থাকবে।`);
       setNewPassword("");
       setBusy(false);
       return;
@@ -3427,8 +3427,8 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
         <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">শুধু Admin</span>
       </h2>
       <p className="mb-4 text-sm leading-relaxed text-slate-600">
-        নতুন কাউকে যোগ করার সময় <b>আপনিই তাঁর password বসিয়ে দেবেন</b> —
-        email আর password বুঝিয়ে দিলেই তিনি login করতে পারবেন।
+        You set their login password (min. 6 characters).
+        Share the email and password with them — they just log in.
       </p>
 
       {loadError && (
@@ -3450,32 +3450,32 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
               className={`rounded-2xl border p-4 ${row.is_active ? "border-slate-200 bg-slate-50/70" : "border-slate-200 bg-slate-100/80 opacity-75"}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-slate-900">{row.name || row.email}</span>
-                {isMe && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-800 ring-1 ring-violet-200">আপনি</span>}
+                {isMe && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-800 ring-1 ring-violet-200">You</span>}
                 <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ring-1 ${roleBadge(row.role)}`}>{row.role}</span>
                 <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ring-1 ${row.is_active ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : "bg-red-50 text-red-700 ring-red-200"}`}>
-                  {row.is_active ? "চালু" : "বন্ধ"}
+                  {row.is_active ? "Active" : "Inactive"}
                 </span>
               </div>
               <p className="mt-0.5 break-all text-sm text-slate-500">{row.email}</p>
               <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto_auto_auto] sm:items-end">
-                <Field label="নাম">
+                <Field label="Name">
                   <input className={inputCls} value={d.name}
                     onChange={(e) => setDrafts({ ...drafts, [row.email]: { ...d, name: e.target.value } })} />
                 </Field>
-                <Field label="ভূমিকা">
+                <Field label="Role">
                   <select className={inputCls} value={d.role}
                     onChange={(e) => setDrafts({ ...drafts, [row.email]: { ...d, role: e.target.value as Actor } })}>
                     {ACTORS.map((a) => <option key={a} value={a}>{a}</option>)}
                   </select>
                 </Field>
                 <button className={btnPrimary} disabled={busy} onClick={() => saveRow(row)}>
-                  সংরক্ষণ
+                  Save
                 </button>
                 <button className={row.is_active
                     ? "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-500 to-rose-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
                     : btnGhost}
                   disabled={busy} onClick={() => toggleActive(row)}>
-                  {row.is_active ? "বন্ধ করুন" : "চালু করুন"}
+                  {row.is_active ? "Deactivate" : "Activate"}
                 </button>
               </div>
             </div>
@@ -3484,36 +3484,31 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       </div>
 
       <div className="mt-5 rounded-2xl border border-dashed border-teal-300 bg-teal-50/60 p-4">
-        <h3 className="mb-3 font-bold text-slate-900">নতুন Admin/Moderator নিয়োগ করুন</h3>
-        <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
-          <Field label="নাম">
-            <input className={inputCls} value={newName} placeholder="নতুন সদস্যের নাম"
+        <h3 className="mb-3 font-bold text-slate-900">Admin যোগ করুন</h3>
+        <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1.1fr_1.35fr_1.1fr_0.85fr_auto]">
+          <Field label="Name">
+            <input className={inputCls} value={newName} placeholder="Name"
               onChange={(e) => setNewName(e.target.value)} />
           </Field>
           <Field label="Email">
-            <input className={inputCls} type="email" value={newEmail} placeholder="তাঁর email"
+            <input className={inputCls} type="email" value={newEmail} placeholder="Email"
               onChange={(e) => setNewEmail(e.target.value)} />
           </Field>
-          <Field label="Password (আপনি বসিয়ে দেবেন, কমপক্ষে ৬ অক্ষর)">
+          <Field label="Login Password">
             <input className={inputCls} type="text" autoComplete="off" value={newPassword}
-              placeholder="তাঁর login password"
+              placeholder="Password"
               onChange={(e) => setNewPassword(e.target.value)} />
           </Field>
-          <div className="grid grid-cols-[1fr_auto] items-end gap-3">
-            <Field label="ভূমিকা">
-              <select className={inputCls} value={newRole}
-                onChange={(e) => setNewRole(e.target.value as Actor)}>
-                {ACTORS.map((a) => <option key={a} value={a}>{a}</option>)}
-              </select>
-            </Field>
-            <button className={btnAccent} disabled={busy} onClick={addAdmin}>
-              <Plus size={17} /> যোগ করুন
-            </button>
-          </div>
+          <Field label="Role">
+            <select className={inputCls} value={newRole}
+              onChange={(e) => setNewRole(e.target.value as Actor)}>
+              {ACTORS.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </Field>
+          <button className={`${btnAccent} w-full px-6 sm:w-auto`} disabled={busy} onClick={addAdmin}>
+            <Plus size={17} /> Add
+          </button>
         </div>
-        <p className="mt-3 text-[13px] leading-relaxed text-slate-600">
-          Email আর password তাঁকে বুঝিয়ে দিন — তিনি শুধু login করবেন।
-        </p>
       </div>
     </div>
   );
