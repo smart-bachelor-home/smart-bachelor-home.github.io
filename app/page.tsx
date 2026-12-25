@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, BookOpen, Building2, CalendarDays,
   Check, CheckCircle2, ChevronRight, ClipboardList, Copy, Crown, Download,
@@ -136,7 +136,7 @@ function migrateState(raw: unknown): AppState | null {
 }
 
 type View = "home" | "editor" | "portal" | "guide";
-type Tab = "overview" | "flats" | "ledger" | "notices" | "tickets" | "audit" | "settings";
+type Tab = "overview" | "flats" | "ledger" | "notices" | "tickets" | "audit" | "settings" | "guide";
 
 const inputCls =
   "w-full min-h-[48px] rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-[15px] font-medium text-slate-900 shadow-[inset_0_1px_2px_rgba(15,40,60,0.05)] outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:opacity-60";
@@ -1482,6 +1482,7 @@ export default function Page() {
     { id: "tickets", label: "অভিযোগ", icon: Wrench },
     { id: "audit", label: "পরিবর্তনের খাতা", icon: ScrollText },
     { id: "settings", label: "সেটিংস", icon: SettingsIcon },
+    { id: "guide", label: "গাইডলাইন", icon: BookOpen },
   ];
 
   return (
@@ -1661,6 +1662,7 @@ export default function Page() {
             )}
           </div>
         )}
+        {tab === "guide" && <AdminGuideline />}
         {tab === "settings" && (
           <SettingsView
             state={state} actor={actor} showToast={showToast} cloudMode={CLOUD_MODE}
@@ -4098,56 +4100,27 @@ function SetPasswordForm({ showToast, onDone }: any) {
   );
 }
 
-/** Guideline book: shown before login (public page button), so the
- *  client/Admin/Moderator/boarder can read how everything works
- *  without logging in. Short numbered steps, no long paragraphs. */
-function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor: () => void }) {
-  const chapters: { icon: typeof Crown; title: string; tile: string; steps: string[] }[] = [
-    {
-      icon: Crown, title: "Admin-এর কাজ", tile: "from-amber-500 to-orange-600",
-      steps: [
-        "অ্যাডমিন লগইন: Admin-এর দেওয়া email ও password দিয়ে ঢুকুন।",
-        "বর্ডার যোগ: “বর্ডার যোগ করুন” — নাম, ফ্ল্যাট নম্বর, রুম (A/B/C) আর তাঁর ভাড়া বসান। তালিকা নিজে থেকে সাজিয়ে যাবে।",
-        "মাসিক হিসাব: প্রতি মাসে মিল রেট বসান। বকেয়া = আগের বকেয়া + ভাড়া + ওয়াইফাই ৳১০০ + ডাইনিং (মিল সংখ্যা × মিল রেট) − আদায়।",
-        "আদায় ও রশিদ: বর্ডারের হিসাব থেকে টাকা নিলে “আদায়” বসান — রশিদ তৈরি হবে, তাতে “গ্রহণ করেছেন” হিসেবে যিনি টাকা নিলেন তাঁর নামই আসবে। রশিদের ছবি (PNG) download/share করা যাবে।",
-        "Admin/Moderator নিয়োগ: সেটিংস → অ্যাডমিন ব্যবস্থাপনা। নাম, email, ভূমিকা আর password বসিয়ে যোগ করুন, তারপর email ও password তাঁকে বুঝিয়ে দিন।",
-        "বাদ দেওয়া: একই তালিকা থেকে কাউকে বন্ধ করুন — তিনি আর হিসাব দেখতে পাবেন না।",
-        "বর্ডার PIN: সেটিংস থেকে সবার common PIN ঠিক করুন (৪–৮ সংখ্যা) আর বর্ডারদের জানিয়ে দিন।",
-        "খালি সিট: সেটিংসে পুরো বাসার মোট সিট সংখ্যা একবার বসান — খালি সিট (মোট − সক্রিয় বর্ডার) auto হিসাব হয়ে পাবলিক পেজে দেখাবে।",
-        "নোটিশ: নোটিশ ট্যাব থেকে ঘোষণা দিন — বর্ডাররা পোর্টালে দেখবেন।",
-        "অভিযোগ: অভিযোগ ট্যাবে বর্ডারদের পাঠানো অভিযোগ দেখে অবস্থা বদলান।",
-        "PDF download: প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, অভিযোগ সব সাজানো PDF হয়ে নামবে, তথ্য বেশি হলে একাধিক পেজ হবে, ফোনেও খুলবে, print-ও করা যাবে। বর্ডার তালিকার PDF-এ প্রতি বর্ডারের এই মাসের আদায় আর সর্বশেষ হিসাব থাকবে — বকেয়া থাকলে লাল, অগ্রিম/পরিশোধিত হলে সবুজ। মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে।",
-        "ব্যাকআপ: সেটিংস থেকে সপ্তাহে বা মাসে একবার ব্যাকআপ ফাইল রাখুন।",
-      ],
-    },
-    {
-      icon: ShieldCheck, title: "Moderator-এর কাজ", tile: "from-teal-500 to-emerald-600",
-      steps: [
-        "অ্যাডমিন লগইন: Admin-এর দেওয়া email ও password দিয়ে ঢুকুন।",
-        "হিসাবের সব কাজ পারবেন — বর্ডার যোগ, মাসিক হিসাব, আদায়, রশিদ, নোটিশ, অভিযোগ।",
-        "শুধু Admin/Moderator নিয়োগ আর বাদ দেওয়া Admin-এর কাজ।",
-      ],
-    },
-    {
-      icon: UserRound, title: "বর্ডারের কাজ", tile: "from-sky-500 to-blue-600",
-      steps: [
-        "Username: আপনার নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম। যেমন রহিম উদ্দিন, ফ্ল্যাট 603, রুম B — username উদ্দিন603B।",
-        "বর্ডার পোর্টাল: username আর সবার common PIN দিয়ে ঢুকুন।",
-        "নিজের হিসাব দেখুন — ভাড়া, ওয়াইফাই, ডাইনিং, আদায় আর বকেয়া। শুধু নিজেরটাই দেখা যাবে।",
-        "অভিযোগ পাঠান: পোর্টালের নিচে বিষয় বেছে লিখে পাঠান।",
-        "Username বা PIN না জানলে Admin-এর কাছ থেকে জেনে নিন।",
-      ],
-    },
-    {
-      icon: CheckCircle2, title: "সাধারণ নিয়ম", tile: "from-violet-500 to-purple-600",
-      steps: [
-        "তথ্য বসালেই auto online save হয় — আলাদা করে save চাপতে হয় না।",
-        "সব Admin/Moderator একই হিসাব দেখেন, যেকোনো phone বা laptop থেকে।",
-        "কে কী বদলালেন, তা “পরিবর্তনের খাতা”-য় লেখা থাকে।",
-        "ব্যাকআপ সপ্তাহে বা মাসে একবার রাখলেই চলবে — backup ছাড়াও সবাই হিসাব দেখতে পাবেন।",
-      ],
-    },
-  ];
+/** Guideline — two separate books:
+ *  - Public book (before login): general intro + boarder usage only.
+ *    No Admin/Moderator working details appear here, so boarders
+ *    never see how the office side is run.
+ *  - Admin book (inside login, "গাইডলাইন" tab): full Admin/Moderator
+ *    usage, category by category.
+ *  Both are usage instructions only — no password/PIN values. */
+type GuideCategory = {
+  icon: typeof Crown;
+  title: string;
+  tile: string;
+  intro?: string;
+  items: { heading: string; steps: string[] }[];
+};
+
+function GuideBookView({ title, subtitle, categories, footer }: {
+  title: string;
+  subtitle: string;
+  categories: GuideCategory[];
+  footer?: ReactNode;
+}) {
   return (
     <div className="animate-rise space-y-5">
       <div className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-6 text-white shadow-[0_24px_52px_-22px_rgba(6,60,60,0.65)] sm:px-7">
@@ -4158,8 +4131,8 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
               <BookOpen size={24} />
             </span>
             <div>
-              <h1 className="text-2xl font-bold leading-tight">গাইডলাইন বুক</h1>
-              <p className="mt-0.5 text-sm text-teal-50/95">কে কীভাবে ব্যবহার করবেন — ছোট ছোট ধাপে।</p>
+              <h1 className="text-2xl font-bold leading-tight">{title}</h1>
+              <p className="mt-0.5 text-sm text-teal-50/95">{subtitle}</p>
             </div>
           </div>
           <button className="glass no-print inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition hover:bg-white/25 active:scale-[0.97]"
@@ -4169,36 +4142,449 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
         </div>
       </div>
 
-      {chapters.map((c) => (
+      {categories.map((c) => (
         <section key={c.title} className={cardCls}>
-          <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">
-            <span className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br ${c.tile} text-white shadow`}>
+          <h2 className="flex items-center gap-2.5 text-lg font-bold text-slate-900">
+            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${c.tile} text-white shadow`}>
               <c.icon size={18} />
             </span>
             {c.title}
           </h2>
-          <ol className="space-y-2.5">
-            {c.steps.map((s, i) => (
-              <li key={i} className="flex gap-3">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-50 text-[13px] font-bold text-teal-800 ring-1 ring-teal-100">
-                  {bnNum(i + 1)}
-                </span>
-                <span className="leading-relaxed text-slate-700">{s}</span>
-              </li>
+          {c.intro && <p className="mt-2 leading-relaxed text-slate-600">{c.intro}</p>}
+          <div className="mt-4 space-y-5">
+            {c.items.map((item) => (
+              <div key={item.heading}>
+                <h3 className="mb-2 font-bold text-teal-900">{item.heading}</h3>
+                <ol className="space-y-2">
+                  {item.steps.map((s, i) => (
+                    <li key={i} className="flex gap-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-50 text-[13px] font-bold text-teal-800 ring-1 ring-teal-100">
+                        {bnNum(i + 1)}
+                      </span>
+                      <span className="leading-relaxed text-slate-700">{s}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
             ))}
-          </ol>
+          </div>
         </section>
       ))}
 
-      <div className="no-print flex flex-wrap gap-3">
-        <button className={`${btnAccent} flex-1`} onClick={onPortal}>
-          <UserRound size={17} /> বর্ডার পোর্টাল
-        </button>
-        <button className={`${btnPrimary} flex-1`} onClick={onEditor}>
-          <KeyRound size={17} /> অ্যাডমিন লগইন
-        </button>
-      </div>
+      {footer}
     </div>
+  );
+}
+
+/** Public guideline book: shown before login. Boarder usage only. */
+function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor: () => void }) {
+  const categories: GuideCategory[] = [
+    {
+      icon: Home, title: "পরিচিতি", tile: "from-teal-500 to-emerald-600",
+      intro: "স্মার্ট ব্যাচেলর হোমের website থেকে বাসার সাধারণ তথ্য জানা যায়, আর বর্ডাররা নিজের হিসাব নিজেই দেখতে পারেন।",
+      items: [
+        {
+          heading: "প্রথম পেজে যা পাবেন",
+          steps: [
+            "বাসার সুবিধাগুলো — থাকা, ডাইনিং আর ওয়াইফাইয়ের তথ্য প্রথম পেজেই সাজানো আছে।",
+            "খালি সিট: কয়টা সিট খালি আছে তা প্রথম পেজে দেখা যাবে। সিট খালি না থাকলে তাও লেখা থাকবে।",
+            "যোগাযোগ: ঠিকানা, ফোন নম্বর আর WhatsApp বাটন থাকলে সেখান থেকে সরাসরি কল বা মেসেজ করা যাবে।",
+            "এই গাইডলাইন বুক login ছাড়াই পড়া যাবে, দরকার হলে ওপরের “Print করুন” বাটনে ছাপিয়েও রাখা যাবে।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: KeyRound, title: "বর্ডার পোর্টালে ঢোকা", tile: "from-sky-500 to-blue-600",
+      intro: "প্রত্যেক বর্ডারের নিজের হিসাব দেখার জায়গা হলো বর্ডার পোর্টাল। ঢুকতে লাগবে নিজের username আর সবার common PIN।",
+      items: [
+        {
+          heading: "Username কীভাবে তৈরি হয়",
+          steps: [
+            "Username তৈরি হয় নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম মিলিয়ে।",
+            "যেমন রহিম উদ্দিন, ফ্ল্যাট 603, রুম B হলে username হবে উদ্দিন603B।",
+            "ইংরেজি নামেও একই নিয়ম — Rahim Uddin হলে Uddin603B।",
+            "একই username দুজনের হয়ে গেলে পরের জনের username-এর শেষে ২, ৩ এভাবে সংখ্যা বসে। নিজের username ঠিক কোনটা, তা অফিস থেকে জেনে নিন।",
+            "লেখার সময় বড়-ছোট হাতের অক্ষর, মাঝখানের ফাঁকা জায়গা আর বাংলা সংখ্যা নিয়ে চিন্তা নেই — যেভাবেই লিখুন, মিলিয়ে নেওয়া হবে।",
+          ],
+        },
+        {
+          heading: "PIN দিয়ে ঢোকা",
+          steps: [
+            "প্রথম পেজ থেকে “বর্ডার পোর্টাল” বাটনে যান।",
+            "নিজের username আর অফিস থেকে দেওয়া common PIN বসিয়ে “আমার হিসাব দেখুন” চাপুন।",
+            "PIN সবার জন্য একটাই — অফিস থেকে জেনে নিন, বাইরের কাউকে জানাবেন না।",
+            "Username বা PIN ভুল হলে একই বার্তা আসবে। বারবার ভুল চেষ্টা করলে নিরাপত্তার জন্য কিছুক্ষণ ঢোকা বন্ধ থাকবে — তখন একটু পরে আবার চেষ্টা করুন।",
+            "কাজ শেষ হলে ওপরের “লগআউট” বাটনে বেরিয়ে যান, বিশেষ করে অন্যের phone বা computer ব্যবহার করলে।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: ClipboardList, title: "নিজের হিসাব দেখা", tile: "from-amber-500 to-orange-600",
+      intro: "পোর্টালে ঢুকলেই নিজের হিসাব সাজানো অবস্থায় পাবেন। শুধু নিজের হিসাবই দেখা যাবে, অন্য কারো নয়।",
+      items: [
+        {
+          heading: "এই মাসের হিসাব",
+          steps: [
+            "ওপরে মোট কত টাকা পরিশোধ করেছেন আর বর্তমান বকেয়া কত, তা বড় করে দেখা যাবে।",
+            "“এই মাসের হিসাব”-এ প্রতিটি খাত আলাদা করে থাকবে — পূর্বের বকেয়া, রানিং মাসের ভাড়া, ওয়াইফাই বিল আর ডাইনিং চার্জ।",
+            "ডাইনিং চার্জের পাশে হিসাবটাও লেখা থাকবে — মিল সংখ্যা × মিল রেট, যাতে অঙ্কটা কোথা থেকে এলো বোঝা যায়।",
+            "শেষে থাকবে বাকি আছে কত, নাকি অগ্রিম জমা আছে। বকেয়া থাকলে জমা দেওয়ার শেষ তারিখ থাকলে তাও দেখা যাবে।",
+          ],
+        },
+        {
+          heading: "আগের মাস ও পরিশোধের তালিকা",
+          steps: [
+            "“মাসে মাসে হিসাব”-এ আগের সব মাসের হিসাব একে একে দেখা যাবে।",
+            "“আমার পরিশোধের তালিকা”-য় কবে, কত টাকা, কোন মাধ্যমে দিয়েছেন তা থাকবে — সঙ্গে রশিদ নম্বর আর কে টাকা গ্রহণ করেছেন তাঁর নাম।",
+            "কিস্তিতে টাকা দিলে প্রতিটি কিস্তি আলাদা সারিতে দেখা যাবে।",
+            "কোনো অঙ্ক ভুল মনে হলে রশিদ নম্বরসহ অফিসে জানান, যাচাই করে ঠিক করে দেওয়া হবে।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: Bell, title: "নোটিশ ও অভিযোগ", tile: "from-rose-500 to-red-600",
+      items: [
+        {
+          heading: "নোটিশ দেখা",
+          steps: [
+            "অফিস থেকে কোনো ঘোষণা দিলে তা পোর্টালের “নোটিশ” অংশে দেখা যাবে — যেমন ভাড়া দেওয়ার শেষ তারিখ বা পানির লাইনের কাজের খবর।",
+            "মাঝে মাঝে পোর্টালে ঢুকে নোটিশ আছে কিনা দেখে নিন।",
+          ],
+        },
+        {
+          heading: "অভিযোগ / অনুরোধ পাঠানো",
+          steps: [
+            "পোর্টালের নিচে “অভিযোগ / অনুরোধ” অংশে যান।",
+            "বিষয় বেছে নিন — রক্ষণাবেক্ষণ, ওয়াইফাই, ডাইনিং বা অন্যান্য।",
+            "সমস্যাটা বিস্তারিত লিখে “পাঠান” চাপুন।",
+            "পাঠানো অভিযোগের অবস্থা ওখানেই দেখা যাবে — অপেক্ষমাণ, চলমান নাকি সমাধান হয়েছে। অফিস থেকে মন্তব্য দিলে তাও দেখা যাবে।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: CheckCircle2, title: "সাধারণ নিয়ম ও সাহায্য", tile: "from-violet-500 to-purple-600",
+      items: [
+        {
+          heading: "মনে রাখুন",
+          steps: [
+            "পোর্টালে শুধু নিজের হিসাবই দেখা যায় — অন্য বর্ডারের হিসাব দেখার কোনো উপায় নেই।",
+            "হিসাবের তথ্য অফিস থেকে হালনাগাদ করা হয়; টাকা দেওয়ার পর সঙ্গে সঙ্গে না দেখালে একটু পরে আবার দেখুন।",
+            "Username বা PIN ভুলে গেলে অফিসে যোগাযোগ করুন।",
+            "সিট, ভাড়া বা অন্য যেকোনো তথ্যের জন্য প্রথম পেজের ফোন/WhatsApp-এ যোগাযোগ করুন।",
+          ],
+        },
+      ],
+    },
+  ];
+  return (
+    <GuideBookView
+      title="গাইডলাইন বুক"
+      subtitle="বর্ডারদের ব্যবহারবিধি — category অনুযায়ী, ধাপে ধাপে।"
+      categories={categories}
+      footer={(
+        <div className="no-print flex flex-wrap gap-3">
+          <button className={`${btnAccent} flex-1`} onClick={onPortal}>
+            <UserRound size={17} /> বর্ডার পোর্টাল
+          </button>
+          <button className={`${btnPrimary} flex-1`} onClick={onEditor}>
+            <KeyRound size={17} /> অ্যাডমিন লগইন
+          </button>
+        </div>
+      )}
+    />
+  );
+}
+
+/** Admin guideline book: only inside login ("গাইডলাইন" tab), so
+ *  boarders never see how the office side is run. */
+function AdminGuideline() {
+  const categories: GuideCategory[] = [
+    {
+      icon: Crown, title: "লগইন ও ভূমিকা", tile: "from-amber-500 to-orange-600",
+      intro: "দুই ধরনের ব্যবহারকারী আছেন — Admin আর Moderator। দুজনেই হিসাবের সব নিয়মিত কাজ করতে পারেন; পার্থক্য শুধু লোক নিয়োগে।",
+      items: [
+        {
+          heading: "লগইন করা",
+          steps: [
+            "প্রথম পেজ থেকে “অ্যাডমিন লগইন”-এ যান।",
+            "Admin-এর দেওয়া email ও password বসিয়ে ঢুকুন। Login page থেকে নতুন account খোলা যায় না — যাঁকে email ও password দেওয়া হয়েছে, শুধু তিনিই ঢুকতে পারবেন।",
+            "Password ভুলে গেলে login page-এর “Password ভুলে গেছেন?” থেকে email-এ পাঠানো link দিয়ে নতুন password বসান।",
+            "ঢোকার পর ওপরে নিজের নাম ও ভূমিকা দেখা যাবে। কাজ শেষে “লগআউট” করে বেরিয়ে যান।",
+          ],
+        },
+        {
+          heading: "Admin ও Moderator-এর পার্থক্য",
+          steps: [
+            "Admin: হিসাবের সব কাজ + Admin/Moderator নিয়োগ, ভূমিকা বদল, বন্ধ/চালু করা।",
+            "Moderator: বর্ডার যোগ, মাসিক হিসাব, আদায়, রশিদ, নোটিশ, অভিযোগ, PDF, backup — সব নিয়মিত কাজ পারবেন। শুধু লোক নিয়োগ আর বাদ দেওয়া পারবেন না।",
+            "শেষ সক্রিয় Admin-কে বন্ধ বা Moderator করা যায় না — যাতে হিসাব কখনো মালিকহীন না হয়।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: Users, title: "বর্ডার ব্যবস্থাপনা", tile: "from-teal-500 to-emerald-600",
+      intro: "বর্ডার যোগ করলেই তালিকা, ফ্ল্যাট/রুমের সাজ আর পোর্টালের username — সব নিজে থেকে তৈরি হয়ে যায়।",
+      items: [
+        {
+          heading: "বর্ডার যোগ করা",
+          steps: [
+            "“বর্ডার তালিকা” page থেকে “বর্ডার যোগ করুন” চাপুন।",
+            "নাম, মোবাইল, জরুরি যোগাযোগ, যোগদানের তারিখ বসান।",
+            "ফ্ল্যাট নম্বর (যেমন 603) আর রুম (A/B/C) বসান — তলা ফ্ল্যাট নম্বর থেকেই বোঝা যাবে, তালিকা তলা → ফ্ল্যাট → রুম অনুযায়ী নিজে সাজিয়ে যাবে।",
+            "তাঁর নিজের ভাড়া বসান — একই রুমে থাকলেও প্রত্যেকের ভাড়া আলাদা হতে পারে।",
+            "ওয়াইফাই ও ডাইনিং চালু থাকবে কিনা ঠিক করুন, জামানত থাকলে বসান, তারপর save করুন।",
+            "Save হলেই তাঁর username তৈরি হবে — নামের শেষ অংশ + ফ্ল্যাট + রুম (যেমন উদ্দিন603B)। তালিকায় নামের নিচে আর বর্ডারের বিস্তারিত page-এ username দেখা যাবে, Copy বাটনে copy করে বর্ডারকে পাঠিয়ে দিন।",
+          ],
+        },
+        {
+          heading: "তালিকা দেখা ও খোঁজা",
+          steps: [
+            "“বর্ডার তালিকা” হলো প্রধান page — ক্রমিক নম্বরসহ সব বর্ডার, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে।",
+            "নাম, username, ফ্ল্যাট বা মোবাইল লিখে খুঁজতে পারবেন।",
+            "কোনো বর্ডারের ওপর চাপ দিলে তাঁর বিস্তারিত page খুলবে — তথ্য, মাসে মাসে হিসাব, আদায়ের ইতিহাস আর রশিদ।",
+            "“ফ্ল্যাট/রুম অনুযায়ী” tab-এ তলা → ফ্ল্যাট → রুম সাজানো অবস্থায় কে কোথায় আছেন দেখা যাবে।",
+          ],
+        },
+        {
+          heading: "তথ্য বদল, চেক-আউট ও মোছা",
+          steps: [
+            "বর্ডারের বিস্তারিত page থেকে “সম্পাদনা” করে নাম, ফ্ল্যাট/রুম, ভাড়া, মোবাইল ইত্যাদি বদলানো যাবে। ফ্ল্যাট/রুম বদলালে username-ও সেই অনুযায়ী বদলে যাবে — বর্ডারকে নতুন username জানিয়ে দিন।",
+            "বর্ডার চলে গেলে “চেক-আউট” করুন — তিনি সক্রিয় তালিকা ও খালি সিটের হিসাবে থাকবেন না, কিন্তু পুরোনো হিসাব থেকে যাবে। চেক-আউট করা বর্ডার পোর্টালে ঢুকতে পারবেন না।",
+            "ভুল করে যোগ করা বর্ডার মুছে ফেলা যাবে — তবে মুছলে তাঁর হিসাবও মুছবে, তাই আসল বর্ডারের ক্ষেত্রে মোছার বদলে চেক-আউটই ব্যবহার করুন।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: ClipboardList, title: "মাসিক হিসাব", tile: "from-amber-500 to-orange-600",
+      intro: "প্রতি মাসের হিসাব এক জায়গায় — ভাড়া, ওয়াইফাই আর ডাইনিং মিলিয়ে কার কত বকেয়া, তা নিজে থেকে হিসাব হয়।",
+      items: [
+        {
+          heading: "হিসাবের নিয়ম",
+          steps: [
+            "বকেয়া = পূর্বের বকেয়া + রানিং মাসের ভাড়া + ওয়াইফাই বিল + ডাইনিং চার্জ − আদায়।",
+            "ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট। সব জায়গায় এই গুণটা লেখা থাকবে, যাতে অঙ্কের উৎস বোঝা যায়।",
+            "আদায় ধার্যের চেয়ে বেশি হলে বাড়তি টাকা অগ্রিম হিসেবে দেখাবে, পরের মাসে তা নিজে থেকে হিসাবের মধ্যে আসবে।",
+            "ওয়াইফাই ভাড়ার বাইরে আলাদা বিল — সাধারণত ৳১০০। বিদ্যুৎ/গ্যাস/পানি ভাড়ার মধ্যেই ধরা।",
+          ],
+        },
+        {
+          heading: "মাসের সেটিংস বসানো",
+          steps: [
+            "“মাসিক হিসাব” page-এ ওপরে মাস বেছে নিন।",
+            "“মাসের সেটিংস”-এ মিল রেট আর ওয়াইফাই বিল বসিয়ে save করুন — save হলেই সবার হিসাবে সঙ্গে সঙ্গে যোগ হয়ে যাবে।",
+            "জমা দেওয়ার শেষ তারিখ থাকলে বসান — বর্ডাররা পোর্টালে তা দেখতে পাবেন।",
+            "মিল রেট বসানো না থাকলে page-এ সতর্কতা দেখাবে; ডাইনিং চার্জ তখন হিসাব হবে না।",
+          ],
+        },
+        {
+          heading: "প্রত্যেক বর্ডারের হিসাব ঠিক করা",
+          steps: [
+            "তালিকার প্রতিটি সারিতে ওই বর্ডারের মিল সংখ্যা বসান — ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে।",
+            "কারো ডাইনিং বা ওয়াইফাই বন্ধ থাকলে সেই সারি থেকেই বন্ধ করে দিন, তাহলে ওই খাতে টাকা যোগ হবে না।",
+            "দরকার হলে পূর্বের বকেয়া বা মন্তব্য বদলানো যাবে; বদলালেই বকেয়া আবার হিসাব হবে।",
+            "তলা বা ফ্ল্যাট অনুযায়ী ছেঁকে শুধু সেই অংশের হিসাবও দেখা যাবে।",
+            "Page-এর ওপরে মোট ধার্য, মোট আদায় আর মোট বকেয়া এক নজরে থাকবে।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: HandCoins, title: "আদায় ও রশিদ", tile: "from-emerald-500 to-green-600",
+      items: [
+        {
+          heading: "টাকা আদায় নেওয়া",
+          steps: [
+            "মাসিক হিসাবের সারি থেকে বা বর্ডারের বিস্তারিত page থেকে “আদায়” চাপুন।",
+            "টাকার পরিমাণ, তারিখ আর মাধ্যম বসান — ক্যাশ, বিকাশ বা নগদ (Nagad)। বিকাশ/নগদ হলে TrxID বসিয়ে রাখুন।",
+            "একবারে পুরোটা না দিলে কিস্তিতে নিন — প্রতিটি কিস্তি আলাদা আদায় হিসেবে জমা হবে, বকেয়া প্রতিবার কমে যাবে।",
+            "আদায় বসালেই রশিদ তৈরি হবে। রশিদে “গ্রহণ করেছেন” হিসেবে যিনি login করে টাকা নিলেন, তাঁর নামই আসবে।",
+          ],
+        },
+        {
+          heading: "রশিদ পাঠানো ও স্বাক্ষর",
+          steps: [
+            "রশিদের “ছবি ডাউনলোড (PNG)” বাটনে ফটো কার্ডের ছবি নামবে — print নয়, সরাসরি ছবি।",
+            "“শেয়ার করুন” চাপলে ওই ছবিটাই WhatsApp ইত্যাদিতে পাঠানো যাবে। যেখানে ছবি share চলে না, সেখানে ছবি download হয়ে যাবে।",
+            "আগের রশিদ আবার লাগলে বর্ডারের বিস্তারিত page-এর আদায়ের ইতিহাস থেকে খুলুন।",
+            "দরকার হলে মাসিক হিসাবের সারিতে স্বাক্ষর বসানো যাবে — নাম টাইপ করলেই স্বাক্ষর হিসেবে থাকবে, রশিদ/হিসাবেও দেখাবে।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: CalendarDays, title: "নতুন মাস ও মাস লক", tile: "from-sky-500 to-blue-600",
+      items: [
+        {
+          heading: "নতুন মাস শুরু করা",
+          steps: [
+            "মাস শেষ হলে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
+            "প্রত্যেক সক্রিয় বর্ডারের পূর্বের বকেয়া/অগ্রিম নতুন মাসে নিজে থেকে চলে আসবে — হাতে টানতে হবে না।",
+            "মিল রেট আর ওয়াইফাই আগের মাসেরটাই বসবে; নতুন মাসে বদলাতে চাইলে মাসের সেটিংস থেকে বদলে নিন।",
+            "মাঝখানের কোনো মাস হাতে যোগ করতে চাইলে সেটাও করা যাবে।",
+          ],
+        },
+        {
+          heading: "মাস লক করা",
+          steps: [
+            "মাসের হিসাব চূড়ান্ত হলে সেই মাস লক করে দিন — লক করা মাসের হিসাব, আদায় বা সেটিংস আর বদলানো যাবে না।",
+            "ভুল ধরা পড়লে আনলক করে ঠিক করে আবার লক করুন।",
+            "নতুন মাস শুরুর আগে আগের মাস লক করে রাখাই ভালো অভ্যাস।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: Bell, title: "নোটিশ ও অভিযোগ", tile: "from-rose-500 to-red-600",
+      items: [
+        {
+          heading: "নোটিশ দেওয়া",
+          steps: [
+            "“নোটিশ” tab থেকে শিরোনাম আর বিস্তারিত লিখে প্রকাশ করুন।",
+            "প্রকাশ হলেই সব বর্ডার পোর্টালে নোটিশটা দেখতে পাবেন।",
+            "মেয়াদ শেষ হলে নোটিশ মুছে ফেলুন।",
+          ],
+        },
+        {
+          heading: "অভিযোগের জবাব দেওয়া",
+          steps: [
+            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “অভিযোগ” tab-এ আসবে; অপেক্ষমাণ অভিযোগের সংখ্যা tab-এর পাশে badge-এ দেখা যাবে।",
+            "অভিযোগ খুলে অবস্থা বদলান — অপেক্ষমাণ, চলমান বা সমাধান হয়েছে।",
+            "অফিসের মন্তব্য লিখে দিলে বর্ডার পোর্টালে তা দেখতে পাবেন।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: BedDouble, title: "খালি সিট ও পাবলিক তথ্য", tile: "from-teal-500 to-emerald-600",
+      items: [
+        {
+          heading: "খালি সিট auto হিসাব",
+          steps: [
+            "সেটিংসে পুরো বাসার মোট সিট সংখ্যা একবার বসান।",
+            "খালি সিট = মোট সিট − সক্রিয় বর্ডার — বর্ডার যোগ বা চেক-আউট হলেই সংখ্যা নিজে বদলে যাবে, হাতে লিখতে হবে না।",
+            "খালি সিটের সংখ্যা প্রথম পেজে সবাই দেখতে পাবেন; Admin dashboard-এও মোট সিট, সক্রিয় বর্ডার আর খালি সিট একসঙ্গে থাকবে।",
+            "মোট সিট না বসালে সংখ্যা দেখাবে না — শুধু যোগাযোগ করতে বলা হবে। বর্ডার মোট সিটের চেয়ে বেশি হয়ে গেলে dashboard-এ সতর্কতা আসবে, তখন মোট সিট ঠিক করুন।",
+          ],
+        },
+        {
+          heading: "ঠিকানা ও যোগাযোগের তথ্য",
+          steps: [
+            "সেটিংসে বাসার ঠিকানা, ফোন নম্বর আর WhatsApp নম্বর বসান — এগুলো প্রথম পেজে দেখা যাবে।",
+            "যা বসাবেন না, তা দেখাবেও না — ভুল বা বানানো তথ্য বসাবেন না।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: FileText, title: "PDF download ও backup", tile: "from-violet-500 to-purple-600",
+      items: [
+        {
+          heading: "PDF download",
+          steps: [
+            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ, অভিযোগ, পরিবর্তনের খাতা।",
+            "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
+            "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের এই মাসের আদায় আর সর্বশেষ হিসাব থাকবে — বকেয়া লাল, অগ্রিম/পরিশোধিত সবুজ, শেষে মোট সারি।",
+            "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
+          ],
+        },
+        {
+          heading: "Backup রাখা ও ফিরিয়ে আনা",
+          steps: [
+            "সেটিংস থেকে সপ্তাহে বা মাসে একবার, বিশেষ করে মাসের হিসাব শেষ হলে, backup ফাইল download করে নিজের কাছে রাখুন।",
+            "Backup না রাখলেও সবাই হিসাব দেখতে পাবেন — হিসাব online-এই থাকে। Backup শুধু বাড়তি নিরাপত্তা, ভুল করে তথ্য নষ্ট হলে ফিরিয়ে আনার জন্য।",
+            "Backup ফাইলে হিসাবের সব তথ্য থাকে — অন্য কাউকে পাঠাবেন না।",
+            "ফিরিয়ে আনতে সেটিংস থেকে backup ফাইল বেছে দিন। ফিরিয়ে আনলে বর্তমান হিসাবের জায়গায় backup-এর হিসাব বসবে, তাই নিশ্চিত হয়ে তবেই করুন।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: KeyRound, title: "বর্ডার PIN ও পোর্টাল", tile: "from-sky-500 to-blue-600",
+      items: [
+        {
+          heading: "PIN সেট ও বদল",
+          steps: [
+            "সেটিংস থেকে বর্ডার পোর্টালের common PIN বসান — ৪ থেকে ৮ সংখ্যা। সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।",
+            "PIN বসানো না থাকলে পোর্টাল চালু হবে না, বর্ডাররা ঢুকতে পারবেন না।",
+            "PIN বদলালে আগের PIN আর চলবে না — নতুন PIN সব বর্ডারকে জানিয়ে দিন।",
+            "বর্ডারকে তাঁর username আর PIN জানিয়ে দিলেই তিনি পোর্টালে নিজের হিসাব, নোটিশ দেখতে আর অভিযোগ পাঠাতে পারবেন।",
+          ],
+        },
+        {
+          heading: "নিরাপত্তা",
+          steps: [
+            "বারবার ভুল username/PIN দিলে পোর্টালে ঢোকা কিছুক্ষণের জন্য বন্ধ হয়ে যায় — এটা নিরাপত্তার জন্য।",
+            "বর্ডারদের নামের তালিকা পোর্টালে কোথাও দেখা যায় না; প্রত্যেকে শুধু নিজের হিসাবই দেখেন।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: ShieldCheck, title: "Admin যোগ করুন ও ব্যবস্থাপনা", tile: "from-amber-500 to-orange-600",
+      intro: "এই অংশ শুধু Admin-দের জন্য। Moderator-রা এই ব্যবস্থাপনা দেখতে পাবেন না।",
+      items: [
+        {
+          heading: "নতুন Admin/Moderator যোগ করা",
+          steps: [
+            "সেটিংস → অ্যাডমিন ব্যবস্থাপনা → “Admin যোগ করুন” box-এ যান।",
+            "Name, Email, Login Password আর Role (Admin বা Moderator) বসিয়ে “Add” চাপুন। Password কমপক্ষে ৬ অক্ষর, আপনিই বসিয়ে দেবেন।",
+            "তারপর email আর password তাঁকে বুঝিয়ে দিন — তিনি শুধু login করবেন, নিজে account খুলতে হবে না।",
+            "ওই email-এ আগেই account থাকলে password বদলাবে না, শুধু ভূমিকা যোগ হবে — screen-এ তা জানিয়ে দেওয়া হবে।",
+          ],
+        },
+        {
+          heading: "ভূমিকা বদল ও বন্ধ করা",
+          steps: [
+            "অ্যাডমিন ব্যবস্থাপনার তালিকা থেকে কারো Role বদলানো যাবে — Moderator থেকে Admin বা উল্টোটা।",
+            "কাউকে বন্ধ (Deactivate) করলে তিনি আর login করে হিসাব দেখতে পারবেন না; দরকার হলে আবার চালু (Activate) করা যাবে।",
+            "দায়িত্ব হস্তান্তরের সময় নতুন দায়িত্বপ্রাপ্তকে Admin করে email ও password বুঝিয়ে দিন; তিনি চাইলে আগের Admin-কে বন্ধ করে দিতে পারবেন।",
+            "শেষ সক্রিয় Admin-কে বন্ধ বা Moderator করা যাবে না।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: ScrollText, title: "পরিবর্তনের খাতা ও auto save", tile: "from-violet-500 to-purple-600",
+      items: [
+        {
+          heading: "Auto online save",
+          steps: [
+            "যেকোনো তথ্য বসালেই তা auto online save হয়ে যায় — আলাদা করে save চাপতে হয় না। ওপরে “অনলাইনে সংরক্ষিত ✓” দেখালে বুঝবেন save হয়ে গেছে।",
+            "সব Admin/Moderator একই হিসাব দেখেন — একজন বদলালে অন্যরা নিজের phone বা laptop থেকে login করলেই বদলানো হিসাব দেখতে পাবেন।",
+            "দুজন একসঙ্গে একই জিনিস বদলালে সতর্কতা আসবে, যাতে কারো হিসাব মুছে না যায়। Save না হলে লাল বার্তা আসবে — “আবার সংরক্ষণ করুন” চাপুন।",
+          ],
+        },
+        {
+          heading: "পরিবর্তনের খাতা",
+          steps: [
+            "কে কখন কী বদলালেন — বর্ডার যোগ, আদায়, সেটিংস, নিয়োগ — সব “পরিবর্তনের খাতা” tab-এ লেখা থাকে।",
+            "কোনো অঙ্ক নিয়ে প্রশ্ন উঠলে খাতা দেখে বোঝা যাবে কে কখন বদলেছেন।",
+            "খাতার PDF-ও download করা যাবে।",
+          ],
+        },
+        {
+          heading: "নমুনা তথ্য",
+          steps: [
+            "কাজ শেখার জন্য সেটিংস থেকে “নমুনা তথ্য যোগ করুন” চাপলে নমুনা বর্ডার ও হিসাব আসবে — সব category ঘুরে দেখা যাবে।",
+            "বোঝা হয়ে গেলে “নমুনা তথ্য মুছে ফেলুন” চাপলেই শুধু নমুনাগুলো মুছবে, আসল তথ্য অক্ষত থাকবে।",
+            "আসল হিসাব শুরুর আগে নমুনা তথ্য মুছে ফেলুন, যাতে হিসাবে মিশে না যায়।",
+          ],
+        },
+      ],
+    },
+  ];
+  return (
+    <GuideBookView
+      title="Admin গাইডলাইন"
+      subtitle="Admin ও Moderator-দের ব্যবহারবিধি — category অনুযায়ী, ধাপে ধাপে। শুধু login-এর ভিতরেই দেখা যায়।"
+      categories={categories}
+    />
   );
 }
 
