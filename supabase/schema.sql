@@ -198,7 +198,7 @@ $$;
 -- Portal PIN বসানো/বদলানো (Admin ও Moderator দুজনেই, bcrypt hash)
 create or replace function public.set_portal_pin(p_pin text)
 returns void
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = public, extensions
 as $$
 begin
   if not public.is_editor() then
@@ -256,7 +256,7 @@ $$;
 -- বাইরে থেকে সরাসরি চালানো যায় না (execute অধিকার দেওয়া হয়নি)।
 create or replace function public.verify_portal_pin(p_boarder_id text, p_pin text)
 returns boolean
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = public, extensions
 as $$
 declare
   stored_hash text;
