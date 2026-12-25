@@ -20,6 +20,9 @@ export interface SheetCell {
 
 export interface SheetColumn {
   header: string;
+  /** শিরোনামের নিচে ছোট দ্বিতীয় লাইন (যেমন "সর্বশেষ হিসাব"-এর নিচে
+   *  "বকেয়া / অগ্রিম")। থাকলে শিরোনাম সারি একটু লম্বা হবে। */
+  subHeader?: string;
   /** আপেক্ষিক চওড়া — সব column-এর যোগফলের ভাগে জায়গা পাবে। */
   width: number;
   align?: "left" | "center" | "right";
@@ -42,15 +45,17 @@ const A4_SHORT = 595.28;
 const A4_LONG = 841.89;
 const PX_PER_PT = 2.8;
 
-const PAD = 28;
-const HEADER_H = 64;
+const PAD = 30;
+const HEADER_H = 60;
 const COL_HEAD_H = 27;
+const COL_HEAD_SUB_H = 38;
 const FOOTER_H = 24;
 const FONT_SIZE = 13;
 const SUB_SIZE = 10.5;
-const LINE_H = 17;
-const SUB_LINE_H = 14;
-const ROW_PAD_Y = 7;
+const LINE_H = 16.5;
+const SUB_LINE_H = 13.5;
+const ROW_PAD_Y = 6;
+const CELL_PAD_X = 8;
 
 const TONE_COLOR: Record<SheetTone, string> = {
   normal: "#1e293b",
@@ -265,9 +270,9 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
         total || cell.tone === "strong" || cell.tone === "due" || cell.tone === "ok" ? 700 : 600,
         FONT_SIZE,
       );
-      const lines = wrapText(measure, cell.text, colW[i] - 12);
+      const lines = wrapText(measure, cell.text, colW[i] - CELL_PAD_X * 2);
       measure.font = font(500, SUB_SIZE);
-      const subLines = cell.sub ? wrapText(measure, cell.sub, colW[i] - 12) : [];
+      const subLines = cell.sub ? wrapText(measure, cell.sub, colW[i] - CELL_PAD_X * 2) : [];
       height = Math.max(height, lines.length * LINE_H + subLines.length * SUB_LINE_H);
       return { lines, subLines, cell };
     });
@@ -277,7 +282,8 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
   const laidRows = data.rows.map((r) => layoutRow(r));
   const laidTotal = data.totalRow ? layoutRow(data.totalRow, true) : null;
   const allRows = laidTotal ? [...laidRows, laidTotal] : laidRows;
-  const capacity = pageH - HEADER_H - COL_HEAD_H - FOOTER_H;
+  const colHeadH = data.columns.some((c) => c.subHeader) ? COL_HEAD_SUB_H : COL_HEAD_H;
+  const capacity = pageH - HEADER_H - colHeadH - FOOTER_H;
   const pages = data.rows.length === 0 && !laidTotal
     ? [[]]
     : paginateRows(allRows.map((r) => r.height), capacity, !!laidTotal);
@@ -337,21 +343,40 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
     const subLine = data.subtitle ? `${data.title} · ${data.subtitle}` : data.title;
     ctx.fillText(subLine, tileX + tile + 12, HEADER_H / 2 + 19);
 
-    // Column শিরোনাম সারি — প্রতি পেজে আবার।
+    // Column শিরোনাম সারি — প্রতি পেজে আবার। টাকার column-এর
+    // শিরোনামও ডানদিকে, যাতে অঙ্কের সঙ্গে এক লাইনে থাকে।
     let y = HEADER_H;
     ctx.fillStyle = "#0b3b4f";
-    ctx.fillRect(0, y, pageW, COL_HEAD_H);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = font(700, 12.5);
+    ctx.fillRect(0, y, pageW, colHeadH);
     data.columns.forEach((col, i) => {
       const align = col.align || "left";
       ctx.textAlign = align;
-      const x = align === "right" ? colX[i] + colW[i] - 6
+      const x = align === "right" ? colX[i] + colW[i] - CELL_PAD_X
         : align === "center" ? colX[i] + colW[i] / 2
-        : colX[i] + 6;
-      ctx.fillText(col.header, x, y + COL_HEAD_H / 2 + 4.5);
+        : colX[i] + CELL_PAD_X;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = font(700, 12.5);
+      if (col.subHeader) {
+        ctx.fillText(col.header, x, y + 16);
+        ctx.fillStyle = "rgba(204,251,241,0.85)";
+        ctx.font = font(600, 10);
+        ctx.fillText(col.subHeader, x, y + 30);
+      } else {
+        // subHeader-ওয়ালা শিটে বাকি শিরোনাম নিচের লাইনে বসে,
+        // যাতে সব শিরোনামের গোড়া এক সারিতে থাকে।
+        ctx.fillText(col.header, x,
+          y + (colHeadH === COL_HEAD_SUB_H ? 30 : COL_HEAD_H / 2 + 4.5));
+      }
+      if (i > 0) {
+        ctx.strokeStyle = "rgba(255,255,255,0.14)";
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(colX[i], y + 4);
+        ctx.lineTo(colX[i], y + colHeadH - 4);
+        ctx.stroke();
+      }
     });
-    y += COL_HEAD_H;
+    y += colHeadH;
 
     const drawRow = (laid: LaidRow, stripe: boolean) => {
       if (laid.total) {
@@ -367,9 +392,9 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
         const col = data.columns[i];
         const align = col.align || "left";
         ctx.textAlign = align;
-        const x = align === "right" ? colX[i] + colW[i] - 6
+        const x = align === "right" ? colX[i] + colW[i] - CELL_PAD_X
           : align === "center" ? colX[i] + colW[i] / 2
-          : colX[i] + 6;
+          : colX[i] + CELL_PAD_X;
         const tone = laidCell.cell.tone || "normal";
         ctx.fillStyle = TONE_COLOR[laid.total && tone === "normal" ? "strong" : tone];
         ctx.font = font(
@@ -391,11 +416,17 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
           }
         }
       });
+      // সারির নিচের দাগ + column ভাগের হালকা দাগ — চোখে
+      // সারি ধরে এগোনো সহজ হয়, বিশেষ করে বকেয়ার column-এ।
       ctx.strokeStyle = "#e2e8f0";
       ctx.lineWidth = 0.8;
       ctx.beginPath();
       ctx.moveTo(PAD, y + laid.height - 0.4);
       ctx.lineTo(pageW - PAD, y + laid.height - 0.4);
+      for (let i = 1; i < colX.length; i++) {
+        ctx.moveTo(colX[i], y + 3);
+        ctx.lineTo(colX[i], y + laid.height - 3);
+      }
       ctx.stroke();
       y += laid.height;
     };

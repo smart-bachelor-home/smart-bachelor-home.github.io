@@ -888,8 +888,8 @@ export default function Page() {
       title: `মাসিক হিসাব — ${monthLabel(month.year, month.month)}`,
       subtitle: `${bnNum(entries.length)} জন বর্ডার · ${fmtDate(todayISO())}`,
       columns: [
-        { header: "নাম", width: 3 },
-        { header: "ফ্ল্যাট/রুম", width: 1.7 },
+        { header: "নাম", width: 2.7 },
+        { header: "ফ্ল্যাট/রুম", width: 1.5 },
         { header: "ভাড়া", width: 1.6, align: "right" },
         { header: "ওয়াইফাই", width: 1.3, align: "right" },
         { header: "ডাইনিং", width: 1.9, align: "right" },
@@ -1619,9 +1619,9 @@ export default function Page() {
                     title: "পরিবর্তনের খাতা",
                     subtitle: `মোট ${bnNum(state.audit.length)}টি · ${fmtDate(todayISO())}`,
                     columns: [
-                      { header: "সময়", width: 2.2 },
-                      { header: "কে", width: 1.6 },
-                      { header: "কী বদলালেন", width: 5 },
+                      { header: "সময়", width: 2 },
+                      { header: "কে", width: 1.5 },
+                      { header: "কী বদলালেন", width: 5.3 },
                     ],
                     rows: state.audit.map((a) => [
                       { text: fmtDateTime(a.at), tone: "muted" as const },
@@ -1823,32 +1823,92 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
   const vacantSeats = Math.max(0, totalSeats - activeCount);
   const seatsOver = totalSeats > 0 && activeCount > totalSeats;
 
-  /** সব বর্ডারের তালিকার শিট PDF — শুধু প্রয়োজনীয় তথ্য:
-   *  ক্রমিক, নাম (নিচে username), ফ্ল্যাট/রুম, ভাড়া, মোবাইল, অবস্থা। */
+  /** সব বর্ডারের তালিকার শিট PDF — মালিকের সাজ (2026-12-25):
+   *  ক্রমিক, নাম (নিচে username), ফ্ল্যাট/রুম, আদায় (সর্বশেষ মাসে
+   *  কত দিয়েছেন), বকেয়া/অগ্রিম (সর্বশেষ statement), অবস্থা।
+   *  ভাড়া ও মোবাইল column নেই — জায়গা নষ্ট নয়, statement-টাই মূল।
+   *  সর্বশেষ হিসাব = ওই বর্ডারের সবচেয়ে নতুন মাসের entry; আগের
+   *  বকেয়া টানা থাকে বলে ওই entry-র বকেয়াই সর্বশেষ statement। */
   const downloadBoardersPdf = async () => {
     const sorted = [...state.boarders].sort(compareBoarderSerial);
+    const monthOf = (e: BillingEntry) =>
+      state.months.find((m: BillingMonth) => m.id === e.monthId);
+    const latestEntryOf = (boarderId: string): BillingEntry | undefined =>
+      state.entries
+        .filter((e: BillingEntry) => e.boarderId === boarderId && monthOf(e))
+        .sort((a: BillingEntry, b: BillingEntry) => {
+          const ma = monthOf(a)!, mb = monthOf(b)!;
+          return mb.year - ma.year || mb.month - ma.month;
+        })[0];
+    // আদায়: সর্বশেষ মাসে কত দিয়েছেন, নিচে ছোট করে মাসের নাম।
+    const paidCell = (b: Boarder) => {
+      const e = latestEntryOf(b.id);
+      if (!e) return { text: "—", tone: "muted" as const };
+      const m = monthOf(e)!;
+      return { text: money(paidOf(e)), sub: monthLabel(m.year, m.month),
+        tone: "ok" as const };
+    };
+    // বকেয়া/অগ্রিম: সর্বশেষ statement — বকেয়া লাল, অগ্রিম/পরিশোধিত সবুজ।
+    const dueCell = (b: Boarder) => {
+      const e = latestEntryOf(b.id);
+      if (!e) return { text: "—", tone: "muted" as const };
+      const due = dueOf(e);
+      return due > 0
+        ? { text: `বকেয়া ${money(due)}`, tone: "due" as const }
+        : due < 0
+          ? { text: `অগ্রিম ${money(due)}`, tone: "ok" as const }
+          : { text: "পরিশোধিত", tone: "ok" as const };
+    };
+    // মোট সারি: মোট আদায়, আর মোট বকেয়া ও অগ্রিম আলাদা করে।
+    let sumPaid = 0, sumDue = 0, sumAdvance = 0;
+    for (const b of sorted) {
+      const e = latestEntryOf(b.id);
+      if (!e) continue;
+      sumPaid += paidOf(e);
+      const due = dueOf(e);
+      if (due > 0) sumDue += due;
+      else if (due < 0) sumAdvance += -due;
+    }
+    const latestMonth = [...state.months]
+      .sort((a: BillingMonth, b: BillingMonth) => b.year - a.year || b.month - a.month)[0];
     try {
       await downloadSheetPdf(`বর্ডার-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
         title: "বর্ডার তালিকা",
-        subtitle: `মোট ${bnNum(sorted.length)} জন · ${fmtDate(todayISO())}`,
+        subtitle: `মোট ${bnNum(sorted.length)} জন · সক্রিয় ${bnNum(activeCount)} জন` +
+          (latestMonth ? ` · সর্বশেষ হিসাব: ${monthLabel(latestMonth.year, latestMonth.month)}` : "") +
+          ` · ${fmtDate(todayISO())}`,
         columns: [
-          { header: "ক্রমিক", width: 1, align: "center" },
-          { header: "নাম", width: 3.2 },
-          { header: "ফ্ল্যাট/রুম", width: 1.8 },
-          { header: "ভাড়া", width: 1.5, align: "right" },
-          { header: "মোবাইল", width: 2.1 },
-          { header: "অবস্থা", width: 1.8 },
+          { header: "ক্রমিক", width: 0.8, align: "center" },
+          { header: "নাম", width: 3 },
+          { header: "ফ্ল্যাট/রুম", width: 1.7 },
+          { header: "আদায়", subHeader: "এই মাসে দিয়েছেন", width: 1.9, align: "right" },
+          { header: "বকেয়া/অগ্রিম", subHeader: "সর্বশেষ হিসাব", width: 2.2, align: "right" },
+          { header: "অবস্থা", width: 1.6 },
         ],
         rows: sorted.map((b: Boarder, i: number) => [
           { text: bnNum(i + 1), tone: "muted" as const },
           { text: b.name, sub: usernames.get(b.id) || undefined, tone: "strong" as const },
           { text: `ফ্ল্যাট ${b.flatNumber}`, sub: `রুম ${b.roomName}` },
-          { text: money(b.rent) },
-          { text: b.mobile || "—" },
+          paidCell(b),
+          dueCell(b),
           b.status === "active"
             ? { text: "সক্রিয়", tone: "ok" as const }
             : { text: "চলে গেছেন", sub: b.leaveDate ? fmtDate(b.leaveDate) : undefined, tone: "muted" as const },
         ]),
+        totalRow: sorted.length ? [
+          { text: "" },
+          { text: "মোট" },
+          { text: "" },
+          { text: money(sumPaid), tone: "ok" as const },
+          sumDue > 0
+            ? { text: `বকেয়া ${money(sumDue)}`,
+                sub: sumAdvance > 0 ? `অগ্রিম ${money(sumAdvance)}` : undefined,
+                tone: "due" as const }
+            : sumAdvance > 0
+              ? { text: `অগ্রিম ${money(sumAdvance)}`, tone: "ok" as const }
+              : { text: "পরিশোধিত", tone: "ok" as const },
+          { text: "" },
+        ] : undefined,
         emptyText: "এখনো কোনো বর্ডার নেই।",
       });
       showToast("বর্ডার তালিকার PDF ডাউনলোড হয়েছে।");
@@ -2396,10 +2456,10 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
         title: "ফ্ল্যাট/রুম অনুযায়ী বর্ডার",
         subtitle: `মোট ${bnNum(rows.length)} জন · ${fmtDate(todayISO())}`,
         columns: [
-          { header: "ফ্ল্যাট/রুম", width: 2.6 },
-          { header: "নাম", width: 3.4 },
-          { header: "ভাড়া", width: 1.6, align: "right" },
-          { header: "মোবাইল", width: 2.2 },
+          { header: "ফ্ল্যাট/রুম", width: 2.3 },
+          { header: "নাম", width: 3 },
+          { header: "ভাড়া", width: 1.3, align: "right" },
+          { header: "মোবাইল", width: 1.9 },
         ],
         rows,
         emptyText: "এখনো কোনো বর্ডার নেই।",
@@ -3302,9 +3362,9 @@ function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
         title: "নোটিশ",
         subtitle: `মোট ${bnNum(state.notices.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
-          { header: "নোটিশ", width: 6 },
-          { header: "প্রকাশ করেছেন", width: 2 },
-          { header: "তারিখ", width: 2.2 },
+          { header: "নোটিশ", width: 5.6 },
+          { header: "প্রকাশ করেছেন", width: 1.9 },
+          { header: "তারিখ", width: 2 },
         ],
         rows: state.notices.map((n: any) => [
           { text: n.title, sub: n.body || undefined, tone: "strong" as const },
@@ -3383,10 +3443,10 @@ function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
         title: "অভিযোগ ও অনুরোধ",
         subtitle: `মোট ${bnNum(state.tickets.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
-          { header: "নাম", width: 2.6 },
-          { header: "ফ্ল্যাট/রুম", width: 2 },
-          { header: "অভিযোগ", width: 5 },
-          { header: "অবস্থা", width: 1.9 },
+          { header: "নাম", width: 2.4 },
+          { header: "ফ্ল্যাট/রুম", width: 1.8 },
+          { header: "অভিযোগ", width: 5.2 },
+          { header: "অবস্থা", width: 1.6 },
         ],
         rows: state.tickets.map((t: Ticket) => {
           const b = boarderById(t.boarderId);
@@ -4056,7 +4116,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
         "খালি সিট: সেটিংসে পুরো বাসার মোট সিট সংখ্যা একবার বসান — খালি সিট (মোট − সক্রিয় বর্ডার) auto হিসাব হয়ে পাবলিক পেজে দেখাবে।",
         "নোটিশ: নোটিশ ট্যাব থেকে ঘোষণা দিন — বর্ডাররা পোর্টালে দেখবেন।",
         "অভিযোগ: অভিযোগ ট্যাবে বর্ডারদের পাঠানো অভিযোগ দেখে অবস্থা বদলান।",
-        "PDF download: প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, অভিযোগ সব সাজানো PDF হয়ে নামবে, তথ্য বেশি হলে একাধিক পেজ হবে, ফোনেও খুলবে, print-ও করা যাবে। মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে।",
+        "PDF download: প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, অভিযোগ সব সাজানো PDF হয়ে নামবে, তথ্য বেশি হলে একাধিক পেজ হবে, ফোনেও খুলবে, print-ও করা যাবে। বর্ডার তালিকার PDF-এ প্রতি বর্ডারের এই মাসের আদায় আর সর্বশেষ হিসাব থাকবে — বকেয়া থাকলে লাল, অগ্রিম/পরিশোধিত হলে সবুজ। মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে।",
         "ব্যাকআপ: সেটিংস থেকে সপ্তাহে বা মাসে একবার ব্যাকআপ ফাইল রাখুন।",
       ],
     },
