@@ -18,6 +18,13 @@ export interface SheetCell {
   tone?: SheetTone;
   /** sub লাইনের আলাদা রঙ (যেমন মোট সারিতে লাল বকেয়ার নিচে সবুজ অগ্রিম)। */
   subTone?: SheetTone;
+  /** সারির প্রথম cell-এ থাকলে পুরো সারিটা section শিরোনাম
+   *  (যেমন "বিদায়ী বর্ডার") — text বাঁয়ে, sub ডানে ছোট করে। */
+  section?: boolean;
+  /** সারির প্রথম cell-এ থাকলে সারিটা মোট সারির সাজে আঁকা হবে
+   *  (মাঝখানে মোট সারি বসাতে, যেমন সক্রিয়দের মোটের পর
+   *  বিদায়ী বর্ডার section)। */
+  total?: boolean;
 }
 
 export interface SheetColumn {
@@ -121,6 +128,7 @@ function wrapText(
  *  পড়লে আগের সারিটাও সঙ্গে টেনে আনা হয়, যাতে মোট সারি একা না থাকে। */
 export function paginateRows(
   rowHeights: number[], capacity: number, hasTotal: boolean,
+  sectionRows: boolean[] = [],
 ): number[][] {
   const pages: number[][] = [];
   let page: number[] = [];
@@ -134,6 +142,14 @@ export function paginateRows(
     page.push(i);
     used += h;
   });
+  // Section শিরোনাম পেজের শেষ সারি হয়ে একা পড়ে থাকলে
+  // পরের পেজের শুরুতে সরিয়ে নেওয়া হয়।
+  for (let p = 0; p < pages.length - 1; p++) {
+    const pageRows = pages[p];
+    if (pageRows.length > 1 && sectionRows[pageRows[pageRows.length - 1]]) {
+      pages[p + 1].unshift(pageRows.pop() as number);
+    }
+  }
   if (page.length || pages.length === 0) pages.push(page);
   if (hasTotal && pages.length > 1) {
     const last = pages[pages.length - 1];
@@ -234,7 +250,7 @@ export function buildPdf(pages: PdfPageImage[], title: string): Uint8Array {
 }
 
 interface LaidCell { lines: string[]; subLines: string[]; cell: SheetCell }
-interface LaidRow { cells: LaidCell[]; height: number; total?: boolean }
+interface LaidRow { cells: LaidCell[]; height: number; total?: boolean; section?: boolean }
 
 export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
   try {
@@ -265,6 +281,13 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
   if (!measure) throw new Error("canvas-unavailable");
 
   const layoutRow = (row: SheetCell[], total = false): LaidRow => {
+    if (row[0]?.section) {
+      return {
+        cells: [{ lines: [row[0].text], subLines: row[0].sub ? [row[0].sub] : [], cell: row[0] }],
+        height: 30, section: true,
+      };
+    }
+    total = total || !!row[0]?.total;
     let height = LINE_H;
     const cells = data.columns.map((col, i) => {
       const cell = row[i] || { text: "" };
@@ -288,7 +311,8 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
   const capacity = pageH - HEADER_H - colHeadH - FOOTER_H;
   const pages = data.rows.length === 0 && !laidTotal
     ? [[]]
-    : paginateRows(allRows.map((r) => r.height), capacity, !!laidTotal);
+    : paginateRows(allRows.map((r) => r.height), capacity, !!laidTotal,
+        allRows.map((r) => !!r.section));
   const pageCount = pages.length;
 
   const drawPage = (rowIndexes: number[], pageIndex: number): HTMLCanvasElement => {
@@ -381,6 +405,24 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
     y += colHeadH;
 
     const drawRow = (laid: LaidRow, stripe: boolean) => {
+      if (laid.section) {
+        // Section শিরোনাম: পুরো চওড়া গাঢ় ব্যান্ড, বাঁয়ে নাম,
+        // ডানে ছোট করে সংখ্যা/বিবরণ।
+        ctx.fillStyle = "#334155";
+        ctx.fillRect(0, y, pageW, laid.height);
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = font(700, 14);
+        ctx.fillText(laid.cells[0].lines[0] || "", PAD, y + laid.height / 2 + 5);
+        if (laid.cells[0].subLines[0]) {
+          ctx.textAlign = "right";
+          ctx.fillStyle = "rgba(226,232,240,0.9)";
+          ctx.font = font(600, 11.5);
+          ctx.fillText(laid.cells[0].subLines[0], pageW - PAD, y + laid.height / 2 + 4);
+        }
+        y += laid.height;
+        return;
+      }
       if (laid.total) {
         ctx.fillStyle = "#e6f3f5";
         ctx.fillRect(0, y, pageW, laid.height);

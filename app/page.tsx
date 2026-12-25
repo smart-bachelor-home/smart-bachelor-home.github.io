@@ -2341,7 +2341,6 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     state.entries.some((e: BillingEntry) => e.monthId === month.id);
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
-  const [showLeft, setShowLeft] = useState(false);
   const hasData = state.boarders.length > 0 || state.payments.length > 0;
   const backupStale = hasData && (!lastBackupAt ||
     Date.now() - new Date(lastBackupAt).getTime() > 7 * 24 * 3600 * 1000);
@@ -2358,17 +2357,34 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
 
   const usernames = boarderUsernames(state.boarders);
   const q = search.trim().toLowerCase();
-  const all = state.boarders
-    .filter((b: Boarder) => showLeft || b.status === "active")
-    .sort(compareBoarderSerial);
-  const list = all.filter((b: Boarder) => {
+  // মূল তালিকায় শুধু সক্রিয় বর্ডার; চেক-আউট করা বর্ডাররা নিচে
+  // আলাদা "বিদায়ী বর্ডার" section-এ নিজস্ব ক্রমিক নিয়ে থাকবেন
+  // (মালিকের নির্দেশ 2026-12-25)। খোঁজা দুই section-এই চলবে।
+  const monthById = new Map<string, BillingMonth>(
+    state.months.map((m: BillingMonth) => [m.id, m]));
+  /** বর্ডারের সবচেয়ে নতুন মাসের entry — বিদায়ী বর্ডারের
+   *  সর্বশেষ বকেয়া/অগ্রিম দেখাতে। */
+  const latestEntryOf = (boarderId: string): BillingEntry | undefined =>
+    state.entries
+      .filter((e: BillingEntry) => e.boarderId === boarderId && monthById.has(e.monthId))
+      .sort((a: BillingEntry, b: BillingEntry) =>
+        monthOrderOf(monthById.get(b.monthId)!) - monthOrderOf(monthById.get(a.monthId)!))[0];
+  const matchesSearch = (b: Boarder) => !q ||
+    b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q) ||
+    normalizeUsername(usernames.get(b.id) || "").includes(normalizeUsername(search)) ||
+    b.mobile.includes(q) || b.flatNumber.includes(q) || b.roomName.toLowerCase() === q;
+  const sortedBoarders = [...state.boarders].sort(compareBoarderSerial);
+  const activeList = sortedBoarders.filter((b: Boarder) => {
+    if (b.status !== "active" || !matchesSearch(b)) return false;
     const e = entryOf(b.id);
-    if (dueOnly && (!e || dueOf(e) <= 0)) return false;
-    if (!q) return true;
-    return b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q) ||
-      normalizeUsername(usernames.get(b.id) || "").includes(normalizeUsername(search)) ||
-      b.mobile.includes(q) || b.flatNumber.includes(q) || b.roomName.toLowerCase() === q;
+    return !dueOnly || (!!e && dueOf(e) > 0);
   });
+  const leftList = sortedBoarders.filter((b: Boarder) => {
+    if (b.status !== "left" || !matchesSearch(b)) return false;
+    const e = latestEntryOf(b.id);
+    return !dueOnly || (!!e && dueOf(e) > 0);
+  });
+  const leftCount = state.boarders.filter((b: Boarder) => b.status === "left").length;
   const activeCount = state.boarders.filter((b: Boarder) => b.status === "active").length;
   const totalDue = month && selHasEntries
     ? state.entries.filter((e: BillingEntry) => e.monthId === month.id)
@@ -2403,7 +2419,8 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
    *  পরিশোধিত হলে "পরিশোধিত" লেখা (মালিকের নির্দেশ 2026-12-25)।
    *  মাস সিলেক্টরে যে মাস বাছা আছে, PDF-ও সেই মাসেরই হবে। */
   const downloadBoardersPdf = async () => {
-    const sorted = [...state.boarders].sort(compareBoarderSerial);
+    const sorted = sortedBoarders.filter((b: Boarder) => b.status === "active");
+    const leftSorted = sortedBoarders.filter((b: Boarder) => b.status === "left");
     const selEntryOf = (boarderId: string): BillingEntry | undefined =>
       month ? state.entries.find(
         (e: BillingEntry) => e.monthId === month.id && e.boarderId === boarderId
@@ -2416,8 +2433,9 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         tone: "ok" as const };
     };
     // বকেয়া/অগ্রিম: ওই মাসের statement — বকেয়া লাল, অগ্রিম/পরিশোধিত সবুজ।
-    const dueCell = (b: Boarder) => {
-      const e = selEntryOf(b.id);
+    // বিদায়ী বর্ডারের ক্ষেত্রে সর্বশেষ মাসের statement।
+    const dueCell = (b: Boarder, latest = false) => {
+      const e = latest ? latestEntryOf(b.id) : selEntryOf(b.id);
       if (!e) return { text: "—", tone: "muted" as const };
       const due = dueOf(e);
       return due > 0
@@ -2440,7 +2458,8 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
       await downloadSheetPdf(
         `বর্ডার-তালিকা-${selMonthKey}.pdf`, {
         title: "বর্ডার তালিকা",
-        subtitle: `মোট ${bnNum(selHasEntries ? sorted.length : 0)} জন · সক্রিয় ${bnNum(kpiActiveCount)} জন` +
+        subtitle: `সক্রিয় ${bnNum(kpiActiveCount)} জন` +
+          (leftSorted.length ? ` · বিদায়ী ${bnNum(leftSorted.length)} জন` : "") +
           ` · হিসাব: ${selMonthLabel}` +
           (selHasEntries ? "" : ` · ${selMonthLabel}-এর কোনো হিসাব নেই`) +
           ` · ${fmtDate(todayISO())}`,
@@ -2451,36 +2470,165 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
           { header: "আদায়", subHeader: `${selMonthLabel}-এ দিয়েছেন`, width: 1.9, align: "right" },
           { header: "বকেয়া · অগ্রিম", subHeader: "লাল বকেয়া · সবুজ অগ্রিম", width: 2.2, align: "right" },
         ],
-        rows: sorted.map((b: Boarder, i: number) => [
-          { text: bnNum(i + 1), tone: "muted" as const },
-          { text: b.name, sub: usernames.get(b.id) || undefined, tone: "strong" as const },
-          { text: `ফ্ল্যাট ${b.flatNumber}`, sub: `রুম ${b.roomName}` },
-          paidCell(b),
-          dueCell(b),
-        ]),
-        // মোট সারি: ক্রমিকের নিচে "মোট", তারপর মোট বর্ডার কয়জন,
-        // মোট আদায়, আর লাল অঙ্কে মোট বকেয়া (নিচে সবুজে মোট অগ্রিম)।
-        totalRow: sorted.length ? [
-          { text: "মোট" },
-          { text: `মোট বর্ডার: ${bnNum(selHasEntries ? sorted.length : 0)} জন`,
-            sub: `সক্রিয় ${bnNum(kpiActiveCount)} জন` },
-          { text: "" },
-          { text: money(sumPaid), tone: "ok" as const },
-          !selHasEntries
-            ? { text: money(0), tone: "muted" as const }
-            : sumDue > 0
-            ? { text: money(sumDue),
-                sub: sumAdvance > 0 ? money(sumAdvance) : undefined,
-                tone: "due" as const, subTone: "ok" as const }
-            : sumAdvance > 0
-              ? { text: money(sumAdvance), tone: "ok" as const }
-              : { text: "পরিশোধিত", tone: "ok" as const },
-        ] : undefined,
+        // মূল তালিকা সক্রিয়দের, তারপর তাঁদের মোট সারি, শেষে
+        // আলাদা শিরোনামে "বিদায়ী বর্ডার" section নিজস্ব ক্রমিকসহ
+        // (মালিকের নির্দেশ 2026-12-25)। মোট সারি সক্রিয়দেরই।
+        rows: [
+          ...sorted.map((b: Boarder, i: number) => [
+            { text: bnNum(i + 1), tone: "muted" as const },
+            { text: b.name, sub: usernames.get(b.id) || undefined, tone: "strong" as const },
+            { text: `ফ্ল্যাট ${b.flatNumber}`, sub: `রুম ${b.roomName}` },
+            paidCell(b),
+            dueCell(b),
+          ]),
+          ...(sorted.length ? [[
+            // মোট সারি: ক্রমিকের নিচে "মোট", তারপর মোট বর্ডার কয়জন,
+            // মোট আদায়, আর লাল অঙ্কে মোট বকেয়া (নিচে সবুজে মোট অগ্রিম)।
+            { text: "মোট", total: true },
+            { text: `মোট বর্ডার: ${bnNum(selHasEntries ? sorted.length : 0)} জন`,
+              sub: `সক্রিয় ${bnNum(kpiActiveCount)} জন` },
+            { text: "" },
+            { text: money(sumPaid), tone: "ok" as const },
+            !selHasEntries
+              ? { text: money(0), tone: "muted" as const }
+              : sumDue > 0
+              ? { text: money(sumDue),
+                  sub: sumAdvance > 0 ? money(sumAdvance) : undefined,
+                  tone: "due" as const, subTone: "ok" as const }
+              : sumAdvance > 0
+                ? { text: money(sumAdvance), tone: "ok" as const }
+                : { text: "পরিশোধিত", tone: "ok" as const },
+          ]] : []),
+          ...(leftSorted.length ? [
+            [{ text: "বিদায়ী বর্ডার", sub: `${bnNum(leftSorted.length)} জন`, section: true }],
+            ...leftSorted.map((b: Boarder, i: number) => [
+              { text: bnNum(i + 1), tone: "muted" as const },
+              { text: b.name, sub: usernames.get(b.id) || undefined, tone: "strong" as const },
+              { text: `ফ্ল্যাট ${b.flatNumber}`, sub: `রুম ${b.roomName}` },
+              b.leaveDate
+                ? { text: fmtDate(b.leaveDate), sub: "চলে গেছেন", tone: "muted" as const }
+                : { text: "—", tone: "muted" as const },
+              dueCell(b, true),
+            ]),
+          ] : []),
+        ],
         emptyText: "এখনো কোনো বর্ডার নেই।",
       });
       showToast("বর্ডার তালিকার PDF ডাউনলোড হয়েছে।");
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
+
+  /** এক বর্ডারের mobile কার্ড — সক্রিয় ও বিদায়ী দুই section-এই একই সাজ;
+   *  বিদায়ীদের ক্ষেত্রে হিসাবের ঘরে সর্বশেষ মাসের statement আর
+   *  চলে যাওয়ার তারিখ দেখায়। */
+  const boarderCard = (b: Boarder, i: number, left = false) => {
+    const e = left ? latestEntryOf(b.id) : entryOf(b.id);
+    const eMonth = e ? monthById.get(e.monthId) : undefined;
+    return (
+      <button key={b.id} onClick={() => onOpenBoarder(b)}
+        className={`card-lift w-full rounded-3xl border border-white/70 bg-white/95 p-4 text-left shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] transition active:scale-[0.99] ${left ? "opacity-80" : ""}`}>
+        <div className="flex items-start gap-3">
+          <span className="relative shrink-0">
+            <Avatar name={b.name} />
+            <span className={`absolute -bottom-1.5 -right-1.5 flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[12px] font-bold text-white ring-2 ring-white ${left ? "bg-slate-500" : "bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b]"}`}>
+              {bnNum(i + 1)}
+            </span>
+          </span>
+          <span className="min-w-0 flex-1">
+            <b className="text-[17px] text-slate-900">{b.name}</b>
+            <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
+            {left && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">বিদায়ী</span>}
+            <span className="mt-1.5 flex flex-wrap gap-1.5">
+              <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[13px] font-bold text-white">ফ্ল্যাট {b.flatNumber}</span>
+              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-bold text-amber-900 ring-1 ring-amber-200">রুম {b.roomName}</span>
+              {floorOf(b.flatNumber) > 0 && (
+                <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[13px] font-bold text-sky-800 ring-1 ring-sky-100">{floorLabel(floorOf(b.flatNumber))}</span>
+              )}
+            </span>
+            {b.mobile && <span className="mt-1 block text-sm font-medium text-slate-500">{b.mobile}</span>}
+            <span className="mt-0.5 block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
+            {left && b.leaveDate && (
+              <span className="mt-0.5 block text-[13px] font-semibold text-slate-500">চলে গেছেন: {fmtDate(b.leaveDate)}</span>
+            )}
+          </span>
+          {dueBadge(e)}
+        </div>
+        <span className="mt-3 grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-50 px-2 py-2.5 text-center">
+          {[
+            ["ভাড়া", money(e ? e.runningRent : b.rent)],
+            ["বকেয়া", e ? money(Math.max(0, dueOf(e))) : "—", e && dueOf(e) < 0 ? `অগ্রিম ${money(dueOf(e))}` : ""],
+            ["ডাইনিং", e ? money(diningOf(e)) : "—", e ? diningBreakdown(e, eMonth?.mealRate || 0) : ""],
+            ["আদায়", e ? money(paidOf(e)) : "—"],
+          ].map(([k, v, sub]) => (
+            <span key={k} className="min-w-0">
+              <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-400">{k}</span>
+              <span className="block truncate text-[13px] font-bold text-slate-800">{v}</span>
+              {sub ? <span className="block truncate text-[10px] font-semibold text-slate-500">{sub}</span> : null}
+            </span>
+          ))}
+        </span>
+      </button>
+    );
+  };
+
+  /** Desktop serial table — সক্রিয় ও বিদায়ী section-এ একই সাজ,
+   *  ক্রমিক প্রত্যেক section-এ ১ থেকে। */
+  const boarderTable = (rows: Boarder[], left = false) => (
+    <div className={`hidden md:block ${tableWrapCls}`}>
+      <table className="w-full min-w-[980px] border-collapse text-[15px]">
+        <thead>
+          <tr className={theadCls}>
+            {["ক্রমিক নং", "নাম", "ফ্ল্যাট নম্বর", "রুম", "রানিং মাস (ভাড়া)", "ওয়াইফাই বিল", "ডাইনিং চার্জ", "আদায়", left ? "সর্বশেষ বকেয়া" : "বর্তমান বকেয়া"].map((h) => (
+              <th key={h} className="whitespace-nowrap px-3.5 py-3.5 font-bold">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((b: Boarder, i: number) => {
+            const e = left ? latestEntryOf(b.id) : entryOf(b.id);
+            const eMonth = e ? monthById.get(e.monthId) : undefined;
+            return (
+              <tr key={b.id} onClick={() => onOpenBoarder(b)}
+                className={`cursor-pointer border-t border-slate-100 align-middle transition hover:bg-teal-50/70 ${i % 2 === 1 ? "bg-slate-50/60" : ""} ${left ? "opacity-80" : ""}`}>
+                <td className="px-3.5 py-3">
+                  <span className={`flex h-9 w-9 items-center justify-center rounded-full font-bold text-white shadow-md ${left ? "bg-slate-500 shadow-slate-500/20" : "bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b] shadow-teal-900/20"}`}>
+                    {bnNum(i + 1)}
+                  </span>
+                </td>
+                <td className="px-3.5 py-3">
+                  <span className="flex items-center gap-3">
+                    <Avatar name={b.name} size="sm" />
+                    <span className="min-w-0">
+                      <b className="text-slate-900">{b.name}</b>
+                      <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
+                      {left && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">বিদায়ী</span>}
+                      {b.mobile && <span className="block text-sm font-medium text-slate-500">{b.mobile}</span>}
+                      <span className="block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
+                      {left && b.leaveDate && (
+                        <span className="block text-[13px] font-semibold text-slate-500">চলে গেছেন: {fmtDate(b.leaveDate)}</span>
+                      )}
+                    </span>
+                  </span>
+                </td>
+                <td className="px-3.5 py-3">
+                  <span className="rounded-lg bg-teal-700 px-2.5 py-1 font-bold text-white">{b.flatNumber}</span>
+                  {floorOf(b.flatNumber) > 0 && <span className="block pt-1 text-xs font-semibold text-slate-500">{floorLabel(floorOf(b.flatNumber))}</span>}
+                </td>
+                <td className="px-3.5 py-3">
+                  <span className="rounded-lg bg-amber-100 px-2.5 py-1 font-bold text-amber-900 ring-1 ring-amber-200">{b.roomName}</span>
+                </td>
+                <td className="px-3 py-3">{money(e ? e.runningRent : b.rent)}</td>
+                <td className="px-3 py-3">{e ? money(e.wifiBill) : "—"}</td>
+                <td className="px-3 py-3">{e ? <>{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, eMonth?.mealRate || 0)}</span></> : "—"}</td>
+                <td className="px-3 py-3">{e ? money(paidOf(e)) : "—"}</td>
+                <td className="px-3 py-3">{dueBadge(e)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 
   const dueBadge = (e?: BillingEntry) => {
     if (!e) return <span className="text-slate-400">—</span>;
@@ -2637,7 +2785,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         );
       })()}
 
-      {all.length > 0 && (
+      {state.boarders.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-3xl border border-white/70 bg-white/95 p-3.5 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]">
           <div className="relative min-w-[220px] flex-1">
             <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -2650,129 +2798,69 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                       : "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-red-300 hover:text-red-700"}`}>
             <AlertTriangle size={16} /> শুধু বকেয়া
           </button>
-          <button className={btnGhost} onClick={() => setShowLeft(!showLeft)}>
-            {showLeft ? "শুধু বর্তমান বর্ডার" : "চলে যাওয়া বর্ডারও দেখান"}
-          </button>
-          <span className="rounded-full bg-teal-50 px-3 py-1.5 text-sm font-bold text-teal-900">{bnNum(list.length)} জন দেখাচ্ছে</span>
+          <span className="rounded-full bg-teal-50 px-3 py-1.5 text-sm font-bold text-teal-900">
+            সক্রিয় {bnNum(activeList.length)} জন{leftCount > 0 && ` · বিদায়ী ${bnNum(leftList.length)} জন`}
+          </span>
         </div>
       )}
 
-      {all.length === 0 ? (
+      {state.boarders.length === 0 ? (
         <EmptyState icon={Users} title="এখনো কোনো বর্ডার যোগ করা হয়নি"
           text="“বর্ডার যোগ করুন” চাপলেই শুরু।">
           <button className={`${btnAccent} mt-6 min-h-[52px] px-7 text-[16px]`} onClick={onAddBoarder}>
             <Plus size={19} /> বর্ডার যোগ করুন
           </button>
         </EmptyState>
-      ) : list.length === 0 ? (
+      ) : activeList.length === 0 && leftList.length === 0 ? (
         <EmptyState icon={Search} title="খোঁজার সঙ্গে মিলে এমন কেউ নেই"
           text="নাম, মোবাইল বা ফ্ল্যাট নম্বর বদলে আবার খুঁজে দেখুন।" />
       ) : (
         <>
-          {/* Mobile: one card per boarder, বকেয়া সবসময় চোখে পড়ে */}
-          <div className="space-y-3 md:hidden">
-            {list.map((b: Boarder, i: number) => {
-              const e = entryOf(b.id);
-              return (
-                <button key={b.id} onClick={() => onOpenBoarder(b)}
-                  className="card-lift w-full rounded-3xl border border-white/70 bg-white/95 p-4 text-left shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] transition active:scale-[0.99]">
-                  <div className="flex items-start gap-3">
-                    <span className="relative shrink-0">
-                      <Avatar name={b.name} />
-                      <span className="absolute -bottom-1.5 -right-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b] px-1 text-[12px] font-bold text-white ring-2 ring-white">
-                        {bnNum(i + 1)}
-                      </span>
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <b className="text-[17px] text-slate-900">{b.name}</b>
-                      <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
-                      {b.status === "left" && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">চলে গেছেন</span>}
-                      <span className="mt-1.5 flex flex-wrap gap-1.5">
-                        <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[13px] font-bold text-white">ফ্ল্যাট {b.flatNumber}</span>
-                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-bold text-amber-900 ring-1 ring-amber-200">রুম {b.roomName}</span>
-                        {floorOf(b.flatNumber) > 0 && (
-                          <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[13px] font-bold text-sky-800 ring-1 ring-sky-100">{floorLabel(floorOf(b.flatNumber))}</span>
-                        )}
-                      </span>
-                      {b.mobile && <span className="mt-1 block text-sm font-medium text-slate-500">{b.mobile}</span>}
-                      <span className="mt-0.5 block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
-                    </span>
-                    {dueBadge(e)}
-                  </div>
-                  <span className="mt-3 grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-50 px-2 py-2.5 text-center">
-                    {[
-                      ["ভাড়া", money(e ? e.runningRent : b.rent)],
-                      ["বকেয়া", e ? money(Math.max(0, dueOf(e))) : "—", e && dueOf(e) < 0 ? `অগ্রিম ${money(dueOf(e))}` : ""],
-                      ["ডাইনিং", e ? money(diningOf(e)) : "—", e ? diningBreakdown(e, month?.mealRate || 0) : ""],
-                      ["আদায়", e ? money(paidOf(e)) : "—"],
-                    ].map(([k, v, sub]) => (
-                      <span key={k} className="min-w-0">
-                        <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-400">{k}</span>
-                        <span className="block truncate text-[13px] font-bold text-slate-800">{v}</span>
-                        {sub ? <span className="block truncate text-[10px] font-semibold text-slate-500">{sub}</span> : null}
-                      </span>
-                    ))}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {/* মূল তালিকা: শুধু সক্রিয় বর্ডার, ক্রমিক ১ থেকে */}
+          {activeList.length > 0 ? (
+            <>
+              <div className="space-y-3 md:hidden">
+                {activeList.map((b: Boarder, i: number) => boarderCard(b, i))}
+              </div>
+              {boarderTable(activeList)}
+            </>
+          ) : (
+            <p className="rounded-3xl border border-slate-200 bg-white/80 p-4 font-medium text-slate-600">
+              {q || dueOnly ? "খোঁজার সঙ্গে মিলে এমন সক্রিয় বর্ডার নেই।" : "এখন কোনো সক্রিয় বর্ডার নেই।"}
+            </p>
+          )}
 
-          {/* Desktop: serial table */}
-          <div className={`hidden md:block ${tableWrapCls}`}>
-            <table className="w-full min-w-[980px] border-collapse text-[15px]">
-              <thead>
-                <tr className={theadCls}>
-                  {["ক্রমিক নং", "নাম", "ফ্ল্যাট নম্বর", "রুম", "রানিং মাস (ভাড়া)", "ওয়াইফাই বিল", "ডাইনিং চার্জ", "আদায়", "বর্তমান বকেয়া"].map((h) => (
-                    <th key={h} className="whitespace-nowrap px-3.5 py-3.5 font-bold">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((b: Boarder, i: number) => {
-                  const e = entryOf(b.id);
-                  return (
-                    <tr key={b.id} onClick={() => onOpenBoarder(b)}
-                      className={`cursor-pointer border-t border-slate-100 align-middle transition hover:bg-teal-50/70 ${i % 2 === 1 ? "bg-slate-50/60" : ""}`}>
-                      <td className="px-3.5 py-3">
-                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b] font-bold text-white shadow-md shadow-teal-900/20">
-                          {bnNum(i + 1)}
-                        </span>
-                      </td>
-                      <td className="px-3.5 py-3">
-                        <span className="flex items-center gap-3">
-                          <Avatar name={b.name} size="sm" />
-                          <span className="min-w-0">
-                            <b className="text-slate-900">{b.name}</b>
-                            <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
-                            {b.status === "left" && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">চলে গেছেন</span>}
-                            {b.mobile && <span className="block text-sm font-medium text-slate-500">{b.mobile}</span>}
-                            <span className="block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
-                          </span>
-                        </span>
-                      </td>
-                      <td className="px-3.5 py-3">
-                        <span className="rounded-lg bg-teal-700 px-2.5 py-1 font-bold text-white">{b.flatNumber}</span>
-                        {floorOf(b.flatNumber) > 0 && <span className="block pt-1 text-xs font-semibold text-slate-500">{floorLabel(floorOf(b.flatNumber))}</span>}
-                      </td>
-                      <td className="px-3.5 py-3">
-                        <span className="rounded-lg bg-amber-100 px-2.5 py-1 font-bold text-amber-900 ring-1 ring-amber-200">{b.roomName}</span>
-                      </td>
-                      <td className="px-3 py-3">{money(e ? e.runningRent : b.rent)}</td>
-                      <td className="px-3 py-3">{e ? money(e.wifiBill) : "—"}</td>
-                      <td className="px-3 py-3">{e ? <>{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, month?.mealRate || 0)}</span></> : "—"}</td>
-                      <td className="px-3 py-3">{e ? money(paidOf(e)) : "—"}</td>
-                      <td className="px-3 py-3">{dueBadge(e)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {/* বিদায়ী বর্ডার: আলাদা section, নিজস্ব ক্রমিক ১ থেকে */}
+          {leftCount > 0 && (
+            <section className="space-y-3 pt-2">
+              <h2 className="flex items-center gap-2.5">
+                <span className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-slate-600 to-slate-500 px-4 py-2 text-lg font-bold text-white shadow-lg shadow-slate-500/25">
+                  <Users size={18} className="text-slate-200" />
+                  বিদায়ী বর্ডার
+                </span>
+                <span className="rounded-full bg-white px-3 py-1.5 text-sm font-bold text-slate-600 shadow-sm ring-1 ring-slate-900/[0.05]">
+                  {bnNum(leftList.length)} জন
+                </span>
+                <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-slate-400/50 to-transparent" />
+              </h2>
+              {leftList.length > 0 ? (
+                <>
+                  <div className="space-y-3 md:hidden">
+                    {leftList.map((b: Boarder, i: number) => boarderCard(b, i, true))}
+                  </div>
+                  {boarderTable(leftList, true)}
+                </>
+              ) : (
+                <p className="rounded-3xl border border-slate-200 bg-white/80 p-4 font-medium text-slate-600">
+                  খোঁজার সঙ্গে মিলে এমন বিদায়ী বর্ডার নেই।
+                </p>
+              )}
+            </section>
+          )}
         </>
       )}
       <p className="text-sm text-slate-500">
-        হিসাবের ঘরগুলো {selMonthLabel}-এর।
+        হিসাবের ঘরগুলো {selMonthLabel}-এর; বিদায়ী বর্ডারদের ঘরে তাঁদের সর্বশেষ মাসের হিসাব।
         বর্ডারে চাপ দিলে তাঁর সব মাসের সম্পূর্ণ হিসাব ও আদায়ের ইতিহাস খুলবে।
       </p>
     </div>
@@ -3035,6 +3123,18 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
     month ? state.entries.find(
       (e: BillingEntry) => e.monthId === month.id && e.boarderId === boarderId
     ) : undefined;
+  // বিদায়ী বর্ডাররা ফ্ল্যাট/রুমের সাজে থাকেন না — নিচে আলাদা
+  // "বিদায়ী বর্ডার" section-এ নিজস্ব ক্রমিকসহ (মালিকের নির্দেশ)।
+  const leftBoarders = [...state.boarders]
+    .filter((b: Boarder) => b.status === "left")
+    .sort(compareBoarderSerial);
+  const flatMonthById = new Map<string, BillingMonth>(
+    state.months.map((m: BillingMonth) => [m.id, m]));
+  const latestEntryOf = (boarderId: string): BillingEntry | undefined =>
+    state.entries
+      .filter((e: BillingEntry) => e.boarderId === boarderId && flatMonthById.has(e.monthId))
+      .sort((a: BillingEntry, b: BillingEntry) =>
+        monthOrderOf(flatMonthById.get(b.monthId)!) - monthOrderOf(flatMonthById.get(a.monthId)!))[0];
   /** তলা → ফ্ল্যাট → রুম → বর্ডার তালিকার শিট PDF:
    *  ফ্ল্যাট/রুম, নাম, বেছে নেওয়া মাসের আদায় ও বকেয়া/অগ্রিম, মোবাইল। */
   const downloadFlatsPdf = async () => {
@@ -3060,11 +3160,30 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
         }
       }
     }
+    if (leftBoarders.length) {
+      rows.push([{ text: "বিদায়ী বর্ডার", sub: `${bnNum(leftBoarders.length)} জন`, section: true }]);
+      leftBoarders.forEach((b: Boarder, i: number) => {
+        const e = latestEntryOf(b.id);
+        const due = e ? dueOf(e) : null;
+        rows.push([
+          { text: `ফ্ল্যাট ${b.flatNumber} · রুম ${b.roomName}`,
+            sub: b.leaveDate ? `চলে গেছেন: ${fmtDate(b.leaveDate)}` : undefined },
+          { text: `${bnNum(i + 1)}. ${b.name}`, tone: "strong" },
+          e ? { text: money(paidOf(e)), tone: "ok" } : { text: "—", tone: "muted" },
+          due === null ? { text: "—", tone: "muted" }
+            : due > 0 ? { text: money(due), tone: "due" }
+            : due < 0 ? { text: money(due), tone: "ok" }
+            : { text: "পরিশোধিত", tone: "ok" },
+          { text: b.mobile || "—" },
+        ]);
+      });
+    }
     try {
       await downloadSheetPdf(
         `ফ্ল্যাট-রুম-তালিকা-${selMonthKey}.pdf`, {
         title: "ফ্ল্যাট/রুম অনুযায়ী বর্ডার",
-        subtitle: `মোট ${bnNum(selHasEntries ? rows.length : 0)} জন` +
+        subtitle: `সক্রিয় ${bnNum(selHasEntries ? rows.length - (leftBoarders.length ? leftBoarders.length + 1 : 0) : 0)} জন` +
+          (leftBoarders.length ? ` · বিদায়ী ${bnNum(leftBoarders.length)} জন` : "") +
           ` · হিসাব: ${selMonthLabel}` +
           (selHasEntries ? "" : ` · ${selMonthLabel}-এর কোনো হিসাব নেই`) +
           ` · ${fmtDate(todayISO())}`,
@@ -3192,6 +3311,53 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
             </div>
           </section>
         ))
+      )}
+      {leftBoarders.length > 0 && (
+        <section>
+          <h2 className="mb-3.5 flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-slate-600 to-slate-500 px-4 py-2 text-lg font-bold text-white shadow-lg shadow-slate-500/25">
+              <Users size={18} className="text-slate-200" />
+              বিদায়ী বর্ডার
+            </span>
+            <span className="rounded-full bg-white px-3 py-1.5 text-sm font-bold text-slate-600 shadow-sm ring-1 ring-slate-900/[0.05]">{bnNum(leftBoarders.length)} জন</span>
+            <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-slate-400/50 to-transparent" />
+          </h2>
+          <div className="overflow-hidden rounded-3xl border border-white/70 bg-white/95 shadow-[0_14px_40px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04]">
+            <ul className="divide-y divide-slate-100 px-5">
+              {leftBoarders.map((b: Boarder, i: number) => {
+                const e = latestEntryOf(b.id);
+                const due = e ? dueOf(e) : null;
+                return (
+                  <li key={b.id} className="flex flex-wrap items-center gap-2.5 py-3 opacity-80">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-500 text-sm font-bold text-white">
+                      {bnNum(i + 1)}
+                    </span>
+                    <Avatar name={b.name} size="sm" />
+                    <span className="min-w-[150px] flex-1">
+                      <b className="text-slate-900">{b.name}</b>
+                      <span className="block text-sm font-medium text-slate-500">
+                        ফ্ল্যাট {b.flatNumber} · রুম {b.roomName}
+                        {b.leaveDate && ` · চলে গেছেন: ${fmtDate(b.leaveDate)}`}
+                      </span>
+                    </span>
+                    {due === null ? (
+                      <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-bold text-slate-500 ring-1 ring-slate-200">হিসাব নেই</span>
+                    ) : (
+                      <span className={`rounded-full px-3 py-1 text-sm font-bold ring-1 ${
+                        due > 0 ? "bg-red-50 text-red-700 ring-red-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}`}>
+                        {due > 0 ? `সর্বশেষ বকেয়া ${money(due)}` : due < 0 ? `অগ্রিম ${money(due)}` : "পরিশোধিত"}
+                      </span>
+                    )}
+                    <button className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 shadow-sm transition hover:border-teal-300 hover:text-teal-800 active:scale-[0.97]"
+                      onClick={() => onEditBoarder(b)}>
+                      <Pencil size={14} /> বদলান
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </section>
       )}
     </div>
   );
@@ -5270,7 +5436,7 @@ function AdminGuideline() {
         {
           heading: "তালিকা দেখা ও খোঁজা",
           steps: [
-            "“বর্ডার তালিকা” হলো প্রধান page — ক্রমিক নম্বরসহ সব বর্ডার, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে। ওপরের “মাস” dropdown থেকে মাস বদলে বিগত মাসের আদায়/বকেয়াও দেখা যাবে।",
+            "“বর্ডার তালিকা” হলো প্রধান page — মূল অংশে ক্রমিক নম্বরসহ সক্রিয় বর্ডাররা, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে; নিচে আলাদা “বিদায়ী বর্ডার” section-এ চেক-আউট করা বর্ডাররা নিজস্ব ক্রমিকসহ। ওপরের “মাস” dropdown থেকে মাস বদলে বিগত মাসের আদায়/বকেয়াও দেখা যাবে।",
             "নাম, username, ফ্ল্যাট বা মোবাইল লিখে খুঁজতে পারবেন।",
             "কোনো বর্ডারের ওপর চাপ দিলে তাঁর বিস্তারিত page খুলবে — তথ্য, মাসে মাসে হিসাব, আদায়ের ইতিহাস আর রশিদ।",
             "“ফ্ল্যাট/রুম অনুযায়ী” tab-এ তলা → ফ্ল্যাট → রুম সাজানো অবস্থায় কে কোথায় আছেন দেখা যাবে।",
@@ -5280,7 +5446,7 @@ function AdminGuideline() {
           heading: "তথ্য বদল, চেক-আউট ও মোছা",
           steps: [
             "বর্ডারের বিস্তারিত page থেকে “সম্পাদনা” করে নাম, ফ্ল্যাট/রুম, ভাড়া, মোবাইল ইত্যাদি বদলানো যাবে। ফ্ল্যাট/রুম বদলালে username-ও সেই অনুযায়ী বদলে যাবে — বর্ডারকে নতুন username জানিয়ে দিন। ভাড়া বদলালে নতুন ভাড়া শুধু সর্বশেষ খোলা মাসের হিসাবে বসবে, পুরনো মাসের হিসাব বদলাবে না; সব মাস লক থাকলে নতুন ভাড়া পরের মাস থেকে আসবে।",
-            "বর্ডার চলে গেলে “চেক-আউট” করুন — তিনি সক্রিয় তালিকা ও খালি সিটের হিসাবে থাকবেন না, কিন্তু পুরোনো হিসাব থেকে যাবে। চেক-আউট করা বর্ডার পোর্টালে ঢুকতে পারবেন না। বকেয়া বা অগ্রিম বাকি থাকলে চেক-আউটের সময় সর্বশেষ মাসের হিসাব ধরে সতর্কতা আসবে।",
+            "বর্ডার চলে গেলে “চেক-আউট” করুন — তিনি মূল তালিকা ও খালি সিটের হিসাবে থাকবেন না, কিন্তু পুরোনো হিসাব থেকে যাবে। চেক-আউট করা বর্ডাররা বর্ডার তালিকার নিচে আলাদা “বিদায়ী বর্ডার” section-এ নিজস্ব ক্রমিক নম্বরসহ থাকবেন (নাম, ফ্ল্যাট/রুম, চলে যাওয়ার তারিখ ও সর্বশেষ বকেয়া/অগ্রিমসহ); ফ্ল্যাট/রুম page আর PDF-তেও একই আলাদা section থাকবে, আর খুঁজলেও তাঁদের ওই section-এই পাওয়া যাবে। চেক-আউট করা বর্ডার পোর্টালে ঢুকতে পারবেন না। বকেয়া বা অগ্রিম বাকি থাকলে চেক-আউটের সময় সর্বশেষ মাসের হিসাব ধরে সতর্কতা আসবে।",
             "ভুল করে যোগ করা বর্ডার মুছে ফেলা যাবে — তবে মুছলে তাঁর হিসাবও মুছবে, তাই আসল বর্ডারের ক্ষেত্রে মোছার বদলে চেক-আউটই ব্যবহার করুন।",
           ],
         },
