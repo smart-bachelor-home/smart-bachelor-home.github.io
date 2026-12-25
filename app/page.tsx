@@ -26,6 +26,9 @@ import {
   floorLabel, floorOf, fmtDate, fmtDateTime, ledgerDue, money, monthLabel,
   normalizeRoomName, todayISO, uid,
 } from "@/lib/utils";
+import {
+  SAMPLE_MEAL_RATE, SAMPLE_WIFI, addSampleData, hasSampleData, removeSampleData,
+} from "@/lib/sample";
 
 const STORAGE_KEY = "smart-bachelor-home-v1";
 const BACKUP_AT_KEY = "smart-bachelor-home-last-backup";
@@ -65,7 +68,9 @@ function initialState(): AppState {
     boarders: [],
     months: [{
       id: uid(), year: now.getFullYear(), month: now.getMonth() + 1,
-      mealRate: 0, wifiAmount: 0, dueDate: "", locked: false,
+      // নতুন/খালি হিসাবের default: মিল রেট ৳৪৫, ওয়াইফাই ৳১০০
+      // (মালিকের নির্দেশ 2026-12-25; চলমান হিসাবের মান বদলায় না)।
+      mealRate: SAMPLE_MEAL_RATE, wifiAmount: SAMPLE_WIFI, dueDate: "", locked: false,
     }],
     entries: [], payments: [], notices: [], tickets: [], audit: [],
     boarderCounter: 0, receiptCounter: 0,
@@ -718,7 +723,8 @@ export default function Page() {
     const existing = state.months.find((m) => m.year === year && m.month === monthNum);
     if (existing) { setMonthId(existing.id); return; }
     const nm: BillingMonth = {
-      id: uid(), year, month: monthNum, mealRate: 0, wifiAmount: 0, dueDate: "", locked: false,
+      id: uid(), year, month: monthNum,
+      mealRate: SAMPLE_MEAL_RATE, wifiAmount: SAMPLE_WIFI, dueDate: "", locked: false,
     };
     commit((s) => { s.months.push(nm); return ensureEntries(s, nm); },
       { summary: `মাস যোগ: ${monthLabel(year, monthNum)}` });
@@ -762,6 +768,41 @@ export default function Page() {
     commit((s) => { s.payments = s.payments.filter((x) => x.id !== p.id); return s; },
       { summary: `আদায় মুছা: ${p.receiptNo} ${money(p.amount)}` });
     setReceipt(null);
+  };
+
+  // ---------- নমুনা তথ্য (সব category বোঝার জন্য) ----------
+  const addSample = () => {
+    if (!month) return;
+    if (hasSampleData(state)) {
+      showToast("নমুনা তথ্য আগেই যোগ করা আছে। আবার যোগ করতে আগে মুছে ফেলুন।");
+      return;
+    }
+    if (month.locked) {
+      showToast("এই মাস লক করা আছে — আনলক করে তারপর নমুনা তথ্য যোগ করুন।");
+      return;
+    }
+    if (!confirm(
+      `নমুনা তথ্য যোগ করবেন?\n\n` +
+      `• ${monthLabel(month.year, month.month)} মাসে ৮ জন নমুনা বর্ডার (নামে "নমুনা" লেখা), তাদের হিসাব, আদায়, একটা নোটিশ ও একটা অভিযোগ যোগ হবে — আসল তথ্যের পাশাপাশি, আসল তথ্য মুছবে না।\n` +
+      `• এই মাসের মিল রেট ${money(SAMPLE_MEAL_RATE)} ও ওয়াইফাই বিল ${money(SAMPLE_WIFI)} বসবে` +
+      (month.mealRate !== SAMPLE_MEAL_RATE || month.wifiAmount !== SAMPLE_WIFI
+        ? ` (এখন মিল রেট ${money(month.mealRate)}, ওয়াইফাই ${money(month.wifiAmount)} — বদলে যাবে, সবার ডাইনিং/ওয়াইফাই হিসাবে প্রভাব পড়বে)।`
+        : ` (এখনো তাই আছে)।`) +
+      `\n• বোঝা হয়ে গেলে সেটিংস থেকে "নমুনা তথ্য মুছে ফেলুন" চাপলেই শুধু নমুনাগুলো মুছে যাবে।`
+    )) return;
+    commit((s) => { addSampleData(s, month, actor || "Admin"); return s; },
+      { summary: `নমুনা তথ্য যোগ করা হয়েছে (${monthLabel(month.year, month.month)}, মিল রেট ${money(SAMPLE_MEAL_RATE)} · ওয়াইফাই ${money(SAMPLE_WIFI)})` });
+    showToast("নমুনা তথ্য যোগ হয়েছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ ও অভিযোগ ঘুরে দেখুন।");
+  };
+
+  const removeSample = () => {
+    if (!hasSampleData(state)) { showToast("কোনো নমুনা তথ্য নেই।"); return; }
+    if (!confirm(
+      "নমুনা তথ্য মুছে ফেলবেন?\n\nশুধু নমুনা বর্ডার, তাদের হিসাব/আদায়, নমুনা নোটিশ ও অভিযোগ মুছবে — আসল তথ্য একদম অক্ষত থাকবে। মিল রেট/ওয়াইফাইয়ের মান থেকে যাবে, মাসিক সেটিংস থেকে বদলাতে পারবেন।"
+    )) return;
+    commit((s) => { removeSampleData(s); return s; },
+      { summary: "নমুনা তথ্য মুছে ফেলা হয়েছে" });
+    showToast("নমুনা তথ্য মুছে গেছে। আসল তথ্য আগের মতোই আছে।");
   };
 
   // ---------- Ledger rows / export / share ----------
@@ -1498,6 +1539,7 @@ export default function Page() {
           <SettingsView
             state={state} actor={actor} showToast={showToast} cloudMode={CLOUD_MODE}
             myEmail={editorProfile?.email || ""}
+            onAddSample={addSample} onRemoveSample={removeSample}
             onAudit={(summary: string, oldValue = "", newValue = "") =>
               commit((s) => s, { summary, oldValue, newValue })}
             onSave={async (patch: Partial<AppState["settings"]>, summary: string) => {
@@ -3281,7 +3323,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
   );
 }
 
-function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast, cloudMode, myEmail, onAudit }: any) {
+function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast, cloudMode, myEmail, onAudit, onAddSample, onRemoveSample }: any) {
   const [address, setAddress] = useState(state.settings.address);
   const [phone, setPhone] = useState(state.settings.phone);
   const [whatsapp, setWhatsapp] = useState(state.settings.whatsapp);
@@ -3390,6 +3432,33 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
           </div>
         )
       )}
+
+      <div className={cardCls}>
+        <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow"><Sparkles size={18} /></span>
+          নমুনা তথ্য
+          {hasSampleData(state)
+            ? <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800 ring-1 ring-sky-200">যোগ করা আছে</span>
+            : <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600 ring-1 ring-slate-200">যোগ করা হয়নি</span>}
+        </h2>
+        <p className="mb-4 text-sm leading-relaxed text-slate-600">
+          সব category বোঝার জন্য নমুনা বর্ডার, হিসাব, আদায়, নোটিশ ও অভিযোগ
+          আসল তথ্যের পাশাপাশি যোগ হবে — নামে “নমুনা” লেখা থাকবে, আসল তথ্য
+          মুছবে না। মিল রেট {money(SAMPLE_MEAL_RATE)} ও ওয়াইফাই বিল {money(SAMPLE_WIFI)} ধরে
+          হিসাব হবে। বোঝা হয়ে গেলে মুছে ফেলুন, শুধু নমুনাগুলোই মুছবে।
+          {hasSampleData(state) && " নমুনা তথ্য আগেই যোগ করা আছে — আবার যোগ করতে আগে মুছে ফেলুন।"}
+        </p>
+        <div className="flex flex-wrap gap-2.5">
+          <button className={btnPrimary} onClick={onAddSample} disabled={hasSampleData(state)}>
+            <Sparkles size={17} /> নমুনা তথ্য যোগ করুন
+          </button>
+          <button
+            className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-rose-50 px-5 py-2.5 font-bold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-100 active:scale-[0.98] disabled:opacity-50"
+            onClick={onRemoveSample} disabled={!hasSampleData(state)}>
+            <Trash2 size={17} /> নমুনা তথ্য মুছে ফেলুন
+          </button>
+        </div>
+      </div>
 
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-5 text-white shadow-[0_20px_48px_-22px_rgba(6,60,60,0.65)] sm:p-6">
         <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
