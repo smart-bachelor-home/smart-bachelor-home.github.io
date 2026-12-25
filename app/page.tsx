@@ -332,7 +332,7 @@ export default function Page() {
   const [tab, setTab] = useState<Tab>("overview");
   const [toast, setToast] = useState("");
   const [monthId, setMonthId] = useState<string>("");
-  // পরিবর্তনের খাতার মাস ছাঁকনি ("all" = সব মাস)
+  // Admin Log-এর মাস ছাঁকনি ("all" = সব মাস)
   const [auditMonth, setAuditMonth] = useState<string>("all");
   const [portalBoarderId, setPortalBoarderId] = useState<string | null>(null);
   const [storageBlocked, setStorageBlocked] = useState(false);
@@ -358,6 +358,14 @@ export default function Page() {
   const portalCredsRef = useRef<{ username: string; pin: string } | null>(null);
   const cloudLoadedForRef = useRef("");
   const [syncError, setSyncError] = useState("");
+
+  // রশিদে "গ্রহণ করেছেন" আর Admin Log-এ ভূমিকার নাম নয়, login করা
+  // ব্যক্তির আসল নাম আসবে — allowlist-এ বসানো নাম, না থাকলে
+  // email-এর আগের অংশ। Local mode-এ profile নেই, তখন ভূমিকার নামই।
+  const actorName =
+    editorProfile?.name?.trim() ||
+    editorProfile?.email?.split("@")[0] ||
+    actor || "—";
 
   useEffect(() => {
     try {
@@ -417,7 +425,7 @@ export default function Page() {
       if (audit) {
         const entry: AuditEntry = {
           id: uid(), at: new Date().toISOString(),
-          actor: audit.actorName || actor || "—",
+          actor: audit.actorName || actorName,
           summary: audit.summary,
           oldValue: audit.oldValue || "", newValue: audit.newValue || "",
         };
@@ -469,7 +477,7 @@ export default function Page() {
     source.settings.pin = "";
     source.settings.pinSet = Boolean(localPin || source.settings.pinSet);
     source.audit = [{
-      id: uid(), at: new Date().toISOString(), actor: actor || "Admin",
+      id: uid(), at: new Date().toISOString(), actor: actorName === "—" ? "Admin" : actorName,
       summary: useLocal
         ? "এই ব্রাউজারের হিসাব অনলাইনে তোলা হয়েছে"
         : "অনলাইনে শূন্য থেকে হিসাব শুরু হয়েছে",
@@ -577,14 +585,6 @@ export default function Page() {
     setActor(null); setEditorProfile(null); setCloudStatus("idle");
     cloudLoadedForRef.current = ""; setSyncError(""); setView("home");
   };
-
-  // রশিদে "গ্রহণ করেছেন"-এ ভূমিকার নাম নয়, login করা ব্যক্তির আসল নাম
-  // আসবে — allowlist-এ বসানো নাম, না থাকলে email-এর আগের অংশ।
-  // Local mode-এ profile নেই, তখন আগের মতো ভূমিকার নামই থাকবে।
-  const actorName =
-    editorProfile?.name?.trim() ||
-    editorProfile?.email?.split("@")[0] ||
-    actor || "—";
 
   const month: BillingMonth | undefined =
     state.months.find((m) => m.id === monthId) || state.months[0];
@@ -883,7 +883,7 @@ export default function Page() {
         : ` (এখনো তাই আছে)।`) +
       `\n• বোঝা হয়ে গেলে সেটিংস থেকে "নমুনা তথ্য মুছে ফেলুন" চাপলেই শুধু নমুনাগুলো মুছে যাবে।`
     )) return;
-    commit((s) => { addSampleData(s, month, actor || "Admin"); return s; },
+    commit((s) => { addSampleData(s, month, actorName); return s; },
       { summary: `নমুনা তথ্য যোগ করা হয়েছে (${monthLabel(month.year, month.month)}, মিল রেট ${money(SAMPLE_MEAL_RATE)} · ওয়াইফাই ${money(SAMPLE_WIFI)})` });
     showToast("নমুনা তথ্য যোগ হয়েছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ ও অভিযোগ ঘুরে দেখুন।");
   };
@@ -1554,7 +1554,7 @@ export default function Page() {
     { id: "ledger", label: "মাসিক হিসাব", icon: ClipboardList },
     { id: "notices", label: "নোটিশ", icon: Bell },
     { id: "tickets", label: "অভিযোগ", icon: Wrench },
-    { id: "audit", label: "পরিবর্তনের খাতা", icon: ScrollText },
+    { id: "audit", label: "Admin Log", icon: ScrollText },
     { id: "settings", label: "সেটিংস", icon: SettingsIcon },
     { id: "guide", label: "গাইডলাইন", icon: BookOpen },
   ];
@@ -1661,7 +1661,7 @@ export default function Page() {
           <NoticesView state={state} actor={actor} showToast={showToast}
             onAdd={(title: string, body: string) => {
               commit((s) => {
-                s.notices.unshift({ id: uid(), title, body, createdAt: new Date().toISOString(), createdBy: actor });
+                s.notices.unshift({ id: uid(), title, body, createdAt: new Date().toISOString(), createdBy: actorName });
                 return s;
               }, { summary: `নোটিশ প্রকাশ: ${title}` });
               showToast("নোটিশ প্রকাশ হয়েছে।");
@@ -1691,15 +1691,15 @@ export default function Page() {
           return (
           <div className="animate-rise space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <PageTitle icon={ScrollText} title="পরিবর্তনের খাতা" chip="from-violet-500 to-purple-600"
-                sub="কে কখন কী বদলালেন। মাস বেছে বিগত মাসের খাতাও দেখা যাবে।" />
+              <PageTitle icon={ScrollText} title="Admin Log" chip="from-violet-500 to-purple-600"
+                sub="কে কখন কী বদলালেন — নামসহ। মাস বেছে বিগত মাসের log-ও দেখা যাবে।" />
               <div className="flex flex-wrap gap-2">
               <MonthSelect value={auditMonth} onChange={setAuditMonth}
                 options={calendarMonthOptions(state.audit.map((a) => a.at))} />
               <button className={btnGhost} onClick={async () => {
                 try {
-                  await downloadSheetPdf(`পরিবর্তনের-খাতা-${auditMonth === "all" ? todayISO().slice(0, 7) : auditMonth}.pdf`, {
-                    title: "পরিবর্তনের খাতা",
+                  await downloadSheetPdf(`admin-log-${auditMonth === "all" ? todayISO().slice(0, 7) : auditMonth}.pdf`, {
+                    title: "Admin Log",
                     subtitle: `${auditMonth === "all" ? "সব মাস" : calMonthLabel(auditMonth)} · মোট ${bnNum(auditRows.length)}টি · ${fmtDate(todayISO())}`,
                     columns: [
                       { header: "সময়", width: 2 },
@@ -1715,7 +1715,7 @@ export default function Page() {
                     ]),
                     emptyText: auditMonth === "all" ? "এখনো কোনো পরিবর্তন হয়নি।" : `${calMonthLabel(auditMonth)}-এ কোনো পরিবর্তন হয়নি।`,
                   });
-                  showToast("পরিবর্তনের খাতার PDF ডাউনলোড হয়েছে।");
+                  showToast("Admin Log-এর PDF ডাউনলোড হয়েছে।");
                 } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
               }}>
                 <FileText size={17} /> PDF ডাউনলোড
@@ -1727,7 +1727,7 @@ export default function Page() {
                 title={auditMonth === "all" ? "এখনো কোনো পরিবর্তন হয়নি" : `${calMonthLabel(auditMonth)}-এ কোনো পরিবর্তন হয়নি`}
                 text={auditMonth === "all"
                   ? "বর্ডার যোগ, আদায় বা সেটিংস বদলালেই এখানে রেকর্ড জমা হবে।"
-                  : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে পুরো খাতা দেখুন।"} />
+                  : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে পুরো log দেখুন।"} />
             ) : (
               <div className={cardCls}>
                 <ul className="relative space-y-1">
@@ -1784,7 +1784,7 @@ export default function Page() {
               const withAudit: AppState = {
                 ...imported,
                 audit: [{
-                  id: uid(), at: new Date().toISOString(), actor: actor || "—",
+                  id: uid(), at: new Date().toISOString(), actor: actorName,
                   summary: "ব্যাকআপ থেকে তথ্য ফিরিয়ে আনা হয়েছে", oldValue: "", newValue: "",
                 }, ...(imported.audit || [])].slice(0, 1000),
               };
@@ -4541,7 +4541,7 @@ function AdminGuideline() {
           steps: [
             "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে, যেমন ডিসেম্বর ২০২৬ নাকি ডিসেম্বর ২০২৫। মাসের তালিকা হিসাবের তথ্য থেকেই নিজে তৈরি হয়।",
             "“বর্ডার তালিকা” আর “ফ্ল্যাট/রুম অনুযায়ী” page-এ মাস বদলালে প্রতি বর্ডারের আদায় আর বকেয়া/অগ্রিম ওই মাসের হিসাব অনুযায়ী দেখাবে। Default সর্বশেষ মাস।",
-            "“অভিযোগ”, “নোটিশ” আর “পরিবর্তনের খাতা” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
+            "“অভিযোগ”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
             "PDF download-ও বেছে নেওয়া মাসেরই হবে — file-এর নামেও ওই মাস থাকবে।",
             "বিগত মাসের হিসাব শুধু দেখার জন্য। লক করা মাসের হিসাব বদলানো যাবে না — বদলাতে হলে আগে আনলক করতে হবে।",
           ],
@@ -4651,7 +4651,7 @@ function AdminGuideline() {
         {
           heading: "PDF download",
           steps: [
-            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ, অভিযোগ, পরিবর্তনের খাতা।",
+            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ, অভিযোগ, Admin Log।",
             "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
             "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের বেছে নেওয়া মাসের আদায় আর বকেয়া/অগ্রিম থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে। বিগত মাসের PDF লাগলে আগে ওপরে মাস বেছে তারপর download করুন।",
             "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
@@ -4714,7 +4714,7 @@ function AdminGuideline() {
       ],
     },
     {
-      icon: ScrollText, title: "পরিবর্তনের খাতা ও auto save", tile: "from-violet-500 to-purple-600",
+      icon: ScrollText, title: "Admin Log ও auto save", tile: "from-violet-500 to-purple-600",
       items: [
         {
           heading: "Auto online save",
@@ -4725,11 +4725,11 @@ function AdminGuideline() {
           ],
         },
         {
-          heading: "পরিবর্তনের খাতা",
+          heading: "Admin Log",
           steps: [
-            "কে কখন কী বদলালেন — বর্ডার যোগ, আদায়, সেটিংস, নিয়োগ — সব “পরিবর্তনের খাতা” tab-এ লেখা থাকে।",
-            "কোনো অঙ্ক নিয়ে প্রশ্ন উঠলে খাতা দেখে বোঝা যাবে কে কখন বদলেছেন।",
-            "খাতার PDF-ও download করা যাবে।",
+            "কে কখন কী বদলালেন — বর্ডার যোগ, আদায়, সেটিংস, নিয়োগ — সব “Admin Log” tab-এ লেখা থাকে, যিনি বদলেছেন তাঁর নামসহ। শুধু “Admin/Moderator” নয়, সরাসরি তাঁর নামই আসবে।",
+            "কোনো অঙ্ক নিয়ে প্রশ্ন উঠলে Admin Log দেখে বোঝা যাবে কোন Admin বা Moderator কখন বদলেছেন।",
+            "Admin Log-এর PDF-ও download করা যাবে — PDF-এও প্রতি বদলের পাশে নাম থাকবে। মাস বেছে বিগত মাসের log-ও দেখা যাবে।",
           ],
         },
         {
