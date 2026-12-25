@@ -213,7 +213,7 @@ begin
          updated_at = now(),
          updated_by = coalesce(auth.jwt() ->> 'email', '')
    where id = 1;
-  delete from public.portal_attempts;
+  delete from public.portal_attempts where true;
 end;
 $$;
 
