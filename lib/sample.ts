@@ -121,7 +121,7 @@ export function addSampleData(s: AppState, month: BillingMonth, actor: string): 
   s.notices.unshift({
     id: `${PREFIX}notice-1`,
     title: "নমুনা নোটিশ — মাসের হিসাব",
-    body: "এটি নমুনা নোটিশ। এখানে সবার জন্য ঘোষণা লেখা হয়, যেমন ভাড়া দেওয়ার শেষ তারিখ বা পানির লাইনের কাজের খবর। বোঝা হয়ে গেলে সেটিংস থেকে নমুনা তথ্য মুছে ফেলুন।",
+    body: "এটি নমুনা নোটিশ। এখানে সবার জন্য ঘোষণা লেখা হয়, যেমন ভাড়া দেওয়ার শেষ তারিখ বা পানির লাইনের কাজের খবর। বর্ডারের তথ্য edit করে আসল তথ্য বসানো যাবে।",
     createdAt: new Date().toISOString(), createdBy: actor,
   });
   s.tickets.unshift({

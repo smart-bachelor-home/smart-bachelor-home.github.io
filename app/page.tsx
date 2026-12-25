@@ -1230,6 +1230,9 @@ export default function Page() {
   };
 
   // ---------- নমুনা তথ্য (সব category বোঝার জন্য) ----------
+  // মালিকের নির্দেশে (2026-12-25) Settings-এর নমুনা যোগ/মোছার UI আপাতত
+  // সরানো — নমুনা বর্ডার edit করেই আসল তথ্য বসানো হবে। Code রাখা আছে,
+  // দরকার হলে UI ফিরিয়ে আনা যাবে; তাই handler-গুলো এখন UI থেকে ডাকা হয় না।
   const addSample = () => {
     if (!month) return;
     if (hasSampleData(state)) {
@@ -1247,7 +1250,7 @@ export default function Page() {
       (month.mealRate !== SAMPLE_MEAL_RATE || month.wifiAmount !== SAMPLE_WIFI
         ? ` (এখন মিল রেট ${money(month.mealRate)}, ওয়াইফাই ${money(month.wifiAmount)} — বদলে যাবে, সবার ডাইনিং/ওয়াইফাই হিসাবে প্রভাব পড়বে)।`
         : ` (এখনো তাই আছে)।`) +
-      `\n• বোঝা হয়ে গেলে সেটিংস থেকে "নমুনা তথ্য মুছে ফেলুন" চাপলেই শুধু নমুনাগুলো মুছে যাবে।`
+      `\n• পরে বর্ডারের তথ্য edit করে আসল তথ্য বসানো যাবে।`
     )) return;
     commit((s) => { addSampleData(s, month, actorName); return s; },
       { summary: `নমুনা তথ্য যোগ করা হয়েছে (${monthLabel(month.year, month.month)}, মিল রেট ${money(SAMPLE_MEAL_RATE)} · ওয়াইফাই ${money(SAMPLE_WIFI)})` });
@@ -4403,7 +4406,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
   );
 }
 
-function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast, cloudMode, myEmail, onAudit, onAddSample, onRemoveSample }: any) {
+function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast, cloudMode, myEmail, onAudit }: any) {
   const [address, setAddress] = useState(state.settings.address);
   const [phone, setPhone] = useState(state.settings.phone);
   const [whatsapp, setWhatsapp] = useState(state.settings.whatsapp);
@@ -4526,31 +4529,6 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
           </div>
         )
       )}
-
-      <div className={cardCls}>
-        <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow"><Sparkles size={18} /></span>
-          নমুনা তথ্য
-          {hasSampleData(state)
-            ? <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800 ring-1 ring-sky-200">যোগ করা আছে</span>
-            : <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600 ring-1 ring-slate-200">যোগ করা হয়নি</span>}
-        </h2>
-        <p className="mb-4 text-sm leading-relaxed text-slate-600">
-          বোঝার জন্য নমুনা তথ্য যোগ হবে (মিল রেট {money(SAMPLE_MEAL_RATE)}, ওয়াইফাই {money(SAMPLE_WIFI)})।
-          আসল তথ্য মুছবে না।
-          {hasSampleData(state) && " আবার যোগ করতে আগে মুছে ফেলুন।"}
-        </p>
-        <div className="flex flex-wrap gap-2.5">
-          <button className={btnPrimary} onClick={onAddSample} disabled={hasSampleData(state)}>
-            <Sparkles size={17} /> নমুনা তথ্য যোগ করুন
-          </button>
-          <button
-            className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-rose-50 px-5 py-2.5 font-bold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-100 active:scale-[0.98] disabled:opacity-50"
-            onClick={onRemoveSample} disabled={!hasSampleData(state)}>
-            <Trash2 size={17} /> নমুনা তথ্য মুছে ফেলুন
-          </button>
-        </div>
-      </div>
 
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-5 text-white shadow-[0_20px_48px_-22px_rgba(6,60,60,0.65)] sm:p-6">
         <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
@@ -5213,11 +5191,11 @@ function AdminGuideline() {
           ],
         },
         {
-          heading: "নমুনা তথ্য",
+          heading: "আসল তথ্য বসানো",
           steps: [
-            "কাজ শেখার জন্য সেটিংস থেকে “নমুনা তথ্য যোগ করুন” চাপলে নমুনা বর্ডার ও হিসাব আসবে — সব category ঘুরে দেখা যাবে।",
-            "বোঝা হয়ে গেলে “নমুনা তথ্য মুছে ফেলুন” চাপলেই শুধু নমুনাগুলো মুছবে, আসল তথ্য অক্ষত থাকবে।",
-            "আসল হিসাব শুরুর আগে নমুনা তথ্য মুছে ফেলুন, যাতে হিসাবে মিশে না যায়।",
+            "নমুনা বর্ডারদের তথ্য edit করেই আসল তথ্য বসানো যাবে — বর্ডার তালিকা থেকে বর্ডার বেছে “সম্পাদনা”তে গিয়ে নাম, ফ্ল্যাট, রুম, ভাড়া, মোবাইলসহ সব আসল তথ্য বসিয়ে দিন।",
+            "নাম, ফ্ল্যাট বা রুম বদলালে বর্ডারের username নিজে নিজে বদলে যাবে (নামের শেষ অংশ + ফ্ল্যাট + রুম) — নতুন username-টা বর্ডারকে জানিয়ে দিন, পোর্টালে ঢুকতে ওটাই লাগবে।",
+            "আসল তথ্য বসানোর পর মাসিক হিসাব, আদায় আর বকেয়া মিলিয়ে দেখে নিন, যাতে নমুনা হিসাব আসল হিসাবে মিশে না থাকে।",
           ],
         },
       ],
