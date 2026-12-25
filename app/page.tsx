@@ -235,6 +235,77 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+/** মাস সিলেক্টর (মালিকের নির্দেশ 2026-12-25): হিসাবের page-গুলোতে
+ *  মাস বেছে বিগত মাসের হিসাবও দেখা যাবে — যেমন ডিসেম্বর ২০২৬ নাকি
+ *  ডিসেম্বর ২০২৫। মাসের তালিকা তথ্য থেকেই auto তৈরি হয়, invented
+ *  মাস নয়। সব page-এ একই ধাঁচের dropdown। */
+interface MonthOption { value: string; label: string }
+
+function MonthSelect({ value, onChange, options, full }: {
+  value: string; onChange: (v: string) => void;
+  options: MonthOption[]; full?: boolean;
+}) {
+  const opts = options.map((o) => (
+    <option key={o.value} value={o.value}>{o.label}</option>
+  ));
+  if (full) {
+    return (
+      <select className={inputCls} value={value} aria-label="মাস বেছে নিন"
+        onChange={(e) => onChange(e.target.value)}>
+        {opts}
+      </select>
+    );
+  }
+  return (
+    <label className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 shadow-sm transition hover:border-teal-300">
+      <CalendarDays size={17} className="shrink-0 text-teal-700" />
+      <span className="text-sm font-bold text-slate-500">মাস</span>
+      <select className="min-h-[44px] max-w-[190px] bg-transparent font-bold text-slate-900 outline-none"
+        value={value} aria-label="মাস বেছে নিন"
+        onChange={(e) => onChange(e.target.value)}>
+        {opts}
+      </select>
+    </label>
+  );
+}
+
+/** হিসাবের মাসগুলো নতুন থেকে পুরনো ক্রমে। */
+const sortedBillingMonths = (months: BillingMonth[]): BillingMonth[] =>
+  [...months].sort((a, b) => b.year - a.year || b.month - a.month);
+
+const billingMonthOptions = (months: BillingMonth[]): MonthOption[] =>
+  sortedBillingMonths(months).map((m) => ({
+    value: m.id,
+    label: monthLabel(m.year, m.month) + (m.locked ? " (লক)" : ""),
+  }));
+
+/** তারিখ থেকে "YYYY-MM" — স্থানীয় তারিখ অনুযায়ী, যাতে মাসের
+ *  প্রথম/শেষ দিনের লেখা ভুল মাসে না যায়। */
+const calMonthKey = (iso: string): string => {
+  if (!iso) return "";
+  if (iso.length <= 10) return iso.slice(0, 7);
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso.slice(0, 7);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+
+const calMonthLabel = (key: string): string =>
+  monthLabel(Number(key.slice(0, 4)), Number(key.slice(5, 7)));
+
+/** অভিযোগ/নোটিশ/খাতার মাসের তালিকা: তথ্যে যেসব মাস আছে সেগুলো
+ *  + বর্তমান মাস, নতুন থেকে পুরনো; সবার আগে "সব মাস"। */
+const calendarMonthOptions = (dates: string[]): MonthOption[] => {
+  const keys = new Set<string>([todayISO().slice(0, 7)]);
+  for (const d of dates) {
+    const k = calMonthKey(d);
+    if (/^\d{4}-\d{2}$/.test(k)) keys.add(k);
+  }
+  return [
+    { value: "all", label: "সব মাস" },
+    ...[...keys].sort().reverse().map((k) => ({ value: k, label: calMonthLabel(k) })),
+  ];
+};
+
 function Modal({ title, onClose, children, wide }: {
   title: string; onClose: () => void; children: React.ReactNode; wide?: boolean;
 }) {
@@ -261,6 +332,8 @@ export default function Page() {
   const [tab, setTab] = useState<Tab>("overview");
   const [toast, setToast] = useState("");
   const [monthId, setMonthId] = useState<string>("");
+  // পরিবর্তনের খাতার মাস ছাঁকনি ("all" = সব মাস)
+  const [auditMonth, setAuditMonth] = useState<string>("all");
   const [portalBoarderId, setPortalBoarderId] = useState<string | null>(null);
   const [storageBlocked, setStorageBlocked] = useState(false);
   const [lastBackupAt, setLastBackupAt] = useState<string>("");
@@ -1559,6 +1632,7 @@ export default function Page() {
         {tab === "flats" && (
           <FlatsView
             state={state} arrangement={arrangement} showToast={showToast}
+            paidOf={paidOf} dueOf={dueOf}
             onAddBoarder={() => setBoarderModal("new")}
             onEditBoarder={(b: Boarder) => setBoarderModal(b)}
             goLedgerFlat={(flat: string) => { setLedgerFlat(flat); setLedgerFloor("all"); setTab("ledger"); }}
@@ -1610,43 +1684,54 @@ export default function Page() {
             }}
           />
         )}
-        {tab === "audit" && (
+        {tab === "audit" && (() => {
+          const auditRows = auditMonth === "all"
+            ? state.audit
+            : state.audit.filter((a) => calMonthKey(a.at) === auditMonth);
+          return (
           <div className="animate-rise space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <PageTitle icon={ScrollText} title="পরিবর্তনের খাতা" chip="from-violet-500 to-purple-600"
-                sub="কে কখন কী বদলালেন।" />
+                sub="কে কখন কী বদলালেন। মাস বেছে বিগত মাসের খাতাও দেখা যাবে।" />
+              <div className="flex flex-wrap gap-2">
+              <MonthSelect value={auditMonth} onChange={setAuditMonth}
+                options={calendarMonthOptions(state.audit.map((a) => a.at))} />
               <button className={btnGhost} onClick={async () => {
                 try {
-                  await downloadSheetPdf(`পরিবর্তনের-খাতা-${todayISO().slice(0, 7)}.pdf`, {
+                  await downloadSheetPdf(`পরিবর্তনের-খাতা-${auditMonth === "all" ? todayISO().slice(0, 7) : auditMonth}.pdf`, {
                     title: "পরিবর্তনের খাতা",
-                    subtitle: `মোট ${bnNum(state.audit.length)}টি · ${fmtDate(todayISO())}`,
+                    subtitle: `${auditMonth === "all" ? "সব মাস" : calMonthLabel(auditMonth)} · মোট ${bnNum(auditRows.length)}টি · ${fmtDate(todayISO())}`,
                     columns: [
                       { header: "সময়", width: 2 },
                       { header: "কে", width: 1.5 },
                       { header: "কী বদলালেন", width: 5.3 },
                     ],
-                    rows: state.audit.map((a) => [
+                    rows: auditRows.map((a) => [
                       { text: fmtDateTime(a.at), tone: "muted" as const },
                       { text: a.actor },
                       { text: a.summary,
                         sub: (a.oldValue || a.newValue)
                           ? `${a.oldValue || "—"} → ${a.newValue || "—"}` : undefined },
                     ]),
-                    emptyText: "এখনো কোনো পরিবর্তন হয়নি।",
+                    emptyText: auditMonth === "all" ? "এখনো কোনো পরিবর্তন হয়নি।" : `${calMonthLabel(auditMonth)}-এ কোনো পরিবর্তন হয়নি।`,
                   });
                   showToast("পরিবর্তনের খাতার PDF ডাউনলোড হয়েছে।");
                 } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
               }}>
                 <FileText size={17} /> PDF ডাউনলোড
               </button>
+              </div>
             </div>
-            {state.audit.length === 0 ? (
-              <EmptyState icon={ScrollText} title="এখনো কোনো পরিবর্তন হয়নি"
-                text="বর্ডার যোগ, আদায় বা সেটিংস বদলালেই এখানে রেকর্ড জমা হবে।" />
+            {auditRows.length === 0 ? (
+              <EmptyState icon={ScrollText}
+                title={auditMonth === "all" ? "এখনো কোনো পরিবর্তন হয়নি" : `${calMonthLabel(auditMonth)}-এ কোনো পরিবর্তন হয়নি`}
+                text={auditMonth === "all"
+                  ? "বর্ডার যোগ, আদায় বা সেটিংস বদলালেই এখানে রেকর্ড জমা হবে।"
+                  : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে পুরো খাতা দেখুন।"} />
             ) : (
               <div className={cardCls}>
                 <ul className="relative space-y-1">
-                  {state.audit.map((a) => (
+                  {auditRows.map((a) => (
                     <li key={a.id} className="flex gap-3.5 rounded-2xl px-3 py-3 transition hover:bg-violet-50/60">
                       <Avatar name={a.actor} size="sm" />
                       <div className="min-w-0">
@@ -1662,7 +1747,8 @@ export default function Page() {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
         {tab === "guide" && <AdminGuideline />}
         {tab === "settings" && (
           <SettingsView
@@ -1775,7 +1861,15 @@ export default function Page() {
 
 /** Admin main page: serial boarder list — flat number → room (A/B/C) → name,
  *  with ক্রমিক নং and this month's account summary. Click a boarder for detail. */
-function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBackupAt, onAddBoarder, onOpenBoarder, goTab, showToast }: any) {
+function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, dueOf, lastBackupAt, onAddBoarder, onOpenBoarder, goTab, showToast }: any) {
+  // মাস সিলেক্টর: default সর্বশেষ মাস; বিগত মাস বাছলে আদায়/বকেয়া
+  // ওই মাসের হিসাব অনুযায়ী দেখাবে (screen ও PDF দুটোতেই)।
+  // মাসিক হিসাব page-এর মাস থেকে আলাদা — এখানে মাস বদলালে
+  // হিসাব সম্পাদনার মাস বদলায় না, শুধু দেখা বদলায়।
+  const [selMonthId, setSelMonthId] = useState("");
+  const month: BillingMonth | undefined =
+    state.months.find((m: BillingMonth) => m.id === selMonthId) ||
+    sortedBillingMonths(state.months)[0] || globalMonth;
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
   const [showLeft, setShowLeft] = useState(false);
@@ -1827,35 +1921,28 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
   const seatsOver = totalSeats > 0 && activeCount > totalSeats;
 
   /** সব বর্ডারের তালিকার শিট PDF — মালিকের সাজ (2026-12-25):
-   *  ক্রমিক, নাম (নিচে username), ফ্ল্যাট/রুম, আদায় (সর্বশেষ মাসে
-   *  কত দিয়েছেন), বকেয়া/অগ্রিম (সর্বশেষ statement)।
+   *  ক্রমিক, নাম (নিচে username), ফ্ল্যাট/রুম, আদায় (বেছে নেওয়া
+   *  মাসে কত দিয়েছেন), বকেয়া/অগ্রিম (ওই মাসের statement)।
    *  ভাড়া, মোবাইল ও অবস্থা column নেই — জায়গা নষ্ট নয়, statement-টাই মূল।
    *  বকেয়া/অগ্রিমে শব্দ নয়, শুধু অঙ্ক: লাল = বকেয়া, সবুজ = অগ্রিম,
    *  পরিশোধিত হলে "পরিশোধিত" লেখা (মালিকের নির্দেশ 2026-12-25)।
-   *  সর্বশেষ হিসাব = ওই বর্ডারের সবচেয়ে নতুন মাসের entry; আগের
-   *  বকেয়া টানা থাকে বলে ওই entry-র বকেয়াই সর্বশেষ statement। */
+   *  মাস সিলেক্টরে যে মাস বাছা আছে, PDF-ও সেই মাসেরই হবে। */
   const downloadBoardersPdf = async () => {
     const sorted = [...state.boarders].sort(compareBoarderSerial);
-    const monthOf = (e: BillingEntry) =>
-      state.months.find((m: BillingMonth) => m.id === e.monthId);
-    const latestEntryOf = (boarderId: string): BillingEntry | undefined =>
-      state.entries
-        .filter((e: BillingEntry) => e.boarderId === boarderId && monthOf(e))
-        .sort((a: BillingEntry, b: BillingEntry) => {
-          const ma = monthOf(a)!, mb = monthOf(b)!;
-          return mb.year - ma.year || mb.month - ma.month;
-        })[0];
-    // আদায়: সর্বশেষ মাসে কত দিয়েছেন, নিচে ছোট করে মাসের নাম।
+    const selEntryOf = (boarderId: string): BillingEntry | undefined =>
+      month ? state.entries.find(
+        (e: BillingEntry) => e.monthId === month.id && e.boarderId === boarderId
+      ) : undefined;
+    // আদায়: বেছে নেওয়া মাসে কত দিয়েছেন, নিচে ছোট করে মাসের নাম।
     const paidCell = (b: Boarder) => {
-      const e = latestEntryOf(b.id);
-      if (!e) return { text: "—", tone: "muted" as const };
-      const m = monthOf(e)!;
-      return { text: money(paidOf(e)), sub: monthLabel(m.year, m.month),
+      const e = selEntryOf(b.id);
+      if (!e || !month) return { text: "—", tone: "muted" as const };
+      return { text: money(paidOf(e)), sub: monthLabel(month.year, month.month),
         tone: "ok" as const };
     };
-    // বকেয়া/অগ্রিম: সর্বশেষ statement — বকেয়া লাল, অগ্রিম/পরিশোধিত সবুজ।
+    // বকেয়া/অগ্রিম: ওই মাসের statement — বকেয়া লাল, অগ্রিম/পরিশোধিত সবুজ।
     const dueCell = (b: Boarder) => {
-      const e = latestEntryOf(b.id);
+      const e = selEntryOf(b.id);
       if (!e) return { text: "—", tone: "muted" as const };
       const due = dueOf(e);
       return due > 0
@@ -1867,26 +1954,25 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
     // মোট সারি: মোট আদায়, আর মোট বকেয়া ও অগ্রিম আলাদা করে।
     let sumPaid = 0, sumDue = 0, sumAdvance = 0;
     for (const b of sorted) {
-      const e = latestEntryOf(b.id);
+      const e = selEntryOf(b.id);
       if (!e) continue;
       sumPaid += paidOf(e);
       const due = dueOf(e);
       if (due > 0) sumDue += due;
       else if (due < 0) sumAdvance += -due;
     }
-    const latestMonth = [...state.months]
-      .sort((a: BillingMonth, b: BillingMonth) => b.year - a.year || b.month - a.month)[0];
     try {
-      await downloadSheetPdf(`বর্ডার-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
+      await downloadSheetPdf(
+        `বর্ডার-তালিকা-${month ? `${month.year}-${String(month.month).padStart(2, "0")}` : todayISO().slice(0, 7)}.pdf`, {
         title: "বর্ডার তালিকা",
         subtitle: `মোট ${bnNum(sorted.length)} জন · সক্রিয় ${bnNum(activeCount)} জন` +
-          (latestMonth ? ` · সর্বশেষ হিসাব: ${monthLabel(latestMonth.year, latestMonth.month)}` : "") +
+          (month ? ` · হিসাব: ${monthLabel(month.year, month.month)}` : "") +
           ` · ${fmtDate(todayISO())}`,
         columns: [
           { header: "ক্রমিক", width: 0.8, align: "center" },
           { header: "নাম", width: 3 },
           { header: "ফ্ল্যাট/রুম", width: 1.7 },
-          { header: "আদায়", subHeader: "এই মাসে দিয়েছেন", width: 1.9, align: "right" },
+          { header: "আদায়", subHeader: month ? `${monthLabel(month.year, month.month)}-এ দিয়েছেন` : "এই মাসে দিয়েছেন", width: 1.9, align: "right" },
           { header: "বকেয়া · অগ্রিম", subHeader: "লাল বকেয়া · সবুজ অগ্রিম", width: 2.2, align: "right" },
         ],
         rows: sorted.map((b: Boarder, i: number) => [
@@ -1934,8 +2020,12 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
     <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Users} title="বর্ডার তালিকা"
-          sub={<>{month ? <>{monthLabel(month.year, month.month)}-এর হিসাব · </> : null}বর্ডারে চাপ দিলে বিস্তারিত হিসাব খুলবে।</>} />
+          sub={<>{month ? <>{monthLabel(month.year, month.month)}-এর হিসাব · </> : null}মাস বদলে বিগত মাসের হিসাবও দেখা যাবে।</>} />
         <div className="flex flex-wrap gap-2">
+          {state.months.length > 0 && month && (
+            <MonthSelect value={month.id} onChange={setSelMonthId}
+              options={billingMonthOptions(state.months)} />
+          )}
           <button className={btnGhost} onClick={downloadBoardersPdf}>
             <FileText size={17} /> PDF ডাউনলোড
           </button>
@@ -1952,7 +2042,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
         <StatCard icon={AlertTriangle} label="মোট বকেয়া" value={money(totalDue)}
           sub={dueCount > 0 ? `${bnNum(dueCount)} জনের বকেয়া আছে` : "কারো বকেয়া নেই"}
           tile="from-rose-500 to-red-600 shadow-red-500/35" glow="bg-rose-300/30" />
-        <StatCard icon={HandCoins} label="এ মাসে আদায়" value={money(totalPaidMonth)}
+        <StatCard icon={HandCoins} label="মাসের আদায়" value={money(totalPaidMonth)}
           sub={month ? monthLabel(month.year, month.month) : ""}
           tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
         <StatCard icon={Building2} label="ফ্ল্যাট" value={`${bnNum(flatCount)}টি`}
@@ -2434,20 +2524,36 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
 
 /** Read-only arrangement: floor (countdown) → flat → room (A/B/C) → boarders.
  *  Structure is derived from boarders; the only add action is বর্ডার যোগ করুন. */
-function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFlat, showToast }: any) {
+function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFlat, showToast, paidOf, dueOf }: any) {
+  // মাস সিলেক্টর: বেছে নেওয়া মাসের আদায়/বকেয়া প্রতি বর্ডারের পাশে
+  // ও PDF-এ দেখাবে; default সর্বশেষ মাস।
+  const [selMonthId, setSelMonthId] = useState("");
+  const month: BillingMonth | undefined =
+    state.months.find((m: BillingMonth) => m.id === selMonthId) ||
+    sortedBillingMonths(state.months)[0];
+  const entryOf = (boarderId: string): BillingEntry | undefined =>
+    month ? state.entries.find(
+      (e: BillingEntry) => e.monthId === month.id && e.boarderId === boarderId
+    ) : undefined;
   /** তলা → ফ্ল্যাট → রুম → বর্ডার তালিকার শিট PDF:
-   *  ফ্ল্যাট/রুম, নাম, ভাড়া, মোবাইল — শুধু প্রয়োজনীয় তথ্য। */
+   *  ফ্ল্যাট/রুম, নাম, বেছে নেওয়া মাসের আদায় ও বকেয়া/অগ্রিম, মোবাইল। */
   const downloadFlatsPdf = async () => {
-    const rows: { text: string; sub?: string; tone?: "strong" | "muted" }[][] = [];
+    const rows: any[][] = [];
     for (const floorGroup of arrangement) {
       for (const flat of floorGroup.flats) {
         for (const room of flat.rooms) {
           for (const b of room.boarders as Boarder[]) {
+            const e = entryOf(b.id);
+            const due = e ? dueOf(e) : null;
             rows.push([
               { text: `ফ্ল্যাট ${flat.flatNumber} · রুম ${room.roomName}`,
                 sub: floorGroup.floor > 0 ? floorLabel(floorGroup.floor) : undefined },
               { text: b.name, tone: "strong" },
-              { text: money(b.rent) },
+              e ? { text: money(paidOf(e)), tone: "ok" } : { text: "—", tone: "muted" },
+              due === null ? { text: "—", tone: "muted" }
+                : due > 0 ? { text: money(due), tone: "due" }
+                : due < 0 ? { text: money(due), tone: "ok" }
+                : { text: "পরিশোধিত", tone: "ok" },
               { text: b.mobile || "—" },
             ]);
           }
@@ -2455,13 +2561,17 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
       }
     }
     try {
-      await downloadSheetPdf(`ফ্ল্যাট-রুম-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
+      await downloadSheetPdf(
+        `ফ্ল্যাট-রুম-তালিকা-${month ? `${month.year}-${String(month.month).padStart(2, "0")}` : todayISO().slice(0, 7)}.pdf`, {
         title: "ফ্ল্যাট/রুম অনুযায়ী বর্ডার",
-        subtitle: `মোট ${bnNum(rows.length)} জন · ${fmtDate(todayISO())}`,
+        subtitle: `মোট ${bnNum(rows.length)} জন` +
+          (month ? ` · হিসাব: ${monthLabel(month.year, month.month)}` : "") +
+          ` · ${fmtDate(todayISO())}`,
         columns: [
           { header: "ফ্ল্যাট/রুম", width: 2.3 },
           { header: "নাম", width: 3 },
-          { header: "ভাড়া", width: 1.3, align: "right" },
+          { header: "আদায়", subHeader: month ? `${monthLabel(month.year, month.month)}-এ দিয়েছেন` : undefined, width: 1.8, align: "right" },
+          { header: "বকেয়া · অগ্রিম", subHeader: "লাল বকেয়া · সবুজ অগ্রিম", width: 2, align: "right" },
           { header: "মোবাইল", width: 1.9 },
         ],
         rows,
@@ -2474,8 +2584,12 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
     <div className="animate-rise space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Building2} title="ফ্ল্যাট/রুম অনুযায়ী" chip="from-sky-500 to-blue-600"
-          sub="তলা → ফ্ল্যাট → রুম অনুযায়ী সাজানো।" />
+          sub={<>তলা → ফ্ল্যাট → রুম অনুযায়ী সাজানো।{month ? <> আদায়/বকেয়া {monthLabel(month.year, month.month)}-এর।</> : null}</>} />
         <div className="flex flex-wrap gap-2">
+          {state.months.length > 0 && month && (
+            <MonthSelect value={month.id} onChange={setSelMonthId}
+              options={billingMonthOptions(state.months)} />
+          )}
           <button className={btnGhost} onClick={downloadFlatsPdf}>
             <FileText size={17} /> PDF ডাউনলোড
           </button>
@@ -2539,6 +2653,23 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
                               <span className="rounded-full bg-teal-700 px-3 py-1 text-sm font-bold text-white shadow-sm">
                                 ভাড়া {money(b.rent)}
                               </span>
+                              {(() => {
+                                const e = entryOf(b.id);
+                                if (!e) return (
+                                  <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-bold text-slate-500 ring-1 ring-slate-200">
+                                    এই মাসে হিসাব নেই
+                                  </span>
+                                );
+                                const due = dueOf(e);
+                                return (
+                                  <span className={`rounded-full px-3 py-1 text-sm font-bold ring-1 ${
+                                    due > 0
+                                      ? "bg-red-50 text-red-700 ring-red-200"
+                                      : "bg-emerald-50 text-emerald-700 ring-emerald-200"}`}>
+                                    আদায় {money(paidOf(e))} · {due > 0 ? `বকেয়া ${money(due)}` : due < 0 ? `অগ্রিম ${money(due)}` : "পরিশোধিত"}
+                                  </span>
+                                );
+                              })()}
                               <button className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 shadow-sm transition hover:border-teal-300 hover:text-teal-800 active:scale-[0.97]"
                                 onClick={() => onEditBoarder(b)}>
                                 <Pencil size={14} /> বদলান
@@ -2583,7 +2714,6 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
     setDueDate(month.dueDate || "");
   }, [month.id, month.mealRate, month.wifiAmount, month.dueDate]);
 
-  const sortedMonths = [...state.months].sort((a: BillingMonth, b: BillingMonth) => b.year - a.year || b.month - a.month);
   // Rate changes re-price everyone's ledger, so they need one explicit
   // in-page confirmation — visible, never a silently dismissed dialog.
   const [pendingSettings, setPendingSettings] = useState<Partial<BillingMonth> | null>(null);
@@ -2689,11 +2819,8 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
         </h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="মাস বেছে নিন">
-            <select className={inputCls} value={month.id} onChange={(e) => setMonthId(e.target.value)}>
-              {sortedMonths.map((m: BillingMonth) => (
-                <option key={m.id} value={m.id}>{monthLabel(m.year, m.month)}{m.locked ? " (লক)" : ""}</option>
-              ))}
-            </select>
+            <MonthSelect full value={month.id} onChange={setMonthId}
+              options={billingMonthOptions(state.months)} />
           </Field>
           <Field label="মিল রেট (টাকা)">
             <input className={inputCls} type="number" min="0" value={mealRate} disabled={month.locked}
@@ -3359,22 +3486,28 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
 function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  // মাস ছাঁকনি: default সব মাস; মাস বাছলে শুধু ওই মাসের নোটিশ
+  // (screen ও PDF দুটোতেই)।
+  const [monthFilter, setMonthFilter] = useState("all");
+  const notices = monthFilter === "all"
+    ? state.notices
+    : state.notices.filter((n: any) => calMonthKey(n.createdAt) === monthFilter);
   const downloadNoticesPdf = async () => {
     try {
-      await downloadSheetPdf(`নোটিশ-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
+      await downloadSheetPdf(`নোটিশ-তালিকা-${monthFilter === "all" ? todayISO().slice(0, 7) : monthFilter}.pdf`, {
         title: "নোটিশ",
-        subtitle: `মোট ${bnNum(state.notices.length)}টি · ${fmtDate(todayISO())}`,
+        subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · মোট ${bnNum(notices.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
           { header: "নোটিশ", width: 5.6 },
           { header: "প্রকাশ করেছেন", width: 1.9 },
           { header: "তারিখ", width: 2 },
         ],
-        rows: state.notices.map((n: any) => [
+        rows: notices.map((n: any) => [
           { text: n.title, sub: n.body || undefined, tone: "strong" as const },
           { text: n.createdBy },
           { text: fmtDateTime(n.createdAt), tone: "muted" as const },
         ]),
-        emptyText: "এখনো কোনো নোটিশ প্রকাশ করা হয়নি।",
+        emptyText: monthFilter === "all" ? "এখনো কোনো নোটিশ প্রকাশ করা হয়নি।" : `${calMonthLabel(monthFilter)}-এ কোনো নোটিশ প্রকাশ করা হয়নি।`,
       });
       showToast("নোটিশের PDF ডাউনলোড হয়েছে।");
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
@@ -3383,15 +3516,19 @@ function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
     <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Bell} title="নোটিশ বোর্ড" chip="from-amber-500 to-orange-600"
-          sub="বর্ডাররা পোর্টালে দেখতে পাবেন।" />
-        <button className={btnGhost} onClick={downloadNoticesPdf}>
-          <FileText size={17} /> PDF ডাউনলোড
-        </button>
+          sub="বর্ডাররা পোর্টালে দেখতে পাবেন। মাস বেছে বিগত মাসের নোটিশও দেখা যাবে।" />
+        <div className="flex flex-wrap gap-2">
+          <MonthSelect value={monthFilter} onChange={setMonthFilter}
+            options={calendarMonthOptions(state.notices.map((n: any) => n.createdAt))} />
+          <button className={btnGhost} onClick={downloadNoticesPdf}>
+            <FileText size={17} /> PDF ডাউনলোড
+          </button>
+        </div>
       </div>
       <form className={cardCls} onSubmit={(e) => {
         e.preventDefault();
         if (!title.trim()) return;
-        onAdd(title.trim(), body.trim()); setTitle(""); setBody("");
+        onAdd(title.trim(), body.trim()); setTitle(""); setBody(""); setMonthFilter("all");
       }}>
         <div className="space-y-4">
           <Field label="নোটিশের শিরোনাম">
@@ -3404,12 +3541,15 @@ function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
           <button type="submit" className={btnAccent}><Bell size={17} /> নোটিশ প্রকাশ করুন</button>
         </div>
       </form>
-      {state.notices.length === 0 ? (
-        <EmptyState icon={Bell} title="এখনো কোনো নোটিশ প্রকাশ করা হয়নি"
-          text="ওপরে শিরোনাম লিখে প্রথম নোটিশটি প্রকাশ করুন।" />
+      {notices.length === 0 ? (
+        <EmptyState icon={Bell}
+          title={monthFilter === "all" ? "এখনো কোনো নোটিশ প্রকাশ করা হয়নি" : `${calMonthLabel(monthFilter)}-এ কোনো নোটিশ নেই`}
+          text={monthFilter === "all"
+            ? "ওপরে শিরোনাম লিখে প্রথম নোটিশটি প্রকাশ করুন।"
+            : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে সব নোটিশ দেখুন।"} />
       ) : (
         <div className="stagger space-y-3">
-          {state.notices.map((n: any) => (
+          {notices.map((n: any) => (
             <div key={n.id} className="card-lift relative overflow-hidden rounded-3xl border border-white/70 bg-white/95 p-5 pl-6 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]">
               <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-amber-400 to-orange-600" />
               <div className="flex items-start justify-between gap-3">
@@ -3440,18 +3580,24 @@ const TICKET_STATUS: Record<Ticket["status"], string> = {
 };
 
 function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
+  // মাস ছাঁকনি: default সব মাস (অপেক্ষমাণ অভিযোগ যেন আড়ালে না
+  // পড়ে); মাস বাছলে শুধু ওই মাসে আসা অভিযোগ (screen ও PDF)।
+  const [monthFilter, setMonthFilter] = useState("all");
+  const tickets = monthFilter === "all"
+    ? state.tickets
+    : state.tickets.filter((t: Ticket) => calMonthKey(t.createdAt) === monthFilter);
   const downloadTicketsPdf = async () => {
     try {
-      await downloadSheetPdf(`অভিযোগ-তালিকা-${todayISO().slice(0, 7)}.pdf`, {
+      await downloadSheetPdf(`অভিযোগ-তালিকা-${monthFilter === "all" ? todayISO().slice(0, 7) : monthFilter}.pdf`, {
         title: "অভিযোগ ও অনুরোধ",
-        subtitle: `মোট ${bnNum(state.tickets.length)}টি · ${fmtDate(todayISO())}`,
+        subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · মোট ${bnNum(tickets.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
           { header: "নাম", width: 2.4 },
           { header: "ফ্ল্যাট/রুম", width: 1.8 },
           { header: "অভিযোগ", width: 5.2 },
           { header: "অবস্থা", width: 1.6 },
         ],
-        rows: state.tickets.map((t: Ticket) => {
+        rows: tickets.map((t: Ticket) => {
           const b = boarderById(t.boarderId);
           return [
             { text: b?.name || "—", sub: fmtDate(t.createdAt.slice(0, 10)), tone: "strong" as const },
@@ -3465,7 +3611,7 @@ function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
                 : { text: TICKET_STATUS[t.status] },
           ];
         }),
-        emptyText: "এখনো কোনো অভিযোগ বা অনুরোধ আসেনি।",
+        emptyText: monthFilter === "all" ? "এখনো কোনো অভিযোগ বা অনুরোধ আসেনি।" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ বা অনুরোধ আসেনি।`,
       });
       showToast("অভিযোগের PDF ডাউনলোড হয়েছে।");
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
@@ -3474,17 +3620,24 @@ function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
     <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
-          sub="বর্ডারদের অভিযোগ এখানে আসবে।" />
-        <button className={btnGhost} onClick={downloadTicketsPdf}>
-          <FileText size={17} /> PDF ডাউনলোড
-        </button>
+          sub="বর্ডারদের অভিযোগ এখানে আসবে। মাস বেছে বিগত মাসের অভিযোগও দেখা যাবে।" />
+        <div className="flex flex-wrap gap-2">
+          <MonthSelect value={monthFilter} onChange={setMonthFilter}
+            options={calendarMonthOptions(state.tickets.map((t: Ticket) => t.createdAt))} />
+          <button className={btnGhost} onClick={downloadTicketsPdf}>
+            <FileText size={17} /> PDF ডাউনলোড
+          </button>
+        </div>
       </div>
-      {state.tickets.length === 0 ? (
-        <EmptyState icon={Wrench} title="এখনো কোনো অভিযোগ বা অনুরোধ আসেনি"
-          text="বর্ডার পোর্টাল থেকে কেউ পাঠালে এখানে দেখা যাবে।" />
+      {tickets.length === 0 ? (
+        <EmptyState icon={Wrench}
+          title={monthFilter === "all" ? "এখনো কোনো অভিযোগ বা অনুরোধ আসেনি" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ আসেনি`}
+          text={monthFilter === "all"
+            ? "বর্ডার পোর্টাল থেকে কেউ পাঠালে এখানে দেখা যাবে।"
+            : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে সব অভিযোগ দেখুন।"} />
       ) : (
         <div className="stagger space-y-3">
-          {state.tickets.map((t: Ticket) => (
+          {tickets.map((t: Ticket) => (
             <TicketCard key={t.id} ticket={t} boarder={boarderById(t.boarderId)} onUpdate={onUpdate} />
           ))}
         </div>
@@ -4345,7 +4498,7 @@ function AdminGuideline() {
         {
           heading: "তালিকা দেখা ও খোঁজা",
           steps: [
-            "“বর্ডার তালিকা” হলো প্রধান page — ক্রমিক নম্বরসহ সব বর্ডার, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে।",
+            "“বর্ডার তালিকা” হলো প্রধান page — ক্রমিক নম্বরসহ সব বর্ডার, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে। ওপরের “মাস” dropdown থেকে মাস বদলে বিগত মাসের আদায়/বকেয়াও দেখা যাবে।",
             "নাম, username, ফ্ল্যাট বা মোবাইল লিখে খুঁজতে পারবেন।",
             "কোনো বর্ডারের ওপর চাপ দিলে তাঁর বিস্তারিত page খুলবে — তথ্য, মাসে মাসে হিসাব, আদায়ের ইতিহাস আর রশিদ।",
             "“ফ্ল্যাট/রুম অনুযায়ী” tab-এ তলা → ফ্ল্যাট → রুম সাজানো অবস্থায় কে কোথায় আছেন দেখা যাবে।",
@@ -4381,6 +4534,16 @@ function AdminGuideline() {
             "“মাসের সেটিংস”-এ মিল রেট আর ওয়াইফাই বিল বসিয়ে save করুন — save হলেই সবার হিসাবে সঙ্গে সঙ্গে যোগ হয়ে যাবে।",
             "জমা দেওয়ার শেষ তারিখ থাকলে বসান — বর্ডাররা পোর্টালে তা দেখতে পাবেন।",
             "মিল রেট বসানো না থাকলে page-এ সতর্কতা দেখাবে; ডাইনিং চার্জ তখন হিসাব হবে না।",
+          ],
+        },
+        {
+          heading: "বিগত মাসের হিসাব দেখা (মাস সিলেক্টর)",
+          steps: [
+            "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে, যেমন ডিসেম্বর ২০২৬ নাকি ডিসেম্বর ২০২৫। মাসের তালিকা হিসাবের তথ্য থেকেই নিজে তৈরি হয়।",
+            "“বর্ডার তালিকা” আর “ফ্ল্যাট/রুম অনুযায়ী” page-এ মাস বদলালে প্রতি বর্ডারের আদায় আর বকেয়া/অগ্রিম ওই মাসের হিসাব অনুযায়ী দেখাবে। Default সর্বশেষ মাস।",
+            "“অভিযোগ”, “নোটিশ” আর “পরিবর্তনের খাতা” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
+            "PDF download-ও বেছে নেওয়া মাসেরই হবে — file-এর নামেও ওই মাস থাকবে।",
+            "বিগত মাসের হিসাব শুধু দেখার জন্য। লক করা মাসের হিসাব বদলানো যাবে না — বদলাতে হলে আগে আনলক করতে হবে।",
           ],
         },
         {
@@ -4490,7 +4653,7 @@ function AdminGuideline() {
           steps: [
             "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ, অভিযোগ, পরিবর্তনের খাতা।",
             "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
-            "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের এই মাসের আদায় আর সর্বশেষ হিসাব থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে।",
+            "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের বেছে নেওয়া মাসের আদায় আর বকেয়া/অগ্রিম থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে। বিগত মাসের PDF লাগলে আগে ওপরে মাস বেছে তারপর download করুন।",
             "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
           ],
         },
