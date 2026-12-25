@@ -47,6 +47,30 @@ const waLink = (num: string): string => {
   if (d.startsWith("01") && d.length === 11) d = "880" + d.slice(1);
   return `https://wa.me/${d}`;
 };
+/** WhatsApp brand glyph (speech bubble + handset), drawn inline since
+ *  lucide has no brand icons. */
+const WhatsAppIcon = ({ size = 18 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M20.52 3.48A11.87 11.87 0 0 0 12.04 0C5.46 0 .1 5.35.1 11.93c0 2.1.55 4.16 1.6 5.97L0 24l6.27-1.64a11.9 11.9 0 0 0 5.76 1.47h.01c6.58 0 11.93-5.35 11.93-11.93 0-3.19-1.24-6.19-3.45-8.42ZM12.04 21.8a9.82 9.82 0 0 1-5-1.37l-.36-.21-3.72.97 1-3.63-.24-.37a9.86 9.86 0 0 1-1.51-5.26C2.21 6.5 6.62 2.09 12.05 2.09c2.63 0 5.1 1.02 6.96 2.88a9.82 9.82 0 0 1 2.88 6.96c0 5.43-4.42 9.87-9.85 9.87Zm5.4-7.38c-.3-.15-1.75-.86-2.02-.96-.27-.1-.47-.15-.67.15-.2.3-.77.96-.94 1.16-.17.2-.35.22-.65.07-.3-.15-1.25-.46-2.38-1.47-.88-.79-1.47-1.76-1.64-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.5 0 1.47 1.07 2.89 1.22 3.09.15.2 2.1 3.21 5.1 4.5.71.31 1.27.49 1.7.63.72.23 1.37.2 1.88.12.57-.09 1.75-.72 2-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35Z" />
+  </svg>
+);
+
+/** ছোট WhatsApp icon বাটন — click করলে সরাসরি ওই বর্ডারের WhatsApp
+ *  chat খুলবে। কার্ড/সারিতে বসালে click যেন info না খোলে, তাই
+ *  stopPropagation করা। নম্বর না থাকলে কিছুই দেখায় না। */
+const WhatsAppButton = ({ num, name, small }: { num?: string; name?: string; small?: boolean }) => {
+  if (!num || !num.replace(/\D/g, "")) return null;
+  return (
+    <a href={waLink(num)} target="_blank" rel="noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      aria-label={name ? `${name}-কে WhatsApp-এ message দিন` : "WhatsApp-এ message দিন"}
+      title="WhatsApp-এ message দিন"
+      className={`inline-flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow-md shadow-emerald-600/30 transition hover:brightness-110 active:scale-95 ${small ? "h-8 w-8" : "h-10 w-10"}`}>
+      <WhatsAppIcon size={small ? 16 : 20} />
+    </a>
+  );
+};
+
 const ACTORS: Actor[] = ["Admin", "Moderator"];
 
 /** Cash is "ক্যাশ" so it never reads like the "নগদ (Nagad)" mobile wallet.
@@ -2525,8 +2549,9 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     const e = left ? latestEntryOf(b.id) : entryOf(b.id);
     const eMonth = e ? monthById.get(e.monthId) : undefined;
     return (
-      <button key={b.id} onClick={() => onOpenBoarder(b)}
-        className={`card-lift w-full rounded-3xl border border-white/70 bg-white/95 p-4 text-left shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] transition active:scale-[0.99] ${left ? "opacity-80" : ""}`}>
+      <div key={b.id} role="button" tabIndex={0} onClick={() => onOpenBoarder(b)}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenBoarder(b); } }}
+        className={`card-lift w-full cursor-pointer rounded-3xl border border-white/70 bg-white/95 p-4 text-left shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] transition active:scale-[0.99] ${left ? "opacity-80" : ""}`}>
         <div className="flex items-start gap-3">
           <span className="relative shrink-0">
             <Avatar name={b.name} />
@@ -2545,7 +2570,12 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                 <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[13px] font-bold text-sky-800 ring-1 ring-sky-100">{floorLabel(floorOf(b.flatNumber))}</span>
               )}
             </span>
-            {b.mobile && <span className="mt-1 block text-sm font-medium text-slate-500">{b.mobile}</span>}
+            {b.mobile && (
+              <span className="mt-1 flex items-center gap-2 text-sm font-medium text-slate-500">
+                {b.mobile}
+                <WhatsAppButton num={b.mobile} name={b.name} small />
+              </span>
+            )}
             <span className="mt-0.5 block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
             {left && b.leaveDate && (
               <span className="mt-0.5 block text-[13px] font-semibold text-slate-500">চলে গেছেন: {fmtDate(b.leaveDate)}</span>
@@ -2567,7 +2597,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
             </span>
           ))}
         </span>
-      </button>
+      </div>
     );
   };
 
@@ -2602,7 +2632,12 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                       <b className="text-slate-900">{b.name}</b>
                       <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
                       {left && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">বিদায়ী</span>}
-                      {b.mobile && <span className="block text-sm font-medium text-slate-500">{b.mobile}</span>}
+                      {b.mobile && (
+                        <span className="flex items-center gap-2 text-sm font-medium text-slate-500">
+                          {b.mobile}
+                          <WhatsAppButton num={b.mobile} name={b.name} small />
+                        </span>
+                      )}
                       <span className="block text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
                       {left && b.leaveDate && (
                         <span className="block text-[13px] font-semibold text-slate-500">চলে গেছেন: {fmtDate(b.leaveDate)}</span>
@@ -2987,7 +3022,12 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
               {b.status === "left" && <span className="rounded-full bg-white/25 px-2.5 py-0.5 text-[13px] font-bold">চলে গেছেন</span>}
             </p>
             <p className="mt-2.5 text-sm leading-relaxed text-teal-50/95">
-              {b.mobile && <>মোবাইল: {b.mobile}<br /></>}
+              {b.mobile && (
+                <span className="mb-1 flex items-center gap-2">
+                  WhatsApp: <b>{b.mobile}</b>
+                  <WhatsAppButton num={b.mobile} name={b.name} />
+                </span>
+              )}
               {b.emergency && <>জরুরি যোগাযোগ: {b.emergency}<br /></>}
               যোগদান: {fmtDate(b.joinDate)}
               {b.leaveDate && <> · চলে গেছেন: {fmtDate(b.leaveDate)}</>}
@@ -3012,10 +3052,11 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
                 <Copy size={14} /> Copy
               </button>
             </p>
-            <p className="mt-1 text-[13px] text-teal-100/85">
-              বর্ডার এই username আর সবার common PIN দিয়ে পোর্টালে ঢুকবেন।
-              {usernameHasSuffix && " একই username আরেকজনের থাকায় শেষে সংখ্যা যোগ হয়েছে।"}
-            </p>
+            {usernameHasSuffix && (
+              <p className="mt-1 text-[13px] text-teal-100/85">
+                একই username আরেকজনের থাকায় শেষে সংখ্যা যোগ হয়েছে।
+              </p>
+            )}
             </div>
           </div>
           <div className="glass rounded-2xl px-4 py-3 text-right">
@@ -3816,11 +3857,11 @@ function BoarderForm({ initial, state, onClose, onSave }: {
         }
         const mobileDigits = mobile.replace(/\D/g, "");
         if (mobile.trim() && !/^(880)?01\d{9}$/.test(mobileDigits) &&
-            !confirm("মোবাইল নম্বরটি ঠিক মনে হচ্ছে না (11 সংখ্যার 01 দিয়ে শুরু হওয়ার কথা)। তবু সংরক্ষণ করবেন?")) return;
+            !confirm("WhatsApp নম্বরটি ঠিক মনে হচ্ছে না (11 সংখ্যার 01 দিয়ে শুরু হওয়ার কথা)। তবু সংরক্ষণ করবেন?")) return;
         const dup = mobileDigits && state.boarders.some((x: Boarder) =>
           x.id !== initial?.id && x.status === "active" &&
           x.mobile.replace(/\D/g, "").endsWith(mobileDigits.slice(-11)));
-        if (dup && !confirm("এই মোবাইল নম্বরে আরেকজন বর্তমান বর্ডার আছেন। তবু যোগ করবেন?")) return;
+        if (dup && !confirm("এই WhatsApp নম্বরে আরেকজন বর্তমান বর্ডার আছেন। তবু যোগ করবেন?")) return;
         if ((Number(rent) || 0) <= 0 &&
             !confirm("ভাড়া ০ টাকা বসানো হয়েছে। পরে হিসাবের ঘরে বদলাতে পারবেন। তবু সংরক্ষণ করবেন?")) return;
         onSave({
@@ -3841,7 +3882,7 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           <Field label="নাম">
             <input className={inputClsCompact} value={name} required onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="মোবাইল নম্বর">
+          <Field label="WhatsApp নম্বর">
             <input className={inputClsCompact} value={mobile} inputMode="tel" placeholder="01XXXXXXXXX"
               onChange={(e) => setMobile(e.target.value)} />
           </Field>
@@ -5426,7 +5467,7 @@ function AdminGuideline() {
           heading: "বর্ডার যোগ করা",
           steps: [
             "“বর্ডার তালিকা” page থেকে “বর্ডার যোগ করুন” চাপুন।",
-            "নাম, মোবাইল, জরুরি যোগাযোগ, যোগদানের তারিখ বসান।",
+            "নাম, WhatsApp নম্বর, জরুরি যোগাযোগ, যোগদানের তারিখ বসান।",
             "ফ্ল্যাট নম্বর (যেমন 603) আর রুম (A/B/C) বসান — তলা ফ্ল্যাট নম্বর থেকেই বোঝা যাবে, তালিকা তলা → ফ্ল্যাট → রুম অনুযায়ী নিজে সাজিয়ে যাবে।",
             "তাঁর নিজের ভাড়া বসান — একই রুমে থাকলেও প্রত্যেকের ভাড়া আলাদা হতে পারে।",
             "ওয়াইফাই ও ডাইনিং চালু থাকবে কিনা ঠিক করুন, জামানত থাকলে বসান, তারপর save করুন।",
@@ -5439,6 +5480,7 @@ function AdminGuideline() {
             "“বর্ডার তালিকা” হলো প্রধান page — মূল অংশে ক্রমিক নম্বরসহ সক্রিয় বর্ডাররা, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে; নিচে আলাদা “বিদায়ী বর্ডার” section-এ চেক-আউট করা বর্ডাররা নিজস্ব ক্রমিকসহ। ওপরের “মাস” dropdown থেকে মাস বদলে বিগত মাসের আদায়/বকেয়াও দেখা যাবে।",
             "নাম, username, ফ্ল্যাট বা মোবাইল লিখে খুঁজতে পারবেন।",
             "কোনো বর্ডারের ওপর চাপ দিলে তাঁর বিস্তারিত page খুলবে — তথ্য, মাসে মাসে হিসাব, আদায়ের ইতিহাস আর রশিদ।",
+            "বর্ডারের WhatsApp নম্বরের পাশে সবুজ WhatsApp icon থাকবে (তালিকার কার্ডে আর বিস্তারিত page-এ) — icon-এ চাপ দিলেই সরাসরি তাঁর WhatsApp chat খুলবে, message দেওয়া যাবে।",
             "“ফ্ল্যাট/রুম অনুযায়ী” tab-এ তলা → ফ্ল্যাট → রুম সাজানো অবস্থায় কে কোথায় আছেন দেখা যাবে।",
           ],
         },
