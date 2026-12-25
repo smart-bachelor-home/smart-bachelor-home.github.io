@@ -11,7 +11,10 @@ export interface Settings {
   // In cloud mode the PIN itself never leaves the database (bcrypt hash);
   // pinSet only records that one exists so the UI can show its status.
   pinSet?: boolean;
-  vacancyInfo: string; // Admin/Moderator-written public vacancy note (empty = ask to contact)
+  // পুরো বাসার মোট সিট (Admin/Moderator একবার বসান)। খালি সিট =
+  // মোট সিট − সক্রিয় বর্ডার, সবসময় auto হিসাব। 0 = এখনো বসানো হয়নি,
+  // তখন public page-এ সংখ্যা দেখায় না (invented সংখ্যা নয়)।
+  totalSeats: number;
 }
 
 /** Boarder-centric model: a boarder carries their flat number (e.g. 603)

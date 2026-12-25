@@ -65,7 +65,7 @@ function initialState(): AppState {
   const now = new Date();
   return {
     version: 2,
-    settings: { address: "", phone: "", whatsapp: "", pin: "", vacancyInfo: "" },
+    settings: { address: "", phone: "", whatsapp: "", pin: "", totalSeats: 0 },
     boarders: [],
     months: [{
       id: uid(), year: now.getFullYear(), month: now.getMonth() + 1,
@@ -91,7 +91,8 @@ function migrateState(raw: unknown): AppState | null {
   const settings = {
     address: p.settings.address || "", phone: p.settings.phone || "",
     whatsapp: p.settings.whatsapp || "", pin: p.settings.pin || "",
-    vacancyInfo: p.settings.vacancyInfo || "",
+    // পুরনো manual খালি-সিট লেখা (vacancyInfo) আর নেই — মোট সিট থেকে auto।
+    totalSeats: Math.max(0, Math.floor(Number(p.settings.totalSeats) || 0)),
   };
   // পুরনো ভূমিকার নাম থাকলে নতুন দুই নামে মেলানো (খাতা/রশিদ/নোটিশে)
   const roleLabel = (v: any): string =>
@@ -1002,6 +1003,13 @@ export default function Page() {
     const pubSettings = CLOUD_MODE && publicSettings && !actor
       ? { ...state.settings, ...publicSettings }
       : state.settings;
+    // খালি সিট auto: মোট সিট − সক্রিয় বর্ডার। Cloud-এ login ছাড়া
+    // public_settings RPC থেকে শুধু সংখ্যা দুটো আসে, নাম আসে না।
+    const totalSeats = Math.max(0, Math.floor(Number(pubSettings.totalSeats) || 0));
+    const activeBoarders = CLOUD_MODE && publicSettings && !actor
+      ? Math.max(0, Math.floor(Number(publicSettings.activeBoarders) || 0))
+      : state.boarders.filter((b) => b.status === "active").length;
+    const vacantSeats = Math.max(0, totalSeats - activeBoarders);
     return (
       <div className="min-h-screen">
         {header}{storageBanner}
@@ -1071,8 +1079,16 @@ export default function Page() {
                   <span className="glass flex h-10 w-10 items-center justify-center rounded-xl"><BedDouble size={20} /></span>
                   খালি সিট
                 </h2>
-                {pubSettings.vacancyInfo ? (
-                  <p className="mt-3 whitespace-pre-wrap text-[16px] leading-relaxed text-white/95">{pubSettings.vacancyInfo}</p>
+                {totalSeats > 0 ? (
+                  vacantSeats > 0 ? (
+                    <p className="mt-3 text-[16px] leading-relaxed text-white/95">
+                      খালি সিট: <span className="text-2xl font-bold">{bnNum(vacantSeats)}টি</span>
+                    </p>
+                  ) : (
+                    <p className="mt-3 text-[16px] leading-relaxed text-white/95">
+                      এখন কোনো সিট খালি নেই।
+                    </p>
+                  )
                 ) : (
                   <p className="mt-3 text-[16px] leading-relaxed text-white/95">
                     খালি সিট আছে কিনা জানতে যোগাযোগ করুন।
@@ -1735,6 +1751,10 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
     : 0;
   const flatCount = new Set(state.boarders.filter((b: Boarder) => b.status === "active")
     .map((b: Boarder) => b.flatNumber).filter(Boolean)).size;
+  // খালি সিট auto: মোট সিট (সেটিংসে একবার বসানো) − সক্রিয় বর্ডার।
+  const totalSeats = Math.max(0, Math.floor(Number(state.settings.totalSeats) || 0));
+  const vacantSeats = Math.max(0, totalSeats - activeCount);
+  const seatsOver = totalSeats > 0 && activeCount > totalSeats;
 
   const dueBadge = (e?: BillingEntry) => {
     if (!e) return <span className="text-slate-400">—</span>;
@@ -1758,7 +1778,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
         </button>
       </div>
 
-      <div className="stagger grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="stagger grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatCard icon={Users} label="মোট বর্ডার" value={`${bnNum(activeCount)} জন`}
           sub={`${bnNum(flatCount)}টি ফ্ল্যাটে আছেন`}
           tile="from-teal-500 to-emerald-600 shadow-emerald-600/35" glow="bg-emerald-300/30" />
@@ -1771,7 +1791,20 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
         <StatCard icon={Building2} label="ফ্ল্যাট" value={`${bnNum(flatCount)}টি`}
           sub={flatCount > 0 ? `${bnNum(activeCount)} জন বর্ডার আছেন` : "বর্ডার যোগ করলেই সাজিয়ে যাবে"}
           tile="from-sky-500 to-blue-600 shadow-blue-500/35" glow="bg-sky-300/30" />
+        <StatCard icon={BedDouble} label="খালি সিট"
+          value={totalSeats > 0 ? `${bnNum(vacantSeats)}টি` : "—"}
+          sub={totalSeats > 0
+            ? `মোট ${bnNum(totalSeats)}টি সিট · সক্রিয় বর্ডার ${bnNum(activeCount)} জন`
+            : "সেটিংসে মোট সিট বসান"}
+          tile="from-violet-500 to-purple-600 shadow-purple-500/35" glow="bg-violet-300/30" />
       </div>
+
+      {seatsOver && (
+        <div className="flex items-start gap-2.5 rounded-3xl border border-red-200 bg-red-50 p-4 font-medium text-red-900 sm:p-5">
+          <AlertTriangle size={20} className="mt-0.5 shrink-0 text-red-600" />
+          <span>মোট সিটের ({bnNum(totalSeats)}টি) চেয়ে সক্রিয় বর্ডার বেশি ({bnNum(activeCount)} জন) — সেটিংসে মোট সিট সংখ্যা ঠিক করুন।</span>
+        </div>
+      )}
 
       {backupStale && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 shadow-[0_12px_32px_-18px_rgba(217,119,6,0.55)] sm:p-5">
@@ -3444,7 +3477,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
   const [address, setAddress] = useState(state.settings.address);
   const [phone, setPhone] = useState(state.settings.phone);
   const [whatsapp, setWhatsapp] = useState(state.settings.whatsapp);
-  const [vacancyInfo, setVacancyInfo] = useState(state.settings.vacancyInfo || "");
+  const [totalSeats, setTotalSeats] = useState(state.settings.totalSeats ? String(state.settings.totalSeats) : "");
   const [pin, setPin] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -3493,15 +3526,30 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
             <input className={inputCls} value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
           </Field>
         </div>
-        <div className="mt-4">
-          <Field label="খালি সিটের তথ্য (পাবলিক পেজে দেখা যাবে)">
-            <textarea className={inputCls} rows={2} value={vacancyInfo}
-              placeholder="যেমন: ৬ষ্ঠ তলায় ২টি সিট খালি আছে।"
-              onChange={(e) => setVacancyInfo(e.target.value)} />
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <Field label="মোট সিট সংখ্যা (পুরো বাসা)">
+            <input className={inputCls} inputMode="numeric" value={totalSeats}
+              placeholder="যেমন: ৪০"
+              onChange={(e) => setTotalSeats(e.target.value)} />
           </Field>
+          <p className="self-end pb-2 text-sm leading-relaxed text-slate-600">
+            {(() => {
+              const total = Math.max(0, Math.floor(Number(totalSeats.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)))) || 0));
+              const active = state.boarders.filter((b: Boarder) => b.status === "active").length;
+              return total > 0
+                ? `খালি সিট auto হিসাব হবে: মোট ${bnNum(total)} − সক্রিয় বর্ডার ${bnNum(active)} = ${bnNum(Math.max(0, total - active))}টি।`
+                : "মোট সিট বসালে খালি সিট auto হিসাব হয়ে পাবলিক পেজে দেখাবে।";
+            })()}
+          </p>
         </div>
         <button className={`${btnPrimary} mt-4`}
-          onClick={() => onSave({ address, phone, whatsapp, vacancyInfo: vacancyInfo.trim() }, "যোগাযোগের তথ্য হালনাগাদ")}>
+          onClick={() => {
+            const total = Math.floor(Number(totalSeats.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d))).trim()) || 0);
+            if (total < 0 || (totalSeats.trim() && !/^[0-9০-৯]+$/.test(totalSeats.trim()))) {
+              showToast("মোট সিট সংখ্যা ঠিকমতো লিখুন।"); return;
+            }
+            onSave({ address, phone, whatsapp, totalSeats: total }, "যোগাযোগের তথ্য ও মোট সিট হালনাগাদ");
+          }}>
           সংরক্ষণ করুন
         </button>
       </div>
@@ -3771,6 +3819,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
         "Admin/Moderator নিয়োগ: সেটিংস → অ্যাডমিন ব্যবস্থাপনা। নাম, email, ভূমিকা আর password বসিয়ে যোগ করুন, তারপর email ও password তাঁকে বুঝিয়ে দিন।",
         "বাদ দেওয়া: একই তালিকা থেকে কাউকে বন্ধ করুন — তিনি আর হিসাব দেখতে পাবেন না।",
         "বর্ডার PIN: সেটিংস থেকে সবার common PIN ঠিক করুন (৪–৮ সংখ্যা) আর বর্ডারদের জানিয়ে দিন।",
+        "খালি সিট: সেটিংসে পুরো বাসার মোট সিট সংখ্যা একবার বসান — খালি সিট (মোট − সক্রিয় বর্ডার) auto হিসাব হয়ে পাবলিক পেজে দেখাবে।",
         "নোটিশ: নোটিশ ট্যাব থেকে ঘোষণা দিন — বর্ডাররা পোর্টালে দেখবেন।",
         "অভিযোগ: অভিযোগ ট্যাবে বর্ডারদের পাঠানো অভিযোগ দেখে অবস্থা বদলান।",
         "ব্যাকআপ: সেটিংস থেকে সপ্তাহে বা মাসে একবার ব্যাকআপ ফাইল রাখুন।",

@@ -116,7 +116,11 @@ export interface PublicSettings {
   address: string;
   phone: string;
   whatsapp: string;
-  vacancyInfo: string;
+  /** পুরো বাসার মোট সিট (0 = এখনো বসানো হয়নি)। */
+  totalSeats: number;
+  /** সক্রিয় বর্ডার সংখ্যা — শুধু সংখ্যা, নাম নয়। খালি সিট =
+   *  totalSeats − activeBoarders, public page-এ auto হিসাব। */
+  activeBoarders: number;
   pinSet: boolean;
 }
 

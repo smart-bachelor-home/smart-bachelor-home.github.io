@@ -221,7 +221,9 @@ $$;
 -- Public / portal RPCs (anon চালাতে পারে, কিন্তু সীমিত তথ্যই পায়)
 -- ---------------------------------------------------------------------
 
--- Public পেজের যোগাযোগের তথ্য (ব্যক্তিগত হিসাব নয়)
+-- Public পেজের যোগাযোগের তথ্য (ব্যক্তিগত হিসাব নয়)।
+-- খালি সিট auto হিসাবের জন্য মোট সিট ও সক্রিয় বর্ডার সংখ্যা —
+-- শুধু সংখ্যা দুটো, কারো নাম নয়। খালি = মোট − সক্রিয়।
 create or replace function public.public_settings()
 returns jsonb
 language sql stable security definer set search_path = public
@@ -230,7 +232,12 @@ as $$
     'address', coalesce(s.data -> 'settings' ->> 'address', ''),
     'phone', coalesce(s.data -> 'settings' ->> 'phone', ''),
     'whatsapp', coalesce(s.data -> 'settings' ->> 'whatsapp', ''),
-    'vacancyInfo', coalesce(s.data -> 'settings' ->> 'vacancyInfo', ''),
+    'totalSeats', coalesce((s.data -> 'settings' ->> 'totalSeats')::int, 0),
+    'activeBoarders', (
+      select count(*)::int
+      from jsonb_array_elements(coalesce(s.data -> 'boarders', '[]'::jsonb)) b
+      where coalesce(b ->> 'status', 'active') = 'active'
+    ),
     'pinSet', (select pin_hash is not null from public.portal_pin where id = 1)
   )
   from public.app_state s where s.id = 1;
@@ -405,7 +412,7 @@ begin
       'whatsapp', coalesce(state -> 'settings' ->> 'whatsapp', ''),
       'pin', '',
       'pinSet', true,
-      'vacancyInfo', coalesce(state -> 'settings' ->> 'vacancyInfo', '')
+      'totalSeats', coalesce((state -> 'settings' ->> 'totalSeats')::int, 0)
     ),
     'boarders', jsonb_build_array(me),
     'months', coalesce(state -> 'months', '[]'::jsonb),
