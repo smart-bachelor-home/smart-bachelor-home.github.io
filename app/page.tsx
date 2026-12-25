@@ -27,6 +27,7 @@ import {
   findBoarderByUsername, floorLabel, floorOf, fmtDate, fmtDateTime, ledgerDue,
   money, monthLabel, normalizeRoomName, normalizeUsername, todayISO, uid,
 } from "@/lib/utils";
+import { receiptPngBlob } from "@/lib/receipt-png";
 import {
   SAMPLE_MEAL_RATE, SAMPLE_WIFI, addSampleData, hasSampleData, removeSampleData,
 } from "@/lib/sample";
@@ -238,14 +239,14 @@ function Modal({ title, onClose, children, wide }: {
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#06202e]/60 p-0 backdrop-blur-[3px] sm:items-center sm:p-4">
-      <div className={`animate-pop max-h-[94vh] w-full overflow-y-auto rounded-t-[26px] bg-[#fbfdfd] shadow-2xl ring-1 ring-white/40 sm:rounded-[26px] ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] px-5 py-4 text-white sm:px-6">
-          <h3 className="min-w-0 truncate text-lg font-bold">{title}</h3>
+      <div className={`animate-pop max-h-[96dvh] w-full overflow-y-auto rounded-t-[26px] bg-[#fbfdfd] shadow-2xl ring-1 ring-white/40 sm:rounded-[26px] ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] px-5 py-2.5 text-white sm:px-6">
+          <h3 className="min-w-0 truncate text-[17px] font-bold">{title}</h3>
           <button onClick={onClose} aria-label="বন্ধ করুন" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 transition hover:bg-white/30 active:scale-95">
             <X size={19} />
           </button>
         </div>
-        <div className="p-5 sm:p-6">{children}</div>
+        <div className="p-4 sm:p-5">{children}</div>
       </div>
     </div>
   );
@@ -2788,7 +2789,7 @@ function BoarderForm({ initial, state, onClose, onSave }: {
 
   return (
     <Modal title={initial ? "বর্ডারের তথ্য বদলান" : "বর্ডার যোগ করুন"} onClose={onClose} wide>
-      <form className="space-y-4" onSubmit={(e) => {
+      <form className="space-y-3" onSubmit={(e) => {
         e.preventDefault();
         if (!/\d/.test(flatNumber)) {
           alert("ফ্ল্যাট নম্বরে অন্তত একটি সংখ্যা থাকতে হবে — যেমন 603। প্রথম সংখ্যা থেকেই তলা বোঝা যাবে।");
@@ -2816,30 +2817,30 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           status: initial?.status || "active", remarks,
         });
       }}>
-        <div className="rounded-3xl bg-gradient-to-br from-teal-50 to-emerald-50/60 p-4 ring-1 ring-teal-100 sm:p-5">
-          <h4 className="mb-3.5 flex items-center gap-2 font-bold text-teal-950">
+        <div className="rounded-2xl bg-gradient-to-br from-teal-50 to-emerald-50/60 p-3 ring-1 ring-teal-100 sm:p-4">
+          <h4 className="mb-2 flex items-center gap-2 font-bold text-teal-950">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow"><UserRound size={16} /></span>
             ব্যক্তিগত তথ্য
           </h4>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
           <Field label="নাম">
-            <input className={inputCls} value={name} required onChange={(e) => setName(e.target.value)} />
+            <input className={inputClsCompact} value={name} required onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="মোবাইল নম্বর">
-            <input className={inputCls} value={mobile} inputMode="tel" placeholder="01XXXXXXXXX"
+            <input className={inputClsCompact} value={mobile} inputMode="tel" placeholder="01XXXXXXXXX"
               onChange={(e) => setMobile(e.target.value)} />
           </Field>
           </div>
         </div>
-        <div className="rounded-3xl bg-gradient-to-br from-sky-50 to-blue-50/60 p-4 ring-1 ring-sky-100 sm:p-5">
-          <h4 className="mb-3.5 flex items-center gap-2 font-bold text-sky-950">
+        <div className="rounded-2xl bg-gradient-to-br from-sky-50 to-blue-50/60 p-3 ring-1 ring-sky-100 sm:p-4">
+          <h4 className="mb-2 flex items-center gap-2 font-bold text-sky-950">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow"><Building2 size={16} /></span>
             থাকার তথ্য — ফ্ল্যাট ও রুম
           </h4>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
           <Field label="ফ্ল্যাট নম্বর">
             <div className="flex items-center gap-3">
-              <input className={inputCls} value={flatNumber} required placeholder="যেমন 603"
+              <input className={inputClsCompact} value={flatNumber} required placeholder="যেমন 603"
                 inputMode="numeric" list="known-flats"
                 onChange={(e) => setFlatNumber(e.target.value)} />
               {floor > 0 && (
@@ -2860,14 +2861,14 @@ function BoarderForm({ initial, state, onClose, onSave }: {
               {["A", "B", "C", "D"].map((r) => (
                 <button key={r} type="button"
                   onClick={() => setRoomName(r)}
-                  className={`min-h-[48px] flex-1 rounded-xl border-2 text-[16px] font-bold transition active:scale-[0.97] ${
+                  className={`min-h-[44px] flex-1 rounded-xl border-2 text-[16px] font-bold transition active:scale-[0.97] ${
                     normalizeRoomName(roomName) === r
                       ? "border-transparent bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-lg shadow-orange-500/35"
                       : "border-slate-200 bg-white text-slate-700 hover:border-amber-400 hover:text-amber-700"}`}>
                   {r}
                 </button>
               ))}
-              <input className={`${inputCls} flex-1`} value={roomName} placeholder="অন্য নাম"
+              <input className={`${inputClsCompact} flex-1`} value={roomName} placeholder="অন্য নাম"
                 onChange={(e) => setRoomName(e.target.value)} />
             </div>
             {roomMates.length > 0 && (
@@ -2878,31 +2879,31 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           </Field>
           </div>
         </div>
-        <div className="rounded-3xl bg-gradient-to-br from-amber-50 to-orange-50/60 p-4 ring-1 ring-amber-100 sm:p-5">
-          <h4 className="mb-3.5 flex items-center gap-2 font-bold text-amber-950">
+        <div className="rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/60 p-3 ring-1 ring-amber-100 sm:p-4">
+          <h4 className="mb-2 flex items-center gap-2 font-bold text-amber-950">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><Wallet size={16} /></span>
             ভাড়া ও সুবিধা
           </h4>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
           <Field label="এই বর্ডারের মাসিক ভাড়া (টাকা)">
-            <input className={inputCls} type="number" min="0" value={rent} onChange={(e) => setRent(e.target.value)} />
+            <input className={inputClsCompact} type="number" min="0" value={rent} onChange={(e) => setRent(e.target.value)} />
           </Field>
           <Field label="যোগদানের তারিখ">
-            <input className={inputCls} type="date" value={joinDate} onChange={(e) => setJoinDate(e.target.value)} />
+            <input className={inputClsCompact} type="date" value={joinDate} onChange={(e) => setJoinDate(e.target.value)} />
           </Field>
           <Field label="জরুরি যোগাযোগ (অভিভাবক)">
-            <input className={inputCls} value={emergency} onChange={(e) => setEmergency(e.target.value)} />
+            <input className={inputClsCompact} value={emergency} onChange={(e) => setEmergency(e.target.value)} />
           </Field>
           <Field label="জামানত / অগ্রিম (টাকা)">
-            <input className={inputCls} type="number" min="0" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
+            <input className={inputClsCompact} type="number" min="0" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
           </Field>
           <div className="grid grid-cols-2 gap-3 self-end">
-            <label className={`flex min-h-[52px] cursor-pointer items-center gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 font-bold transition ${
+            <label className={`flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 font-bold transition ${
               wifi ? "border-sky-500 bg-sky-500 text-white shadow-lg shadow-sky-500/30" : "border-slate-200 bg-white text-slate-600"}`}>
               <input type="checkbox" className="sr-only" checked={wifi} onChange={(e) => setWifi(e.target.checked)} />
               <Wifi size={19} /> ওয়াইফাই {wifi && <Check size={16} className="ml-auto" />}
             </label>
-            <label className={`flex min-h-[52px] cursor-pointer items-center gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 font-bold transition ${
+            <label className={`flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 font-bold transition ${
               dining ? "border-orange-500 bg-orange-500 text-white shadow-lg shadow-orange-500/30" : "border-slate-200 bg-white text-slate-600"}`}>
               <input type="checkbox" className="sr-only" checked={dining} onChange={(e) => setDining(e.target.checked)} />
               <UtensilsCrossed size={19} /> ডাইনিং {dining && <Check size={16} className="ml-auto" />}
@@ -2911,7 +2912,7 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           </div>
         </div>
         <Field label="মন্তব্য">
-          <textarea className={inputCls} rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+          <textarea className={inputClsCompact} rows={1} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
         </Field>
         <div className="flex gap-2.5">
           <button type="submit" className={`${btnAccent} min-h-[52px] flex-1 text-[16px]`}>
@@ -2935,7 +2936,7 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
   const [date, setDate] = useState(todayISO());
   return (
     <Modal title={`আদায় — ${boarder?.name || ""}`} onClose={onClose}>
-      <form className="space-y-4" onSubmit={(e) => {
+      <form className="space-y-3" onSubmit={(e) => {
         e.preventDefault();
         const v = Number(amount) || 0;
         if (v <= 0) return;
@@ -2949,7 +2950,7 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
             !confirm("তারিখটি ভবিষ্যতের। ঠিক আছে তো?")) return;
         onSave(v, method, trxId.trim(), date);
       }}>
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-4 text-white shadow-lg">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-3 text-white shadow-lg">
           <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
           <p className="relative flex items-center justify-between gap-3">
             <span className="flex items-center gap-2 font-bold text-teal-50">
@@ -2961,7 +2962,7 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
           </p>
         </div>
         <Field label="আদায়ের পরিমাণ (টাকা)">
-          <input className={inputCls} type="number" inputMode="numeric" min="1" required value={amount}
+          <input className={inputClsCompact} type="number" inputMode="numeric" min="1" required value={amount}
             onChange={(e) => setAmount(e.target.value)} />
         </Field>
         {due > 0 && (
@@ -2974,23 +2975,23 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="মাধ্যম">
-            <select className={inputCls} value={method} onChange={(e) => setMethod(e.target.value as Payment["method"])}>
+            <select className={inputClsCompact} value={method} onChange={(e) => setMethod(e.target.value as Payment["method"])}>
               <option value="cash">ক্যাশ</option>
               <option value="bkash">বিকাশ</option>
               <option value="nagad">নগদ (Nagad)</option>
             </select>
           </Field>
           <Field label="তারিখ">
-            <input className={inputCls} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input className={inputClsCompact} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
         </div>
         {method !== "cash" && (
           <Field label="TrxID">
-            <input className={inputCls} value={trxId} onChange={(e) => setTrxId(e.target.value)} />
+            <input className={inputClsCompact} value={trxId} onChange={(e) => setTrxId(e.target.value)} />
           </Field>
         )}
         <div className="flex gap-2.5">
-          <button type="submit" className={`${btnPrimary} min-h-[52px] flex-1 text-[16px]`}>
+          <button type="submit" className={`${btnPrimary} min-h-[46px] flex-1 text-[16px]`}>
             <HandCoins size={19} /> আদায় সংরক্ষণ করুন
           </button>
           <button type="button" className={btnGhost} onClick={onClose}>বাতিল</button>
@@ -3007,12 +3008,12 @@ function SignatureForm({ entry, actor, boarder, onClose, onSave }: {
   const [text, setText] = useState(entry.signature || "");
   return (
     <Modal title={`স্বাক্ষর — ${boarder?.name || ""}`} onClose={onClose}>
-      <div className="space-y-4">
+      <div className="space-y-3">
         <Field label="স্বাক্ষর টাইপ করুন">
-          <input className={inputCls} value={text} placeholder="নাম লিখুন"
+          <input className={inputClsCompact} value={text} placeholder="নাম লিখুন"
             onChange={(e) => setText(e.target.value)} />
         </Field>
-        <div className="rounded-3xl border-2 border-dashed border-teal-300 bg-gradient-to-br from-teal-50/80 to-amber-50/60 px-4 py-6 text-center">
+        <div className="rounded-3xl border-2 border-dashed border-teal-300 bg-gradient-to-br from-teal-50/80 to-amber-50/60 px-4 py-4 text-center">
           {text ? (
             <>
               <span className="signature-font text-3xl text-slate-900">{text}</span>
@@ -3036,77 +3037,111 @@ function SignatureForm({ entry, actor, boarder, onClose, onSave }: {
 }
 
 function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete, showToast }: any) {
+  const [busy, setBusy] = useState(false);
   const entry = state.entries.find(
     (e: BillingEntry) => e.monthId === payment.monthId && e.boarderId === payment.boarderId);
   const receiptMethod = methodLabel(payment.method);
-  const receiptText =
-    `স্মার্ট ব্যাচেলর হোম\nটাকা প্রাপ্তির রশিদ\nরশিদ নং: ${payment.receiptNo}\n` +
-    `নাম: ${boarder?.name || ""} (${boarder?.code || ""})\n` +
-    `ফ্ল্যাট: ${entry?.flatSnapshot || ""} · রুম: ${entry?.roomSnapshot || ""}\n` +
-    `মাস: ${month ? monthLabel(month.year, month.month) : ""}\n` +
-    `পরিমাণ: ${money(payment.amount)} (${receiptMethod}${payment.trxId ? ", TrxID " + payment.trxId : ""})\n` +
-    `তারিখ: ${fmtDate(payment.date)} · গ্রহণ করেছেন: ${payment.receivedBy}`;
+  const rows: [string, string][] = [
+    ["রশিদ নং", payment.receiptNo],
+    ["নাম", `${boarder?.name || ""} (${boarder?.code || ""})`],
+    ["ফ্ল্যাট / রুম", `ফ্ল্যাট ${entry?.flatSnapshot || "—"} · রুম ${entry?.roomSnapshot || "—"}`],
+    ["মাস", month ? monthLabel(month.year, month.month) : "—"],
+    ["পরিমাণ", money(payment.amount)],
+    ["মাধ্যম", receiptMethod + (payment.trxId ? ` · TrxID ${payment.trxId}` : "")],
+    ["তারিখ", fmtDate(payment.date)],
+    ["গ্রহণ করেছেন", payment.receivedBy],
+  ];
+  const fileName = `রশিদ-${payment.receiptNo}.png`;
+
+  const makePng = () => receiptPngBlob({
+    receiptNo: payment.receiptNo,
+    rows,
+    amountLabel: "পরিমাণ",
+    signature: entry?.signature || "",
+    signerRole: entry?.signerRole || "",
+  });
+
+  const downloadPng = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const blob = await makePng();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast("রশিদের ছবি (PNG) ডাউনলোড হয়েছে।");
+    } catch {
+      showToast("ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।");
+    } finally { setBusy(false); }
+  };
 
   const share = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      if (navigator.share) {
-        await navigator.share({ title: "টাকা প্রাপ্তির রশিদ", text: receiptText });
+      const blob = await makePng();
+      const file = new File([blob], fileName, { type: "image/png" });
+      const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+      if (nav.share && nav.canShare && nav.canShare({ files: [file] })) {
+        await nav.share({ title: "টাকা প্রাপ্তির রশিদ", files: [file] });
         return;
       }
-      throw new Error("no-share");
+      // File share not available here: download the photo card instead.
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast("এখানে সরাসরি শেয়ার চলে না — রশিদের ছবি ডাউনলোড হয়েছে, সেটা পাঠিয়ে দিন।");
     } catch (err) {
-      if ((err as Error).name === "AbortError") return;
-      try {
-        await navigator.clipboard.writeText(receiptText);
-        showToast("শেয়ার অপশন পাওয়া যায়নি — রশিদ কপি হয়েছে।");
-      } catch { showToast("শেয়ার করা যায়নি।"); }
-    }
+      if ((err as Error).name !== "AbortError") showToast("শেয়ার করা যায়নি।");
+    } finally { setBusy(false); }
   };
 
   return (
     <Modal title="টাকা প্রাপ্তির রশিদ" onClose={onClose}>
       <div className="print-area overflow-hidden rounded-3xl border border-teal-100 bg-white shadow-[0_16px_40px_-20px_rgba(8,47,73,0.4)]">
-        <div className="bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] px-5 py-5 text-center text-white">
-          <span className="mx-auto mb-2 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow ring-2 ring-white/30">
+        <div className="flex items-center justify-center gap-3 bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] px-5 py-3.5 text-center text-white">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow ring-2 ring-white/30">
             <Building2 size={22} />
           </span>
-          <h3 className="text-xl font-bold">স্মার্ট ব্যাচেলর হোম</h3>
-          <p className="text-sm font-medium text-teal-100/90">টাকা প্রাপ্তির রশিদ · {payment.receiptNo}</p>
+          <span className="text-left">
+            <span className="block text-xl font-bold leading-tight">স্মার্ট ব্যাচেলর হোম</span>
+            <span className="block text-sm font-medium text-teal-100/90">টাকা প্রাপ্তির রশিদ · {payment.receiptNo}</span>
+          </span>
         </div>
-        <div className="p-5">
-        <dl className="mt-4 space-y-2 text-[15px]">
-          {[
-            ["রশিদ নং", payment.receiptNo],
-            ["নাম", `${boarder?.name || ""} (${boarder?.code || ""})`],
-            ["ফ্ল্যাট / রুম", `ফ্ল্যাট ${entry?.flatSnapshot || "—"} · রুম ${entry?.roomSnapshot || "—"}`],
-            ["মাস", month ? monthLabel(month.year, month.month) : "—"],
-            ["পরিমাণ", money(payment.amount)],
-            ["মাধ্যম", receiptMethod + (payment.trxId ? ` · TrxID ${payment.trxId}` : "")],
-            ["তারিখ", fmtDate(payment.date)],
-            ["গ্রহণ করেছেন", payment.receivedBy],
-          ].map(([k, v]) => (
-            <div key={k} className={`flex justify-between gap-4 border-b border-dashed border-slate-200 pb-1.5 ${k === "পরিমাণ" ? "rounded-xl border-none bg-emerald-50 px-3 py-2.5" : ""}`}>
+        <div className="px-5 py-3">
+        <dl className="space-y-0.5 text-[15px]">
+          {rows.map(([k, v]) => (
+            <div key={k} className={`flex justify-between gap-4 border-b border-dashed border-slate-200 py-1.5 ${k === "পরিমাণ" ? "rounded-xl border-none bg-emerald-50 px-3 py-2" : ""}`}>
               <dt className="font-medium text-slate-500">{k}</dt>
-              <dd className={k === "পরিমাণ" ? "text-xl font-bold text-emerald-700" : "font-bold text-slate-900"}>{v}</dd>
+              <dd className={k === "পরিমাণ" ? "text-xl font-bold leading-tight text-emerald-700" : "font-bold text-slate-900"}>{v}</dd>
             </div>
           ))}
         </dl>
         {entry?.signature && (
-          <p className="mt-4 text-right">
-            <span className="signature-font text-2xl text-slate-900">{entry.signature}</span>
+          <p className="mt-2 text-right">
+            <span className="signature-font text-2xl leading-tight text-slate-900">{entry.signature}</span>
             <span className="block text-xs text-slate-500">{entry.signerRole}</span>
           </p>
         )}
         </div>
       </div>
-      <div className="no-print mt-4 flex flex-wrap gap-2">
-        <button className={`${btnPrimary} flex-1`} onClick={() => window.print()}>
-          <Download size={16} /> ডাউনলোড / প্রিন্ট
+      <div className="no-print mt-3 flex flex-wrap gap-2">
+        <button className={`${btnPrimary} flex-1`} onClick={downloadPng} disabled={busy}>
+          <Download size={16} /> ছবি ডাউনলোড (PNG)
         </button>
-        <button className={`${btnPrimary} flex-1`} onClick={share}>
+        <button className={`${btnPrimary} flex-1`} onClick={share} disabled={busy}>
           <Share2 size={16} /> শেয়ার করুন
         </button>
-        <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
+        <button className={`${btnGhost} px-3.5`} onClick={() => window.print()} aria-label="প্রিন্ট করুন" title="প্রিন্ট">
+          <Printer size={16} />
+        </button>
+        <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-4 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
           <Trash2 size={16} /> মুছুন
         </button>
       </div>
