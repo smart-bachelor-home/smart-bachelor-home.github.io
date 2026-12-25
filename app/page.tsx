@@ -1515,17 +1515,6 @@ export default function Page() {
             <span className="hidden text-xs font-medium text-teal-100/90 sm:block">পরিচালিত ব্যাচেলর আবাসন · থাকা · ডাইনিং · ওয়াইফাই</span>
           </span>
         </button>
-        <div className="flex shrink-0 gap-2">
-          <button aria-label="গাইডলাইন" onClick={() => setView("guide")} className="glass inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold transition hover:bg-white/25 active:scale-[0.97] sm:px-4 sm:text-sm">
-            <BookOpen size={16} /> <span className="hidden sm:inline">গাইডলাইন</span>
-          </button>
-          <button onClick={() => setView("portal")} className="glass inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold transition hover:bg-white/25 active:scale-[0.97] sm:px-4 sm:text-sm">
-            <UserRound size={16} /> <span className="hidden xs:inline sm:inline">বর্ডার পোর্টাল</span><span className="sm:hidden">পোর্টাল</span>
-          </button>
-          <button onClick={() => setView("editor")} className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-[13px] font-bold text-[#0a4152] shadow-md transition hover:bg-teal-50 active:scale-[0.97] sm:px-4 sm:text-sm">
-            <KeyRound size={16} /> অ্যাডমিন লগইন
-          </button>
-        </div>
       </div>
     </header>
   );
