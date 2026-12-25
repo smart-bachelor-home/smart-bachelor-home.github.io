@@ -877,10 +877,11 @@ export default function Page() {
         { text: money(dining), sub: diningBreakdown(e, month.mealRate) },
         { text: money(total), tone: "strong" as const },
         { text: money(paid), tone: "ok" as const },
+        // শুধু অঙ্ক — লাল = বকেয়া, সবুজ = অগ্রিম (মালিকের নির্দেশ)।
         due > 0
-          ? { text: money(due), sub: "বকেয়া", tone: "due" as const }
+          ? { text: money(due), tone: "due" as const }
           : due < 0
-            ? { text: money(due), sub: "অগ্রিম", tone: "ok" as const }
+            ? { text: money(due), tone: "ok" as const }
             : { text: "পরিশোধিত", tone: "ok" as const },
       ];
     });
@@ -895,7 +896,7 @@ export default function Page() {
         { header: "ডাইনিং", width: 1.9, align: "right" },
         { header: "মোট", width: 1.6, align: "right" },
         { header: "আদায়", width: 1.6, align: "right" },
-        { header: "বকেয়া", width: 1.7, align: "right" },
+        { header: "বকেয়া · অগ্রিম", subHeader: "লাল বকেয়া · সবুজ অগ্রিম", width: 1.9, align: "right" },
       ],
       rows,
       totalRow: [
@@ -904,9 +905,9 @@ export default function Page() {
         { text: money(sumDining) }, { text: money(sumTotal) },
         { text: money(sumPaid) },
         sumDue > 0
-          ? { text: money(sumDue), sub: "বকেয়া", tone: "due" as const }
+          ? { text: money(sumDue), tone: "due" as const }
           : sumDue < 0
-            ? { text: money(sumDue), sub: "অগ্রিম", tone: "ok" as const }
+            ? { text: money(sumDue), tone: "ok" as const }
             : { text: "পরিশোধিত", tone: "ok" as const },
       ],
       emptyText: "এই মাসে কোনো হিসাব নেই।",
@@ -1827,8 +1828,10 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
 
   /** সব বর্ডারের তালিকার শিট PDF — মালিকের সাজ (2026-12-25):
    *  ক্রমিক, নাম (নিচে username), ফ্ল্যাট/রুম, আদায় (সর্বশেষ মাসে
-   *  কত দিয়েছেন), বকেয়া/অগ্রিম (সর্বশেষ statement), অবস্থা।
-   *  ভাড়া ও মোবাইল column নেই — জায়গা নষ্ট নয়, statement-টাই মূল।
+   *  কত দিয়েছেন), বকেয়া/অগ্রিম (সর্বশেষ statement)।
+   *  ভাড়া, মোবাইল ও অবস্থা column নেই — জায়গা নষ্ট নয়, statement-টাই মূল।
+   *  বকেয়া/অগ্রিমে শব্দ নয়, শুধু অঙ্ক: লাল = বকেয়া, সবুজ = অগ্রিম,
+   *  পরিশোধিত হলে "পরিশোধিত" লেখা (মালিকের নির্দেশ 2026-12-25)।
    *  সর্বশেষ হিসাব = ওই বর্ডারের সবচেয়ে নতুন মাসের entry; আগের
    *  বকেয়া টানা থাকে বলে ওই entry-র বকেয়াই সর্বশেষ statement। */
   const downloadBoardersPdf = async () => {
@@ -1856,9 +1859,9 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
       if (!e) return { text: "—", tone: "muted" as const };
       const due = dueOf(e);
       return due > 0
-        ? { text: `বকেয়া ${money(due)}`, tone: "due" as const }
+        ? { text: money(due), tone: "due" as const }
         : due < 0
-          ? { text: `অগ্রিম ${money(due)}`, tone: "ok" as const }
+          ? { text: money(due), tone: "ok" as const }
           : { text: "পরিশোধিত", tone: "ok" as const };
     };
     // মোট সারি: মোট আদায়, আর মোট বকেয়া ও অগ্রিম আলাদা করে।
@@ -1884,8 +1887,7 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
           { header: "নাম", width: 3 },
           { header: "ফ্ল্যাট/রুম", width: 1.7 },
           { header: "আদায়", subHeader: "এই মাসে দিয়েছেন", width: 1.9, align: "right" },
-          { header: "বকেয়া/অগ্রিম", subHeader: "সর্বশেষ হিসাব", width: 2.2, align: "right" },
-          { header: "অবস্থা", width: 1.6 },
+          { header: "বকেয়া · অগ্রিম", subHeader: "লাল বকেয়া · সবুজ অগ্রিম", width: 2.2, align: "right" },
         ],
         rows: sorted.map((b: Boarder, i: number) => [
           { text: bnNum(i + 1), tone: "muted" as const },
@@ -1893,23 +1895,22 @@ function MainBoarderList({ state, actor, month, paidOf, diningOf, dueOf, lastBac
           { text: `ফ্ল্যাট ${b.flatNumber}`, sub: `রুম ${b.roomName}` },
           paidCell(b),
           dueCell(b),
-          b.status === "active"
-            ? { text: "সক্রিয়", tone: "ok" as const }
-            : { text: "চলে গেছেন", sub: b.leaveDate ? fmtDate(b.leaveDate) : undefined, tone: "muted" as const },
         ]),
+        // মোট সারি: ক্রমিকের নিচে "মোট", তারপর মোট বর্ডার কয়জন,
+        // মোট আদায়, আর লাল অঙ্কে মোট বকেয়া (নিচে সবুজে মোট অগ্রিম)।
         totalRow: sorted.length ? [
-          { text: "" },
           { text: "মোট" },
+          { text: `মোট বর্ডার: ${bnNum(sorted.length)} জন`,
+            sub: `সক্রিয় ${bnNum(activeCount)} জন` },
           { text: "" },
           { text: money(sumPaid), tone: "ok" as const },
           sumDue > 0
-            ? { text: `বকেয়া ${money(sumDue)}`,
-                sub: sumAdvance > 0 ? `অগ্রিম ${money(sumAdvance)}` : undefined,
-                tone: "due" as const }
+            ? { text: money(sumDue),
+                sub: sumAdvance > 0 ? money(sumAdvance) : undefined,
+                tone: "due" as const, subTone: "ok" as const }
             : sumAdvance > 0
-              ? { text: `অগ্রিম ${money(sumAdvance)}`, tone: "ok" as const }
+              ? { text: money(sumAdvance), tone: "ok" as const }
               : { text: "পরিশোধিত", tone: "ok" as const },
-          { text: "" },
         ] : undefined,
         emptyText: "এখনো কোনো বর্ডার নেই।",
       });
@@ -4489,7 +4490,7 @@ function AdminGuideline() {
           steps: [
             "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ, অভিযোগ, পরিবর্তনের খাতা।",
             "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
-            "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের এই মাসের আদায় আর সর্বশেষ হিসাব থাকবে — বকেয়া লাল, অগ্রিম/পরিশোধিত সবুজ, শেষে মোট সারি।",
+            "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের এই মাসের আদায় আর সর্বশেষ হিসাব থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে।",
             "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
           ],
         },

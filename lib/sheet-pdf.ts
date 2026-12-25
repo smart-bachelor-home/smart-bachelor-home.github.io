@@ -16,6 +16,8 @@ export interface SheetCell {
   /** ছোট দ্বিতীয় লাইন (যেমন নামের নিচে username, ডাইনিংয়ের নিচে মিল×রেট)। */
   sub?: string;
   tone?: SheetTone;
+  /** sub লাইনের আলাদা রঙ (যেমন মোট সারিতে লাল বকেয়ার নিচে সবুজ অগ্রিম)। */
+  subTone?: SheetTone;
 }
 
 export interface SheetColumn {
@@ -407,7 +409,8 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
           ly += LINE_H;
         }
         if (laidCell.subLines.length) {
-          ctx.fillStyle = "#64748b";
+          ctx.fillStyle = laidCell.cell.subTone
+            ? TONE_COLOR[laidCell.cell.subTone] : "#64748b";
           ctx.font = font(500, SUB_SIZE);
           ly += 1;
           for (const line of laidCell.subLines) {
