@@ -135,6 +135,130 @@ function migrateState(raw: unknown): AppState | null {
   };
 }
 
+/** মাসের ক্রম (বছর×১২+মাস) — শৃঙ্খল সাজানোর জন্য। */
+const monthOrderOf = (m: { year: number; month: number }): number => m.year * 12 + m.month;
+
+const entryDueInState = (s: AppState, e: BillingEntry): number => {
+  const m = s.months.find((x) => x.id === e.monthId);
+  const paid = s.payments
+    .filter((x) => x.monthId === e.monthId && x.boarderId === e.boarderId)
+    .reduce((sum, x) => sum + x.amount, 0);
+  return ledgerDue({
+    previousDue: e.previousDue, runningRent: e.runningRent,
+    wifiBill: e.wifiBill, mealCount: e.mealCount,
+    mealRate: m ? m.mealRate : 0, diningEnabled: e.diningEnabled, paid,
+  });
+};
+
+export interface ChainMismatch {
+  boarderId: string; monthId: string; expected: number; actual: number;
+}
+
+/** পূর্বের বকেয়ার শৃঙ্খল মেলানো (রিচেক 2026-12-25): প্রতি বর্ডারের
+ *  entry মাসের ক্রমে সাজিয়ে পরের entry-র পূর্বের বকেয়া = ঠিক আগের
+ *  entry-র বর্তমান বকেয়া বসানো হয় — মাঝে মাস বাদ গেলেও বা পরে
+ *  পুরনো মাস যোগ হলেও হিসাব নিজে ঠিক হয়ে যাবে। প্রথম entry-র
+ *  পূর্বের বকেয়া (শুরুর বকেয়া) হাতে বসানো, তা ছোঁয়া হয় না।
+ *  লক মাসের হিসাব বদলানো হয় না — অমিল থাকলে তালিকা ফেরত আসে,
+ *  যাতে সতর্কতা দেখানো যায়। */
+function reconcilePreviousDues(s: AppState): ChainMismatch[] {
+  const mismatches: ChainMismatch[] = [];
+  const monthById = new Map(s.months.map((m) => [m.id, m]));
+  const byBoarder = new Map<string, BillingEntry[]>();
+  for (const e of s.entries) {
+    const arr = byBoarder.get(e.boarderId) || [];
+    arr.push(e);
+    byBoarder.set(e.boarderId, arr);
+  }
+  for (const entries of byBoarder.values()) {
+    const sorted = [...entries].sort((a, b) =>
+      monthOrderOf(monthById.get(a.monthId) || { year: 0, month: 0 }) -
+      monthOrderOf(monthById.get(b.monthId) || { year: 0, month: 0 }));
+    let prevDue: number | null = null;
+    for (const e of sorted) {
+      if (prevDue !== null && e.previousDue !== prevDue) {
+        if (monthById.get(e.monthId)?.locked) {
+          mismatches.push({
+            boarderId: e.boarderId, monthId: e.monthId,
+            expected: prevDue, actual: e.previousDue,
+          });
+        } else {
+          e.previousDue = prevDue;
+        }
+      }
+      prevDue = entryDueInState(s, e);
+    }
+  }
+  return mismatches;
+}
+
+/** লক মাসে শৃঙ্খলের অমিল আছে কিনা (না বদলে শুধু যাচাই)। */
+function chainMismatches(s: AppState): ChainMismatch[] {
+  return reconcilePreviousDues(structuredClone(s));
+}
+
+/** দুজন একসঙ্গে বদলালে তিন-পক্ষ মিল (রিচেক 2026-12-25): শেষ
+ *  সংরক্ষিত হিসাব (base) থেকে আমার বদলগুলো সর্বশেষ online হিসাবের
+ *  (remote) ওপর বসানো হয় — অন্যের বদল মুছে যায় না, আমার বদলও
+ *  হারায় না। একই জিনিস দুজনেই বদলে থাকলে আমারটা থাকে (সংখ্যা
+ *  জানানো হয়)। মোছা: remote-এ অপরিবর্তিত থাকলেই মুছবে, অন্যে
+ *  বদলে থাকলে থেকে যাবে। */
+function mergeStates(
+  base: AppState, local: AppState, remote: AppState
+): { merged: AppState; bothChanged: number } {
+  let bothChanged = 0;
+  const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const mergeList = <T extends { id: string }>(b: T[], l: T[], r: T[]): T[] => {
+    const baseById = new Map(b.map((x) => [x.id, x]));
+    const localById = new Map(l.map((x) => [x.id, x]));
+    const remoteById = new Map(r.map((x) => [x.id, x]));
+    const out: T[] = [];
+    for (const item of r) {
+      const baseItem = baseById.get(item.id);
+      const localItem = localById.get(item.id);
+      if (!baseItem) { out.push(item); continue; } // অন্যের নতুন যোগ
+      if (!localItem) {
+        // আমি মুছেছি — অন্যে বদলে থাকলে রাখা হবে
+        if (!eq(baseItem, item)) { out.push(item); bothChanged += 1; }
+        continue;
+      }
+      const localChanged = !eq(baseItem, localItem);
+      const remoteChanged = !eq(baseItem, item);
+      if (localChanged && remoteChanged && !eq(localItem, item)) bothChanged += 1;
+      out.push(localChanged ? localItem : item);
+    }
+    for (const item of l) {
+      if (!remoteById.has(item.id) && !baseById.has(item.id)) out.push(item);
+    }
+    return out;
+  };
+  const settings = { ...remote.settings };
+  (Object.keys(local.settings) as (keyof AppState["settings"])[]).forEach((k) => {
+    if (!eq(base.settings[k], local.settings[k])) {
+      if (!eq(base.settings[k], remote.settings[k]) &&
+          !eq(local.settings[k], remote.settings[k])) bothChanged += 1;
+      (settings as Record<string, unknown>)[k] = local.settings[k];
+    }
+  });
+  const merged: AppState = {
+    ...remote,
+    settings,
+    boarders: mergeList(base.boarders, local.boarders, remote.boarders),
+    months: mergeList(base.months, local.months, remote.months),
+    entries: mergeList(base.entries, local.entries, remote.entries),
+    payments: mergeList(base.payments, local.payments, remote.payments),
+    notices: mergeList(base.notices, local.notices, remote.notices),
+    tickets: mergeList(base.tickets, local.tickets, remote.tickets),
+    audit: mergeList(base.audit, local.audit, remote.audit)
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+      .slice(0, 1000),
+    boarderCounter: Math.max(local.boarderCounter, remote.boarderCounter),
+    receiptCounter: Math.max(local.receiptCounter, remote.receiptCounter),
+  };
+  reconcilePreviousDues(merged);
+  return { merged, bothChanged };
+}
+
 type View = "home" | "editor" | "portal" | "guide";
 type Tab = "overview" | "flats" | "ledger" | "notices" | "tickets" | "audit" | "settings" | "guide";
 
@@ -443,6 +567,16 @@ export default function Page() {
   const portalCredsRef = useRef<{ username: string; pin: string } | null>(null);
   const cloudLoadedForRef = useRef("");
   const [syncError, setSyncError] = useState("");
+  // একসঙ্গে বদল / internet না থাকা (রিচেক 2026-12-25): সীমিত
+  // চেষ্টা, তারপর থেমে বার্তা + backup download-এর সুযোগ।
+  const [syncConflict, setSyncConflict] = useState("");
+  const [retryNonce, setRetryNonce] = useState(0);
+  const saveInFlightRef = useRef(false);
+  const saveAttemptsRef = useRef<{ json: string; count: number }>({ json: "", count: 0 });
+  // Logout-এর পর browser-এ হিসাব আবার লেখা বন্ধ রাখার পতাকা
+  const localClearedRef = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   // রশিদে "গ্রহণ করেছেন" আর Admin Log-এ ভূমিকার নাম নয়, login করা
   // ব্যক্তির আসল নাম আসবে — allowlist-এ বসানো নাম, না থাকলে
@@ -458,6 +592,7 @@ export default function Page() {
       if (raw) {
         const migrated = migrateState(JSON.parse(raw));
         if (migrated) {
+          reconcilePreviousDues(migrated);
           localStateRef.current = migrated;
           setState(migrated);
         } else {
@@ -479,6 +614,8 @@ export default function Page() {
 
   useEffect(() => {
     if (!loaded || storageBlocked) return;
+    // Logout-এর পর মুছে ফেলা হিসাব আবার browser-এ লেখা হবে না।
+    if (CLOUD_MODE && localClearedRef.current) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
@@ -507,6 +644,9 @@ export default function Page() {
   ) => {
     setState((s) => {
       const next = updater(structuredClone(s));
+      // পূর্বের বকেয়ার শৃঙ্খল প্রতিবার মিলিয়ে নেওয়া হয় — মাঝে মাস
+      // বাদ গেলে বা পুরনো মাস পরে যোগ হলেও হিসাব ভুল থাকবে না।
+      reconcilePreviousDues(next);
       if (audit) {
         const entry: AuditEntry = {
           id: uid(), at: new Date().toISOString(),
@@ -541,8 +681,12 @@ export default function Page() {
           return;
         }
         migrated.settings.pin = "";
-        setState(migrated);
         lastSavedRef.current = JSON.stringify(stateForCloud(migrated));
+        reconcilePreviousDues(migrated);
+        localClearedRef.current = false;
+        saveAttemptsRef.current = { json: "", count: 0 };
+        setSyncConflict("");
+        setState(migrated);
         setCloudStatus("ready");
       } else {
         // Online হিসাব এখনো তোলা হয়নি — migration ধাপ দেখানো হবে,
@@ -568,12 +712,14 @@ export default function Page() {
         : "অনলাইনে শূন্য থেকে হিসাব শুরু হয়েছে",
       oldValue: "", newValue: "",
     }, ...source.audit].slice(0, 1000);
+    reconcilePreviousDues(source);
     setCloudStatus("loading");
     try {
       const res = await saveCloudState(source, cloudVersionRef.current);
       if (!res.ok) { setCloudStatus("conflict"); return; }
       cloudVersionRef.current = res.version;
       if (localPin) await setPortalPin(localPin);
+      localClearedRef.current = false;
       setState(source);
       lastSavedRef.current = JSON.stringify(stateForCloud(source));
       setCloudStatus("ready");
@@ -637,38 +783,151 @@ export default function Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // হিসাব বদলালে online-এ সংরক্ষণ (debounce + version check)
+  /** নিজের (সংরক্ষণ না হওয়া) বদলসহ পুরো হিসাবের backup file
+   *  download — একসঙ্গে বদল বা internet সমস্যায় বদল হারানো ঠেকাতে। */
+  const downloadStateBackup = (st: AppState, label: string) => {
+    const blob = new Blob([JSON.stringify(stateForCloud(st), null, 2)],
+      { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `smart-bachelor-home-${label}-${todayISO()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast("Backup file download হয়েছে — নিরাপদ জায়গায় রাখুন, দরকার হলে সেটিংস থেকে ফিরিয়ে আনা যাবে।");
+  };
+
+  /** একসঙ্গে বদল হলে: সর্বশেষ online হিসাব এনে আমার বদল তার ওপর
+   *  মিলিয়ে (merge) আবার সংরক্ষণ। না পারলে বদল এই page-এই থাকবে,
+   *  banner থেকে backup download / আবার চেষ্টা করা যাবে। */
+  const mergeAndSave = async (local: AppState): Promise<boolean> => {
+    try {
+      const row = await fetchCloudState();
+      if (!row.data) return false;
+      const remote = migrateState(row.data);
+      if (!remote) return false;
+      remote.settings.pin = "";
+      let base: AppState;
+      try {
+        base = migrateState(JSON.parse(lastSavedRef.current)) || remote;
+      } catch { base = remote; }
+      let { merged, bothChanged } = mergeStates(base, local, remote);
+      // Merge চলার সময় ব্যবহারকারী আরও বদলে থাকলে সেই বদলও
+      // মিলিয়ে নেওয়া হয় — মাঝপথের বদল হারাবে না।
+      const current = stateRef.current;
+      if (JSON.stringify(stateForCloud(current)) !==
+          JSON.stringify(stateForCloud(local))) {
+        const again = mergeStates(local, current, merged);
+        merged = again.merged;
+        bothChanged += again.bothChanged;
+      }
+      const res = await saveCloudState(merged, row.version);
+      if (!res.ok) return false;
+      cloudVersionRef.current = res.version;
+      lastSavedRef.current = JSON.stringify(stateForCloud(merged));
+      saveAttemptsRef.current = { json: "", count: 0 };
+      setSyncConflict("");
+      setSyncError("");
+      setState(merged);
+      setCloudStatus("ready");
+      showToast(bothChanged > 0
+        ? `অন্য Admin/Moderator-ও বদলেছিলেন — দুজনের বদল মিলিয়ে সংরক্ষণ হয়েছে। একই জায়গায় ${bnNum(bothChanged)}টি বদলে আপনারটাই রাখা হয়েছে, Admin Log দেখে নিন।`
+        : "অন্য Admin/Moderator-ও বদলেছিলেন — দুজনের বদল মিলিয়ে সংরক্ষণ হয়েছে, কারো বদল হারায়নি।");
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // হিসাব বদলালে online-এ সংরক্ষণ (debounce + version check)।
+  // Internet না থাকলে সর্বোচ্চ ৩ বার চেষ্টা, তারপর থেমে বার্তা —
+  // অনন্ত retry loop নয় (রিচেক 2026-12-25)।
   useEffect(() => {
     if (!CLOUD_MODE || !actor || cloudStatus !== "ready") return;
+    if (saveInFlightRef.current) return;
     const json = JSON.stringify(stateForCloud(state));
     if (json === lastSavedRef.current) return;
+    if (saveAttemptsRef.current.json !== json) {
+      saveAttemptsRef.current = { json, count: 0 };
+    }
+    if (saveAttemptsRef.current.count >= 3) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    const attempt = saveAttemptsRef.current.count;
     saveTimerRef.current = setTimeout(async () => {
+      if (saveInFlightRef.current) return;
+      saveInFlightRef.current = true;
       setCloudStatus("saving");
       try {
         const res = await saveCloudState(state, cloudVersionRef.current);
         if (!res.ok) {
-          setCloudStatus("conflict");
-          showToast("অন্য Admin/Moderator হিসাব বদলে ফেলেছেন — আপনার বদল সংরক্ষণ হয়নি। পেজ reload করে নতুন হিসাব নিন।");
+          // অন্যে আগে সংরক্ষণ করেছেন — আমার বদল মিলিয়ে আবার চেষ্টা
+          const merged = await mergeAndSave(state);
+          if (!merged) {
+            setSyncConflict(
+              "অন্য Admin/Moderator হিসাব বদলে ফেলেছেন, আর আপনার বদল এখনো মেলানো যায়নি। " +
+              "আপনার বদল এই page-এই আছে — হারায়নি। নিচের বাটনে আবার মিলিয়ে সংরক্ষণ করুন, " +
+              "অথবা backup download করে রাখুন। এই page বন্ধ করবেন না।");
+            setCloudStatus("ready");
+          }
           return;
         }
         cloudVersionRef.current = res.version;
         lastSavedRef.current = json;
+        saveAttemptsRef.current = { json: "", count: 0 };
         setSyncError("");
+        setSyncConflict("");
         setCloudStatus("ready");
       } catch {
-        // Panel বন্ধ না করে সতর্কতা: বদল এই পেজেই আছে, আবার চেষ্টা করা যাবে।
-        setSyncError("অনলাইনে সংরক্ষণ করা যায়নি। ইন্টারনেট ঠিক হলে আবার চেষ্টা করুন — ততক্ষণ এই পেজ বন্ধ করবেন না।");
-        setCloudStatus("ready");
+        saveAttemptsRef.current = { json, count: attempt + 1 };
+        if (attempt + 1 < 3) {
+          setSyncError(
+            `অনলাইনে সংরক্ষণ করা যায়নি (চেষ্টা ${bnNum(attempt + 1)}/${bnNum(3)})। ` +
+            "ইন্টারনেট ঠিক হলে নিজে থেকে আবার চেষ্টা হবে — ততক্ষণ এই page বন্ধ করবেন না।");
+          setCloudStatus("ready");
+          setTimeout(() => setRetryNonce((n) => n + 1), attempt === 0 ? 3000 : 8000);
+        } else {
+          setSyncError(
+            "অনলাইনে সংরক্ষণ করা যায়নি — ৩ বার চেষ্টা করা হয়েছে। আপনার বদল এই page-এই আছে। " +
+            "ইন্টারনেট ঠিক করে “আবার সংরক্ষণ করুন” চাপুন, অথবা backup download করে রাখুন। এই page বন্ধ করবেন না।");
+          setCloudStatus("ready");
+        }
+      } finally {
+        saveInFlightRef.current = false;
       }
-    }, 800);
+    }, attempt === 0 ? 800 : 200);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, actor, cloudStatus]);
+  }, [state, actor, cloudStatus, retryNonce]);
 
   const cloudLogout = async () => {
+    // সংরক্ষণ না হওয়া বদল থাকলে সতর্ক করে তবেই logout
+    if (CLOUD_MODE && actor && (syncConflict || syncError) &&
+        !confirm("আপনার কিছু বদল এখনো অনলাইনে সংরক্ষণ হয়নি। Logout করলে সেই বদল হারিয়ে যাবে। তবু logout করবেন?")) {
+      return;
+    }
     if (CLOUD_MODE) { try { await supabase().auth.signOut(); } catch { /* ignore */ } }
+    if (CLOUD_MODE) {
+      // অন্যের device-এ হিসাব রয়ে না যায় (রিচেক 2026-12-25):
+      // browser-এর হিসাব মুছে ফেলা হয়; আসল হিসাব online-এই থাকে,
+      // পরের login-এ সেখান থেকে আসবে। Local mode-এ তথ্য browser-এই
+      // থাকে বলে সেখানে কিছু মোছা হয় না।
+      localClearedRef.current = true;
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(STORAGE_KEY + "-unreadable-copy");
+      } catch { /* ignore */ }
+      localStateRef.current = null;
+      lastSavedRef.current = "";
+      cloudVersionRef.current = 0;
+      saveAttemptsRef.current = { json: "", count: 0 };
+      setState(initialState());
+      setMonthId("");
+      setPortalBoarderId(null);
+      setPortalCloudState(null);
+      portalCredsRef.current = null;
+    }
     setActor(null); setEditorProfile(null); setCloudStatus("idle");
-    cloudLoadedForRef.current = ""; setSyncError(""); setView("home");
+    cloudLoadedForRef.current = ""; setSyncError(""); setSyncConflict("");
+    setView("home");
   };
 
   const month: BillingMonth | undefined =
@@ -703,28 +962,19 @@ export default function Page() {
 
   /** Ensure every active boarder has a ledger entry for the given month. */
   const ensureEntries = (s: AppState, m: BillingMonth): AppState => {
-    const prevMonths = s.months
-      .filter((x) => x.year < m.year || (x.year === m.year && x.month < m.month))
-      .sort((a, b) => b.year - a.year || b.month - a.month);
     for (const b of s.boarders.filter((x) => x.status === "active")) {
       if (s.entries.some((e) => e.monthId === m.id && e.boarderId === b.id)) continue;
-      let previousDue = 0;
-      if (prevMonths.length) {
-        const prevEntry = s.entries.find(
-          (e) => e.monthId === prevMonths[0].id && e.boarderId === b.id
-        );
-        if (prevEntry) {
-          const paid = s.payments
-            .filter((p) => p.monthId === prevEntry.monthId && p.boarderId === b.id)
-            .reduce((sum, p) => sum + p.amount, 0);
-          previousDue = ledgerDue({
-            previousDue: prevEntry.previousDue, runningRent: prevEntry.runningRent,
-            wifiBill: prevEntry.wifiBill, mealCount: prevEntry.mealCount,
-            mealRate: prevMonths[0].mealRate, diningEnabled: prevEntry.diningEnabled,
-            paid,
-          });
-        }
-      }
+      // পূর্বের বকেয়া ঠিক আগের মাস থেকে নয়, সবচেয়ে কাছের আগের
+      // entry থেকে — মাঝে মাস বাদ গেলেও শৃঙ্খল ভাঙবে না।
+      const monthById = new Map(s.months.map((x) => [x.id, x]));
+      const prevEntry = s.entries
+        .filter((e) => e.boarderId === b.id &&
+          monthById.has(e.monthId) &&
+          monthOrderOf(monthById.get(e.monthId)!) < monthOrderOf(m))
+        .sort((a, b2) =>
+          monthOrderOf(monthById.get(b2.monthId)!) -
+          monthOrderOf(monthById.get(a.monthId)!))[0];
+      const previousDue = prevEntry ? entryDueInState(s, prevEntry) : 0;
       s.entries.push({
         id: uid(), monthId: m.id, boarderId: b.id,
         flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
@@ -743,6 +993,14 @@ export default function Page() {
 
   const saveBoarder = (b: Boarder) => {
     const existing = state.boarders.find((x) => x.id === b.id);
+    // ভাড়া বদলালে শুধু সর্বশেষ খোলা (লক নয়) মাসের entry বদলাবে —
+    // পুরনো মাসের হিসাব বদলাবে না, কোন মাস খোলা থাকলেও নয়
+    // (রিচেক 2026-12-25)। সর্বশেষ মাস লক থাকলে নতুন ভাড়া পরের
+    // মাস থেকে আসবে।
+    const latestOpenMonth = [...state.months]
+      .filter((m) => !m.locked)
+      .sort((a, b2) => monthOrderOf(b2) - monthOrderOf(a))[0];
+    const rentChanged = Boolean(existing && existing.rent !== b.rent);
     commit((s) => {
       if (!existing) {
         s.boarderCounter += 1;
@@ -751,19 +1009,17 @@ export default function Page() {
       } else {
         s.boarders = s.boarders.map((x) => (x.id === b.id ? b : x));
       }
-      if (month && b.status === "active") {
-        s = ensureEntries(s, month);
-        if (!month.locked) {
-          s.entries = s.entries.map((e) =>
-            e.monthId === month.id && e.boarderId === b.id
-              ? {
-                  ...e, runningRent: b.rent,
-                  wifiBill: b.wifi ? month.wifiAmount : 0,
-                  diningEnabled: b.dining,
-                  flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
-                }
-              : e);
-        }
+      if (latestOpenMonth && b.status === "active") {
+        s = ensureEntries(s, latestOpenMonth);
+        s.entries = s.entries.map((e) =>
+          e.monthId === latestOpenMonth.id && e.boarderId === b.id
+            ? {
+                ...e, runningRent: b.rent,
+                wifiBill: b.wifi ? latestOpenMonth.wifiAmount : 0,
+                diningEnabled: b.dining,
+                flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
+              }
+            : e);
       }
       return s;
     }, {
@@ -774,13 +1030,22 @@ export default function Page() {
     });
     setBoarderModal(null);
     showToast(existing
-      ? "বর্ডারের তথ্য হালনাগাদ হয়েছে।"
+      ? rentChanged && !latestOpenMonth
+        ? "বর্ডারের তথ্য হালনাগাদ হয়েছে। সব মাস লক থাকায় নতুন ভাড়া পরের মাস থেকে আসবে — লক মাসের হিসাব বদলায়নি।"
+        : rentChanged && latestOpenMonth
+          ? `বর্ডারের তথ্য হালনাগাদ হয়েছে। নতুন ভাড়া শুধু ${monthLabel(latestOpenMonth.year, latestOpenMonth.month)} মাসের হিসাবে বসেছে — পুরনো মাস বদলায়নি।`
+          : "বর্ডারের তথ্য হালনাগাদ হয়েছে।"
       : `নতুন বর্ডার যোগ হয়েছে — ${floorLabel(floorOf(b.flatNumber))}, ফ্ল্যাট ${b.flatNumber}, রুম ${b.roomName}।`);
   };
 
   const checkoutBoarder = (b: Boarder) => {
-    const myEntries = state.entries.filter((e) => e.boarderId === b.id);
-    const latest = myEntries.length ? dueOf(myEntries[myEntries.length - 1]) : 0;
+    const monthById = new Map(state.months.map((m) => [m.id, m]));
+    const myEntries = state.entries
+      .filter((e) => e.boarderId === b.id && monthById.has(e.monthId))
+      .sort((a, b2) =>
+        monthOrderOf(monthById.get(b2.monthId)!) -
+        monthOrderOf(monthById.get(a.monthId)!));
+    const latest = myEntries.length ? dueOf(myEntries[0]) : 0;
     const warn = latest > 0
       ? `\nসতর্কতা: ${b.name}-এর বর্তমান বকেয়া ${money(latest)} বাকি আছে।`
       : latest < 0 ? `\n${b.name}-এর অগ্রিম ${money(latest)} ফেরত দেওয়ার কথা মনে রাখুন।` : "";
@@ -813,6 +1078,17 @@ export default function Page() {
 
   const updateEntry = (entry: BillingEntry, patch: Partial<BillingEntry>, summary: string) => {
     if (!month || month.locked) { showToast("এই মাস লক করা আছে।"); return; }
+    if (patch.previousDue !== undefined) {
+      const monthById = new Map(state.months.map((m) => [m.id, m]));
+      const hasPrior = state.entries.some((e) =>
+        e.boarderId === entry.boarderId && e.id !== entry.id &&
+        monthById.has(e.monthId) &&
+        monthOrderOf(monthById.get(e.monthId)!) < monthOrderOf(month));
+      if (hasPrior) {
+        showToast("পূর্বের বকেয়া আগের মাসের হিসাব থেকে নিজে আসে — হাতে বদলানো যাবে না। আগের মাসের হিসাব ঠিক করলেই এটা মিলে যাবে।");
+        return;
+      }
+    }
     commit((s) => {
       s.entries = s.entries.map((e) => (e.id === entry.id ? { ...e, ...patch } : e));
       return s;
@@ -942,6 +1218,11 @@ export default function Page() {
   };
 
   const deletePayment = (p: Payment) => {
+    const payMonth = state.months.find((m) => m.id === p.monthId);
+    if (payMonth?.locked) {
+      showToast(`${monthLabel(payMonth.year, payMonth.month)} মাস লক করা আছে — এই মাসের আদায় মোছা যাবে না। মোছা দরকার হলে আগে মাস আনলক করুন।`);
+      return;
+    }
     if (!confirm("এই আদায়ের রেকর্ড মুছে ফেলবেন?")) return;
     commit((s) => { s.payments = s.payments.filter((x) => x.id !== p.id); return s; },
       { summary: `আদায় মুছা: ${p.receiptNo} ${money(p.amount)}` });
@@ -1194,10 +1475,10 @@ export default function Page() {
   // ---------- Public landing ----------
   if (view === "home") {
     const facilities = [
-      { icon: BedDouble, title: "থাকার ব্যবস্থা", text: "একক ও শেয়ার — দুই ধরনের রুম।", tile: "from-teal-500 to-emerald-600", glow: "bg-emerald-400/25" },
-      { icon: UtensilsCrossed, title: "ডাইনিং ব্যবস্থা", text: "মিল অনুযায়ী হিসাব।", tile: "from-amber-500 to-orange-600", glow: "bg-orange-400/25" },
-      { icon: Wifi, title: "হাই-স্পিড ওয়াইফাই", text: "দ্রুতগতির ইন্টারনেট।", tile: "from-sky-500 to-blue-600", glow: "bg-sky-400/25" },
-      { icon: ShieldCheck, title: "নিরাপত্তা ও পরিচ্ছন্নতা", text: "নিরাপদ ও পরিষ্কার পরিবেশ।", tile: "from-violet-500 to-purple-600", glow: "bg-violet-400/25" },
+      { icon: BedDouble, title: "আরামে থাকা", text: "পরিপাটি রুমে নিজের মতো করে গুছিয়ে থাকুন — দিনের শেষে শান্তিতে ফেরার ঠিকানা।", tile: "from-teal-500 to-emerald-600", glow: "bg-emerald-400/25" },
+      { icon: UtensilsCrossed, title: "ডাইনিং ব্যবস্থা", text: "প্রতিদিনের খাবারের হিসাব মিল অনুযায়ী — যত মিল, তত হিসাব, একদম স্বচ্ছ।", tile: "from-amber-500 to-orange-600", glow: "bg-orange-400/25" },
+      { icon: Wifi, title: "ওয়াইফাই সংযোগ", text: "পড়াশোনা, কাজ আর যোগাযোগের জন্য ইন্টারনেট সংযোগের সুবিধা।", tile: "from-sky-500 to-blue-600", glow: "bg-sky-400/25" },
+      { icon: ShieldCheck, title: "যত্ন ও পরিচ্ছন্নতা", text: "পরিচ্ছন্ন পরিবেশ আর যত্নে পরিচালিত আবাসন — হিসাব থেকে নোটিশ, সব সাজানো।", tile: "from-violet-500 to-purple-600", glow: "bg-violet-400/25" },
     ];
     const pubSettings = CLOUD_MODE && publicSettings && !actor
       ? { ...state.settings, ...publicSettings }
@@ -1227,7 +1508,7 @@ export default function Page() {
                 স্মার্ট ব্যাচেলর হোমে <span className="bg-gradient-to-r from-amber-300 to-orange-300 bg-clip-text text-transparent">স্বাগতম</span>
               </h1>
               <p className="mx-auto mt-4 max-w-2xl text-[17px] leading-relaxed text-teal-50/95">
-                থাকা, ডাইনিং আর ওয়াইফাই — সব এক ঠিকানায়।
+                থাকা, ডাইনিং আর ওয়াইফাই — সব এক ঠিকানায়। নিজের হিসাব দেখুন পোর্টালেই, যেকোনো সময়, যেকোনো জায়গা থেকে।
               </p>
               <div className="mt-8 flex flex-wrap justify-center gap-3">
                 <button className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-7 py-3 text-[16px] font-bold text-white shadow-xl shadow-orange-600/35 transition hover:brightness-110 active:scale-[0.98]" onClick={() => setView("portal")}>
@@ -1612,6 +1893,10 @@ export default function Page() {
                   onClick={() => loadCloud()}>
                   নতুন হিসাব লোড করুন
                 </button>
+                <button className={`${btnGhost} mt-3 w-full`}
+                  onClick={() => downloadStateBackup(state, "unsaved-backup")}>
+                  <Download size={16} /> আমার বদলের backup download করুন
+                </button>
               </>
             ) : (
               <>
@@ -1696,14 +1981,56 @@ export default function Page() {
       <main className="mx-auto max-w-6xl px-4 py-6 pb-16">
         {CLOUD_MODE && syncError && (
           <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 px-4 py-3 font-medium text-red-800 ring-1 ring-red-200">
-            <span>{syncError}</span>
-            <button className={btnPrimary} onClick={() => {
-              lastSavedRef.current = "";
-              setSyncError("");
-              setState((st) => structuredClone(st));
-            }}>আবার সংরক্ষণ করুন</button>
+            <span className="min-w-0 flex-1">{syncError}</span>
+            <span className="flex flex-wrap gap-2">
+              <button className={btnPrimary} onClick={() => {
+                saveAttemptsRef.current = { json: "", count: 0 };
+                setSyncError("");
+                setRetryNonce((n) => n + 1);
+              }}>আবার সংরক্ষণ করুন</button>
+              <button className={btnGhost}
+                onClick={() => downloadStateBackup(state, "unsaved-backup")}>
+                <Download size={16} /> আমার বদলের backup
+              </button>
+            </span>
           </div>
         )}
+        {CLOUD_MODE && syncConflict && (
+          <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-3 font-medium text-amber-900 ring-1 ring-amber-300">
+            <span className="min-w-0 flex-1">{syncConflict}</span>
+            <span className="flex flex-wrap gap-2">
+              <button className={btnPrimary} onClick={async () => {
+                const ok = await mergeAndSave(state);
+                if (!ok) showToast("এখনো মেলানো যায়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন, অথবা backup download করে রাখুন।");
+              }}>মিলিয়ে সংরক্ষণ করুন</button>
+              <button className={btnGhost}
+                onClick={() => downloadStateBackup(state, "unsaved-backup")}>
+                <Download size={16} /> আমার বদলের backup
+              </button>
+              <button className={btnGhost} onClick={() => {
+                if (confirm("সর্বশেষ online হিসাব লোড করলে আপনার সংরক্ষণ না হওয়া বদল হারিয়ে যাবে। আগে backup download করেছেন তো? এগিয়ে যাবেন?")) {
+                  setSyncConflict("");
+                  loadCloud();
+                }
+              }}>সর্বশেষ হিসাব লোড করুন</button>
+            </span>
+          </div>
+        )}
+        {(() => {
+          const mismatches = chainMismatches(state);
+          if (!mismatches.length) return null;
+          const first = mismatches[0];
+          const bName = boarderById(first.boarderId)?.name || "";
+          const m = state.months.find((x) => x.id === first.monthId);
+          return (
+            <div className="no-print mb-5 rounded-2xl bg-amber-50 px-4 py-3 font-medium text-amber-900 ring-1 ring-amber-300">
+              <span className="font-bold">সতর্কতা:</span>{" "}
+              {bnNum(mismatches.length)}টি লক করা মাসে পূর্বের বকেয়া আগের মাসের হিসাবের সঙ্গে মিলছে না
+              {m ? ` (যেমন ${bName}, ${monthLabel(m.year, m.month)}: থাকার কথা ${money(first.expected)}, আছে ${money(first.actual)})` : ""}।
+              লক মাসের হিসাব নিজে থেকে বদলানো হয়নি — ঠিক করতে ওই মাস আনলক করুন, শৃঙ্খল নিজে মিলে যাবে, তারপর আবার লক করুন।
+            </div>
+          );
+        })()}
         {tab === "overview" && (
           <MainBoarderList
             state={state} actor={actor} month={month}
@@ -1873,7 +2200,9 @@ export default function Page() {
                   summary: "ব্যাকআপ থেকে তথ্য ফিরিয়ে আনা হয়েছে", oldValue: "", newValue: "",
                 }, ...(imported.audit || [])].slice(0, 1000),
               };
+              reconcilePreviousDues(withAudit);
               setStorageBlocked(false);
+              localClearedRef.current = false;
               setState(withAudit);
               showToast("ব্যাকআপ থেকে তথ্য ফিরিয়ে আনা হয়েছে।");
             }}
@@ -2887,14 +3216,25 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
       </span>
     );
   };
+  const hasPriorEntry = (entry: BillingEntry): boolean => {
+    const monthById = new Map<string, BillingMonth>(state.months.map((m: BillingMonth) => [m.id, m]));
+    return state.entries.some((e: BillingEntry) =>
+      e.boarderId === entry.boarderId && e.id !== entry.id &&
+      monthById.has(e.monthId) &&
+      monthOrderOf(monthById.get(e.monthId)!) < monthOrderOf(month as BillingMonth));
+  };
   const numCell = (entry: BillingEntry, field: "previousDue" | "runningRent" | "wifiBill" | "mealCount") => (
     <input
       type="number" inputMode="numeric"
       min={field === "previousDue" ? undefined : 0}
       step={field === "mealCount" ? 1 : "any"}
       aria-label={field}
+      title={field === "previousDue" && hasPriorEntry(entry)
+        ? "পূর্বের বকেয়া আগের মাসের হিসাব থেকে নিজে আসে"
+        : undefined}
       className="min-h-[42px] w-24 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1.5 text-right font-semibold outline-none transition focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:bg-slate-100 disabled:text-slate-500"
-      defaultValue={entry[field]} disabled={month.locked}
+      defaultValue={entry[field]}
+      disabled={month.locked || (field === "previousDue" && hasPriorEntry(entry))}
       key={`${entry.id}-${field}-${entry[field]}`}
       onBlur={(e) => {
         const raw = e.target.value.trim();
@@ -3608,10 +3948,17 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
         <button className={`${btnGhost} px-3.5`} onClick={() => window.print()} aria-label="প্রিন্ট করুন" title="প্রিন্ট">
           <Printer size={16} />
         </button>
-        <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-4 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
-          <Trash2 size={16} /> মুছুন
-        </button>
+        {!month?.locked && (
+          <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-4 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
+            <Trash2 size={16} /> মুছুন
+          </button>
+        )}
       </div>
+      {month?.locked && (
+        <p className="no-print mt-2.5 rounded-xl bg-amber-50 px-3.5 py-2 text-[13px] font-medium text-amber-900 ring-1 ring-amber-200">
+          এই মাস লক করা আছে — আদায় মোছা যাবে না। মোছা দরকার হলে আগে মাসিক হিসাব থেকে মাস আনলক করুন।
+        </p>
+      )}
     </Modal>
   );
 }
@@ -4600,7 +4947,7 @@ function AdminGuideline() {
             "প্রথম পেজ থেকে “অ্যাডমিন লগইন”-এ যান।",
             "Admin-এর দেওয়া email ও password বসিয়ে ঢুকুন। Login page থেকে নতুন account খোলা যায় না — যাঁকে email ও password দেওয়া হয়েছে, শুধু তিনিই ঢুকতে পারবেন।",
             "Password ভুলে গেলে login page-এর “Password ভুলে গেছেন?” থেকে email-এ পাঠানো link দিয়ে নতুন password বসান।",
-            "ঢোকার পর ওপরে নিজের নাম ও ভূমিকা দেখা যাবে। কাজ শেষে “লগআউট” করে বেরিয়ে যান।",
+            "ঢোকার পর ওপরে নিজের নাম ও ভূমিকা দেখা যাবে। কাজ শেষে “লগআউট” করে বেরিয়ে যান — logout করলেই এই browser থেকে হিসাব মুছে যাবে, অন্যের device-এ হিসাব রয়ে যাবে না। আসল হিসাব online-এই থাকে, পরের login-এ সেখান থেকে আসবে।",
           ],
         },
         {
@@ -4640,8 +4987,8 @@ function AdminGuideline() {
         {
           heading: "তথ্য বদল, চেক-আউট ও মোছা",
           steps: [
-            "বর্ডারের বিস্তারিত page থেকে “সম্পাদনা” করে নাম, ফ্ল্যাট/রুম, ভাড়া, মোবাইল ইত্যাদি বদলানো যাবে। ফ্ল্যাট/রুম বদলালে username-ও সেই অনুযায়ী বদলে যাবে — বর্ডারকে নতুন username জানিয়ে দিন।",
-            "বর্ডার চলে গেলে “চেক-আউট” করুন — তিনি সক্রিয় তালিকা ও খালি সিটের হিসাবে থাকবেন না, কিন্তু পুরোনো হিসাব থেকে যাবে। চেক-আউট করা বর্ডার পোর্টালে ঢুকতে পারবেন না।",
+            "বর্ডারের বিস্তারিত page থেকে “সম্পাদনা” করে নাম, ফ্ল্যাট/রুম, ভাড়া, মোবাইল ইত্যাদি বদলানো যাবে। ফ্ল্যাট/রুম বদলালে username-ও সেই অনুযায়ী বদলে যাবে — বর্ডারকে নতুন username জানিয়ে দিন। ভাড়া বদলালে নতুন ভাড়া শুধু সর্বশেষ খোলা মাসের হিসাবে বসবে, পুরনো মাসের হিসাব বদলাবে না; সব মাস লক থাকলে নতুন ভাড়া পরের মাস থেকে আসবে।",
+            "বর্ডার চলে গেলে “চেক-আউট” করুন — তিনি সক্রিয় তালিকা ও খালি সিটের হিসাবে থাকবেন না, কিন্তু পুরোনো হিসাব থেকে যাবে। চেক-আউট করা বর্ডার পোর্টালে ঢুকতে পারবেন না। বকেয়া বা অগ্রিম বাকি থাকলে চেক-আউটের সময় সর্বশেষ মাসের হিসাব ধরে সতর্কতা আসবে।",
             "ভুল করে যোগ করা বর্ডার মুছে ফেলা যাবে — তবে মুছলে তাঁর হিসাবও মুছবে, তাই আসল বর্ডারের ক্ষেত্রে মোছার বদলে চেক-আউটই ব্যবহার করুন।",
           ],
         },
@@ -4684,7 +5031,7 @@ function AdminGuideline() {
           steps: [
             "তালিকার প্রতিটি সারিতে ওই বর্ডারের মিল সংখ্যা বসান — ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে।",
             "কারো ডাইনিং বা ওয়াইফাই বন্ধ থাকলে সেই সারি থেকেই বন্ধ করে দিন, তাহলে ওই খাতে টাকা যোগ হবে না।",
-            "দরকার হলে পূর্বের বকেয়া বা মন্তব্য বদলানো যাবে; বদলালেই বকেয়া আবার হিসাব হবে।",
+            "পূর্বের বকেয়া আগের মাসের হিসাব থেকে নিজে আসে — হাতে বদলানো যায় না। মাঝে মাস বাদ গেলেও বা পুরনো মাস পরে যোগ হলেও শৃঙ্খল নিজে মিলে যাবে। শুধু প্রথম মাসের শুরুর বকেয়া হাতে বসানো যাবে। মন্তব্য বদলানো যাবে।",
             "তলা বা ফ্ল্যাট অনুযায়ী ছেঁকে শুধু সেই অংশের হিসাবও দেখা যাবে।",
             "Page-এর ওপরে মোট ধার্য, মোট আদায় আর মোট বকেয়া এক নজরে থাকবে।",
           ],
@@ -4729,7 +5076,7 @@ function AdminGuideline() {
         {
           heading: "মাস লক করা",
           steps: [
-            "মাসের হিসাব চূড়ান্ত হলে সেই মাস লক করে দিন — লক করা মাসের হিসাব, আদায় বা সেটিংস আর বদলানো যাবে না।",
+            "মাসের হিসাব চূড়ান্ত হলে সেই মাস লক করে দিন — লক করা মাসের হিসাব, আদায় (রশিদ থেকে মোছাসহ) বা সেটিংস আর বদলানো যাবে না। লক মাসে পূর্বের বকেয়ার অমিল থাকলে ওপরে সতর্কতা আসবে; আনলক করলেই শৃঙ্খল নিজে মিলে যাবে।",
             "ভুল ধরা পড়লে আনলক করে ঠিক করে আবার লক করুন।",
             "নতুন মাস শুরুর আগে আগের মাস লক করে রাখাই ভালো অভ্যাস।",
           ],
@@ -4854,7 +5201,7 @@ function AdminGuideline() {
           steps: [
             "যেকোনো তথ্য বসালেই তা auto online save হয়ে যায় — আলাদা করে save চাপতে হয় না। ওপরে “অনলাইনে সংরক্ষিত ✓” দেখালে বুঝবেন save হয়ে গেছে।",
             "সব Admin/Moderator একই হিসাব দেখেন — একজন বদলালে অন্যরা নিজের phone বা laptop থেকে login করলেই বদলানো হিসাব দেখতে পাবেন।",
-            "দুজন একসঙ্গে একই জিনিস বদলালে সতর্কতা আসবে, যাতে কারো হিসাব মুছে না যায়। Save না হলে লাল বার্তা আসবে — “আবার সংরক্ষণ করুন” চাপুন।",
+            "দুজন একসঙ্গে বদলালে দুজনের বদল মিলিয়ে (merge) সংরক্ষণ হবে — কারো বদল হারাবে না। একই জায়গায় দুজনেই বদলে থাকলে যিনি পরে সংরক্ষণ করলেন তাঁরটা থাকবে, বার্তায় তা জানিয়ে দেওয়া হবে; Admin Log দেখে নিন। Internet না থাকলে সর্বোচ্চ ৩ বার নিজে চেষ্টা হবে, তারপর থেমে বার্তা আসবে — তখন “আবার সংরক্ষণ করুন” চাপুন অথবা “আমার বদলের backup” download করে রাখুন। বদল সংরক্ষণ না হওয়া পর্যন্ত page বন্ধ করবেন না।",
           ],
         },
         {
