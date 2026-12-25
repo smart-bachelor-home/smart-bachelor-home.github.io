@@ -504,6 +504,14 @@ export default function Page() {
     cloudLoadedForRef.current = ""; setSyncError(""); setView("home");
   };
 
+  // রশিদে "গ্রহণ করেছেন"-এ ভূমিকার নাম নয়, login করা ব্যক্তির আসল নাম
+  // আসবে — allowlist-এ বসানো নাম, না থাকলে email-এর আগের অংশ।
+  // Local mode-এ profile নেই, তখন আগের মতো ভূমিকার নামই থাকবে।
+  const actorName =
+    editorProfile?.name?.trim() ||
+    editorProfile?.email?.split("@")[0] ||
+    actor || "—";
+
   const month: BillingMonth | undefined =
     state.months.find((m) => m.id === monthId) || state.months[0];
   const activeBoarders = state.boarders.filter((b) => b.status === "active");
@@ -760,7 +768,7 @@ export default function Page() {
       s.receiptCounter += 1;
       created = {
         id: uid(), monthId: month.id, boarderId: entry.boarderId, date,
-        amount, method, trxId, receivedBy: actor || "—",
+        amount, method, trxId, receivedBy: actorName,
         receiptNo: `SBH-${month.year}${String(month.month).padStart(2, "0")}-${String(s.receiptCounter).padStart(3, "0")}`,
       };
       s.payments.push(created);
@@ -1454,7 +1462,7 @@ export default function Page() {
             <span className={`flex h-8 w-8 items-center justify-center rounded-xl text-white shadow ${actor === "Admin" ? "bg-gradient-to-br from-amber-500 to-orange-600" : "bg-gradient-to-br from-teal-500 to-emerald-600"}`}>
               {actor === "Admin" ? <Crown size={16} /> : <ShieldCheck size={16} />}
             </span>
-            <span>লগইন করেছেন: <b className="text-slate-900">{actor}</b>
+            <span>লগইন করেছেন: <b className="text-slate-900">{actorName}</b>{actorName !== actor && <span className="text-slate-500"> ({actor})</span>}
               {CLOUD_MODE && editorProfile && <span className="text-slate-500"> · {editorProfile.email}</span>}
               {CLOUD_MODE && (
                 <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${
@@ -1672,12 +1680,13 @@ export default function Page() {
       )}
       {signatureFor && (
         <SignatureForm
-          entry={signatureFor} actor={actor}
+          entry={signatureFor} actor={actor} actorName={actorName}
+          defaultSignature={editorProfile ? actorName : ""}
           boarder={boarderById(signatureFor.boarderId)}
           onClose={() => setSignatureFor(null)}
           onSave={(signature) => {
             updateEntry(signatureFor, {
-              signature, signerRole: signature ? actor : "",
+              signature, signerRole: signature ? actorName : "",
               signedAt: signature ? new Date().toISOString() : "",
             }, signature
               ? `স্বাক্ষর টাইপ করা হয়েছে: ${boarderById(signatureFor.boarderId)?.name || ""}`
@@ -3001,11 +3010,13 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
   );
 }
 
-function SignatureForm({ entry, actor, boarder, onClose, onSave }: {
-  entry: BillingEntry; actor: Actor; boarder?: Boarder;
+function SignatureForm({ entry, actor, actorName, defaultSignature, boarder, onClose, onSave }: {
+  entry: BillingEntry; actor: Actor; actorName: string; defaultSignature: string;
+  boarder?: Boarder;
   onClose: () => void; onSave: (signature: string) => void;
 }) {
-  const [text, setText] = useState(entry.signature || "");
+  // নতুন স্বাক্ষরে login করা ব্যক্তির নাম default আসবে, বদলানো যাবে।
+  const [text, setText] = useState(entry.signature || defaultSignature);
   return (
     <Modal title={`স্বাক্ষর — ${boarder?.name || ""}`} onClose={onClose}>
       <div className="space-y-3">
@@ -3017,7 +3028,7 @@ function SignatureForm({ entry, actor, boarder, onClose, onSave }: {
           {text ? (
             <>
               <span className="signature-font text-3xl text-slate-900">{text}</span>
-              <span className="mt-1 block text-sm text-slate-500">{actor} · {fmtDate(todayISO())}</span>
+              <span className="mt-1 block text-sm text-slate-500">{actorName}{actorName !== actor ? ` (${actor})` : ""} · {fmtDate(todayISO())}</span>
             </>
           ) : (
             <span className="text-slate-400">টাইপ করলেই এখানে স্বাক্ষরের মতো দেখা যাবে</span>
@@ -3850,7 +3861,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
         "অ্যাডমিন লগইন: Admin-এর দেওয়া email ও password দিয়ে ঢুকুন।",
         "বর্ডার যোগ: “বর্ডার যোগ করুন” — নাম, ফ্ল্যাট নম্বর, রুম (A/B/C) আর তাঁর ভাড়া বসান। তালিকা নিজে থেকে সাজিয়ে যাবে।",
         "মাসিক হিসাব: প্রতি মাসে মিল রেট বসান। বকেয়া = আগের বকেয়া + ভাড়া + ওয়াইফাই ৳১০০ + ডাইনিং (মিল সংখ্যা × মিল রেট) − আদায়।",
-        "আদায় ও রশিদ: বর্ডারের হিসাব থেকে টাকা নিলে “আদায়” বসান — রশিদ তৈরি হবে, print/share করা যাবে।",
+        "আদায় ও রশিদ: বর্ডারের হিসাব থেকে টাকা নিলে “আদায়” বসান — রশিদ তৈরি হবে, তাতে “গ্রহণ করেছেন” হিসেবে যিনি টাকা নিলেন তাঁর নামই আসবে। রশিদের ছবি (PNG) download/share করা যাবে।",
         "Admin/Moderator নিয়োগ: সেটিংস → অ্যাডমিন ব্যবস্থাপনা। নাম, email, ভূমিকা আর password বসিয়ে যোগ করুন, তারপর email ও password তাঁকে বুঝিয়ে দিন।",
         "বাদ দেওয়া: একই তালিকা থেকে কাউকে বন্ধ করুন — তিনি আর হিসাব দেখতে পাবেন না।",
         "বর্ডার PIN: সেটিংস থেকে সবার common PIN ঠিক করুন (৪–৮ সংখ্যা) আর বর্ডারদের জানিয়ে দিন।",
