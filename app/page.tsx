@@ -1997,16 +1997,16 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
       b.mobile.includes(q) || b.flatNumber.includes(q) || b.roomName.toLowerCase() === q;
   });
   const activeCount = state.boarders.filter((b: Boarder) => b.status === "active").length;
-  const totalDue = month
+  const totalDue = month && selHasEntries
     ? state.entries.filter((e: BillingEntry) => e.monthId === month.id)
         .reduce((sum: number, e: BillingEntry) => sum + Math.max(dueOf(e), 0), 0)
     : 0;
 
-  const totalPaidMonth = month
+  const totalPaidMonth = month && selHasEntries
     ? state.payments.filter((p: Payment) => p.monthId === month.id)
         .reduce((sum: number, p: Payment) => sum + p.amount, 0)
     : 0;
-  const dueCount = month
+  const dueCount = month && selHasEntries
     ? state.entries.filter((e: BillingEntry) => e.monthId === month.id && dueOf(e) > 0).length
     : 0;
   const flatCount = new Set(state.boarders.filter((b: Boarder) => b.status === "active")
@@ -2014,7 +2014,13 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
   // খালি সিট auto: মোট সিট (সেটিংসে একবার বসানো) − সক্রিয় বর্ডার।
   const totalSeats = Math.max(0, Math.floor(Number(state.settings.totalSeats) || 0));
   const vacantSeats = Math.max(0, totalSeats - activeCount);
-  const seatsOver = totalSeats > 0 && activeCount > totalSeats;
+  const seatsOver = selHasEntries && totalSeats > 0 && activeCount > totalSeats;
+  // যে মাসে কোনো হিসাব শুরু হয়নি (সামনের/খালি মাস), ওপরের KPI
+  // সংখ্যাগুলো ০ দেখাবে — বর্তমানের বর্ডার/ফ্ল্যাট সংখ্যা ওই মাসের
+  // বলে চালানো যাবে না (মালিকের নির্দেশ 2026-12-25)।
+  const kpiActiveCount = selHasEntries ? activeCount : 0;
+  const kpiFlatCount = selHasEntries ? flatCount : 0;
+  const kpiVacantSeats = selHasEntries ? vacantSeats : 0;
 
   /** সব বর্ডারের তালিকার শিট PDF — মালিকের সাজ (2026-12-25):
    *  ক্রমিক, নাম (নিচে username), ফ্ল্যাট/রুম, আদায় (বেছে নেওয়া
@@ -2061,7 +2067,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
       await downloadSheetPdf(
         `বর্ডার-তালিকা-${selMonthKey}.pdf`, {
         title: "বর্ডার তালিকা",
-        subtitle: `মোট ${bnNum(sorted.length)} জন · সক্রিয় ${bnNum(activeCount)} জন` +
+        subtitle: `মোট ${bnNum(selHasEntries ? sorted.length : 0)} জন · সক্রিয় ${bnNum(kpiActiveCount)} জন` +
           ` · হিসাব: ${selMonthLabel}` +
           (selHasEntries ? "" : ` · ${selMonthLabel}-এর কোনো হিসাব নেই`) +
           ` · ${fmtDate(todayISO())}`,
@@ -2083,11 +2089,13 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         // মোট আদায়, আর লাল অঙ্কে মোট বকেয়া (নিচে সবুজে মোট অগ্রিম)।
         totalRow: sorted.length ? [
           { text: "মোট" },
-          { text: `মোট বর্ডার: ${bnNum(sorted.length)} জন`,
-            sub: `সক্রিয় ${bnNum(activeCount)} জন` },
+          { text: `মোট বর্ডার: ${bnNum(selHasEntries ? sorted.length : 0)} জন`,
+            sub: `সক্রিয় ${bnNum(kpiActiveCount)} জন` },
           { text: "" },
           { text: money(sumPaid), tone: "ok" as const },
-          sumDue > 0
+          !selHasEntries
+            ? { text: money(0), tone: "muted" as const }
+            : sumDue > 0
             ? { text: money(sumDue),
                 sub: sumAdvance > 0 ? money(sumAdvance) : undefined,
                 tone: "due" as const, subTone: "ok" as const }
@@ -2132,8 +2140,8 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
       </div>
 
       <div className="stagger grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <StatCard icon={Users} label="মোট বর্ডার" value={`${bnNum(activeCount)} জন`}
-          sub={`${bnNum(flatCount)}টি ফ্ল্যাটে আছেন`}
+        <StatCard icon={Users} label="মোট বর্ডার" value={`${bnNum(kpiActiveCount)} জন`}
+          sub={selHasEntries ? `${bnNum(kpiFlatCount)}টি ফ্ল্যাটে আছেন` : `${selMonthLabel}-এ হিসাব নেই`}
           tile="from-teal-500 to-emerald-600 shadow-emerald-600/35" glow="bg-emerald-300/30" />
         <StatCard icon={AlertTriangle} label="মোট বকেয়া" value={money(totalDue)}
           sub={dueCount > 0 ? `${bnNum(dueCount)} জনের বকেয়া আছে` : "কারো বকেয়া নেই"}
@@ -2141,14 +2149,20 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         <StatCard icon={HandCoins} label="মাসের আদায়" value={money(totalPaidMonth)}
           sub={selMonthLabel}
           tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
-        <StatCard icon={Building2} label="ফ্ল্যাট" value={`${bnNum(flatCount)}টি`}
-          sub={flatCount > 0 ? `${bnNum(activeCount)} জন বর্ডার আছেন` : "বর্ডার যোগ করলেই সাজিয়ে যাবে"}
+        <StatCard icon={Building2} label="ফ্ল্যাট" value={`${bnNum(kpiFlatCount)}টি`}
+          sub={!selHasEntries && state.boarders.length > 0
+            ? `${selMonthLabel}-এ হিসাব নেই`
+            : kpiFlatCount > 0 ? `${bnNum(kpiActiveCount)} জন বর্ডার আছেন` : "বর্ডার যোগ করলেই সাজিয়ে যাবে"}
           tile="from-sky-500 to-blue-600 shadow-blue-500/35" glow="bg-sky-300/30" />
         <StatCard icon={BedDouble} label="খালি সিট"
-          value={totalSeats > 0 ? `${bnNum(vacantSeats)}টি` : "—"}
-          sub={totalSeats > 0
-            ? `মোট ${bnNum(totalSeats)}টি সিট · সক্রিয় বর্ডার ${bnNum(activeCount)} জন`
-            : "সেটিংসে মোট সিট বসান"}
+          value={!selHasEntries && state.boarders.length > 0
+            ? `${bnNum(kpiVacantSeats)}টি`
+            : totalSeats > 0 ? `${bnNum(kpiVacantSeats)}টি` : "—"}
+          sub={!selHasEntries && state.boarders.length > 0
+            ? `${selMonthLabel}-এ হিসাব নেই`
+            : totalSeats > 0
+              ? `মোট ${bnNum(totalSeats)}টি সিট · সক্রিয় বর্ডার ${bnNum(kpiActiveCount)} জন`
+              : "সেটিংসে মোট সিট বসান"}
           tile="from-violet-500 to-purple-600 shadow-purple-500/35" glow="bg-violet-300/30" />
       </div>
 
@@ -2677,7 +2691,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
       await downloadSheetPdf(
         `ফ্ল্যাট-রুম-তালিকা-${selMonthKey}.pdf`, {
         title: "ফ্ল্যাট/রুম অনুযায়ী বর্ডার",
-        subtitle: `মোট ${bnNum(rows.length)} জন` +
+        subtitle: `মোট ${bnNum(selHasEntries ? rows.length : 0)} জন` +
           ` · হিসাব: ${selMonthLabel}` +
           (selHasEntries ? "" : ` · ${selMonthLabel}-এর কোনো হিসাব নেই`) +
           ` · ${fmtDate(todayISO())}`,
@@ -2730,7 +2744,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
                 <Layers size={18} className="text-amber-300" />
                 {floorGroup.floor > 0 ? floorLabel(floorGroup.floor) : "তলা জানা নেই"}
               </span>
-              <span className="rounded-full bg-white px-3 py-1.5 text-sm font-bold text-slate-600 shadow-sm ring-1 ring-slate-900/[0.05]">{bnNum(floorGroup.count)} জন বর্ডার</span>
+              <span className="rounded-full bg-white px-3 py-1.5 text-sm font-bold text-slate-600 shadow-sm ring-1 ring-slate-900/[0.05]">{bnNum(selHasEntries ? floorGroup.count : 0)} জন বর্ডার</span>
               <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-teal-600/40 to-transparent" />
             </h2>
             <div className="stagger grid gap-4 lg:grid-cols-2">
@@ -2756,7 +2770,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
                         <h3 className="mb-2 flex items-center gap-2 font-bold text-slate-900">
                           <span className="rounded-lg bg-amber-400 px-2.5 py-0.5 text-amber-950 shadow-sm">রুম {room.roomName}</span>
                           <span className="text-sm font-semibold text-slate-500">
-                            {bnNum(room.boarders.length)} জন
+                            {bnNum(selHasEntries ? room.boarders.length : 0)} জন
                           </span>
                         </h3>
                         <ul className="divide-y divide-white/80">
@@ -4658,7 +4672,7 @@ function AdminGuideline() {
         {
           heading: "বিগত মাসের হিসাব দেখা (মাস সিলেক্টর)",
           steps: [
-            "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বিগত ১২ মাস, চলতি মাস আর সামনের ২৪ মাস (২০২৭, ২০২৮ পর্যন্ত) সবসময় থাকে — চলতি মাসটা সবার আগে। যে মাসে হিসাব নেই, সেটা বাছলে “অমুক মাসের কোনো হিসাব নেই” বার্তা আসবে; ওই মাসের হিসাব শুরু করতে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
+            "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বিগত ১২ মাস, চলতি মাস আর সামনের ২৪ মাস (২০২৭, ২০২৮ পর্যন্ত) সবসময় থাকে — চলতি মাসটা সবার আগে। যে মাসে হিসাব নেই, সেটা বাছলে “অমুক মাসের কোনো হিসাব নেই” বার্তা আসবে আর ওপরের সংখ্যাগুলো (মোট বর্ডার, ফ্ল্যাট, বকেয়া, আদায়) ০ দেখাবে; ওই মাসের হিসাব শুরু করতে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
             "“বর্ডার তালিকা” আর “ফ্ল্যাট/রুম অনুযায়ী” page-এ মাস বদলালে প্রতি বর্ডারের আদায় আর বকেয়া/অগ্রিম ওই মাসের হিসাব অনুযায়ী দেখাবে। Default সর্বশেষ মাস।",
             "“অভিযোগ”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
             "PDF download-ও বেছে নেওয়া মাসেরই হবে — file-এর নামেও ওই মাস থাকবে।",
