@@ -125,8 +125,15 @@ function migrateState(raw: unknown): AppState | null {
     typeof v === "string" && v.startsWith("Super") ? "Admin"
     : typeof v === "string" && /^Editor \d+$/.test(v) ? "Moderator"
     : v;
+  // বর্ডার মুছে গেলে তাঁর অভিযোগও থাকবে না — আগের মালিকহীন
+  // (orphan) অভিযোগ থাকলে তথ্য পড়ার সময়ই সরে যাবে।
+  const dropOrphanTickets = (tickets: any[], boarders: any[]) => {
+    const ids = new Set((boarders || []).map((b: any) => b.id));
+    return (tickets || []).filter((t: any) => ids.has(t.boarderId));
+  };
   const relabel = (q: any) => ({
     ...q,
+    tickets: dropOrphanTickets(q.tickets, q.boarders),
     entries: q.entries.map((e: any) => ({ ...e, signerRole: roleLabel(e.signerRole || "") })),
     payments: q.payments.map((x: any) => ({ ...x, receivedBy: roleLabel(x.receivedBy || "") })),
     notices: q.notices.map((n: any) => ({ ...n, createdBy: roleLabel(n.createdBy || "") })),
@@ -163,7 +170,8 @@ function migrateState(raw: unknown): AppState | null {
       ...e, flatSnapshot: e.roomSnapshot || "", roomSnapshot: e.seatSnapshot || "",
     })),
     payments: relabel(p).payments, notices: relabel(p).notices,
-    tickets: p.tickets.map((t: any) => ({ ...t, locationSnapshot: t.roomNumber || "" })),
+    tickets: dropOrphanTickets(p.tickets, p.boarders)
+      .map((t: any) => ({ ...t, locationSnapshot: t.roomNumber || "" })),
     audit: relabel(p).audit, expenses,
     boarderCounter: p.boarderCounter || 0, receiptCounter: p.receiptCounter || 0,
   };
@@ -550,9 +558,29 @@ const calendarMonthOptions = (dates: string[]): MonthOption[] => {
   ];
 };
 
+/** খোলা modal-গুলোর স্তূপ — Esc চাপলে শুধু সবচেয়ে ওপরেরটাই বন্ধ হবে। */
+const modalStack: symbol[] = [];
+
 function Modal({ title, onClose, children, wide }: {
   title: string; onClose: () => void; children: React.ReactNode; wide?: boolean;
 }) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const id = Symbol("modal");
+    modalStack.push(id);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && modalStack[modalStack.length - 1] === id) {
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      const i = modalStack.indexOf(id);
+      if (i >= 0) modalStack.splice(i, 1);
+    };
+  }, []);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#06202e]/60 p-0 backdrop-blur-[3px] sm:items-center sm:p-4">
       <div className={`animate-pop max-h-[96dvh] w-full overflow-y-auto rounded-t-[26px] bg-[#fbfdfd] shadow-2xl ring-1 ring-white/40 sm:rounded-[26px] ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
@@ -1095,13 +1123,22 @@ export default function Page() {
 
   const deleteBoarder = (b: Boarder) => {
     const payCount = state.payments.filter((p) => p.boarderId === b.id).length;
-    if (!confirm(`${b.name}-এর সব তথ্য মুছে ফেলবেন?${payCount ? ` তাঁর ${bnNum(payCount)}টি আদায়ের রেকর্ডও মুছে যাবে — এটা ফেরানো যাবে না।` : ""}`)) return;
+    const ticketCount = state.tickets.filter((t) => t.boarderId === b.id).length;
+    const extra = [
+      payCount ? `${bnNum(payCount)}টি আদায়ের রেকর্ড` : "",
+      ticketCount ? `${bnNum(ticketCount)}টি অভিযোগ` : "",
+    ].filter(Boolean).join(" ও ");
+    if (!confirm(`${b.name}-এর সব তথ্য মুছে ফেলবেন?${extra ? ` তাঁর ${extra}ও মুছে যাবে — এটা ফেরানো যাবে না।` : ""}`)) return;
     commit((s) => {
       s.boarders = s.boarders.filter((x) => x.id !== b.id);
       s.entries = s.entries.filter((e) => e.boarderId !== b.id);
       s.payments = s.payments.filter((p) => p.boarderId !== b.id);
+      // অভিযোগও সঙ্গে মুছবে — মালিকহীন (orphan) অভিযোগ থাকবে না।
+      s.tickets = s.tickets.filter((t) => t.boarderId !== b.id);
       return s;
-    }, { summary: `বর্ডার ${b.name} মুছে ফেলা হয়েছে` });
+    }, {
+      summary: `বর্ডার ${b.name} মুছে ফেলা হয়েছে${ticketCount ? ` (অভিযোগ ${bnNum(ticketCount)}টিসহ)` : ""}`,
+    });
   };
 
   // ---------- Billing actions ----------
@@ -1408,11 +1445,13 @@ export default function Page() {
     const rows = ledgerRows.map((e, i) => {
       const b = boarderById(e.boarderId);
       const due = dueOf(e);
-      return `<tr><td>${i + 1}</td><td>${esc(b?.name || "")}<br><small>${esc(b?.code || "")}</small></td>
+      // Print-এও সব অঙ্ক বাংলা সংখ্যায় (মালিকের নির্দেশ 2026-12-25)।
+      const amt = (n: number) => bnNum(Math.abs(n).toLocaleString("en-IN"));
+      return `<tr><td>${bnNum(i + 1)}</td><td>${esc(b?.name || "")}<br><small>${esc(b?.code || "")}</small></td>
         <td>ফ্ল্যাট ${esc(e.flatSnapshot)}<br><small>রুম ${esc(e.roomSnapshot)}</small></td>
-        <td>${e.previousDue}</td><td>${e.runningRent}</td><td>${e.wifiBill}</td>
-        <td>${e.mealCount}</td><td>${diningOf(e)}</td><td>${paidOf(e)}</td>
-        <td>${due < 0 ? `অগ্রিম ${Math.abs(due)}` : due}</td><td>${esc(e.remarks)}</td>
+        <td>${amt(e.previousDue)}</td><td>${amt(e.runningRent)}</td><td>${amt(e.wifiBill)}</td>
+        <td>${bnNum(e.mealCount)}</td><td>${amt(diningOf(e))}</td><td>${amt(paidOf(e))}</td>
+        <td>${due < 0 ? `অগ্রিম ${amt(due)}` : amt(due)}</td><td>${esc(e.remarks)}</td>
         <td>${e.signature ? `<span class="sig">${esc(e.signature)}</span><br><small>${esc(e.signerRole)} · ${fmtDate(e.signedAt.slice(0, 10))}</small>` : ""}</td></tr>`;
     }).join("");
     w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
@@ -1432,9 +1471,9 @@ export default function Page() {
       <th>রানিং মাস</th><th>ওয়াইফাই বিল</th><th>মিল সংখ্যা</th><th>ডাইনিং চার্জ</th>
       <th>আদায় পরিমাণ</th><th>বর্তমান বকেয়া</th><th>মন্তব্য</th><th>স্বাক্ষর</th></tr></thead>
       <tbody>${rows}</tbody>
-      <tfoot><tr><td colspan="3">মোট</td><td>${totals.previous}</td><td>${totals.running}</td>
-      <td>${totals.wifi}</td><td>${totals.meals}</td><td>${totals.dining}</td>
-      <td>${totals.paid}</td><td>${totals.due < 0 ? `অগ্রিম ${Math.abs(totals.due)}` : totals.due}</td><td colspan="2"></td></tr></tfoot></table>
+      <tfoot><tr><td colspan="3">মোট</td><td>${bnNum(Math.abs(totals.previous).toLocaleString("en-IN"))}</td><td>${bnNum(Math.abs(totals.running).toLocaleString("en-IN"))}</td>
+      <td>${bnNum(Math.abs(totals.wifi).toLocaleString("en-IN"))}</td><td>${bnNum(totals.meals)}</td><td>${bnNum(Math.abs(totals.dining).toLocaleString("en-IN"))}</td>
+      <td>${bnNum(Math.abs(totals.paid).toLocaleString("en-IN"))}</td><td>${totals.due < 0 ? `অগ্রিম ${bnNum(Math.abs(totals.due).toLocaleString("en-IN"))}` : bnNum(Math.abs(totals.due).toLocaleString("en-IN"))}</td><td colspan="2"></td></tr></tfoot></table>
       <script>window.onload=()=>window.print()<\/script></body></html>`);
     w.document.close();
   };
@@ -2272,7 +2311,9 @@ export default function Page() {
               setStorageBlocked(false);
               localClearedRef.current = false;
               setState(withAudit);
-              showToast("ব্যাকআপ থেকে তথ্য ফিরিয়ে আনা হয়েছে।");
+              showToast(CLOUD_MODE
+                ? "ব্যাকআপ থেকে তথ্য ফিরিয়ে আনা হয়েছে। বর্ডার পোর্টালের PIN আগেরটাই আছে — বদলাতে হলে সেটিংস থেকে বদলান।"
+                : "ব্যাকআপ থেকে তথ্য ফিরিয়ে আনা হয়েছে।");
             }}
           />
         )}
@@ -4951,7 +4992,12 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
       try {
         const migrated = migrateState(JSON.parse(text));
         if (!migrated) throw new Error("bad");
-        if (confirm("ব্যাকআপ থেকে তথ্য ফিরিয়ে আনলে বর্তমান তথ্য বদলে যাবে। এগিয়ে যাবেন?")) {
+        // Cloud-এ PIN database-এ আলাদা থাকে, backup ফাইলে নয় —
+        // ফিরিয়ে আনলেও PIN বদলাবে না, আগেরটাই থাকবে।
+        const pinNote = cloudMode
+          ? "\n\nমনে রাখুন: বর্ডার পোর্টালের PIN বদলাবে না — এখনকার PIN-ই থাকবে। PIN বদলাতে হলে সেটিংস থেকে আলাদা করে বদলাতে হবে।"
+          : "\n\nমনে রাখুন: এই ব্রাউজারের হিসাবে PIN-ও backup ফাইল থেকেই ফিরে আসবে।";
+        if (confirm(`ব্যাকআপ থেকে তথ্য ফিরিয়ে আনলে বর্তমান তথ্য বদলে যাবে।${pinNote}\n\nএগিয়ে যাবেন?`)) {
           onImport(migrated);
         }
       } catch { showToast("এই ফাইলটি সঠিক ব্যাকআপ নয়।"); }
@@ -5061,7 +5107,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
         </h2>
         <p className="mb-4 max-w-2xl text-sm leading-relaxed text-teal-50/95">
           {cloudMode
-            ? "সপ্তাহে বা মাসে একবার ব্যাকআপ রাখুন। ফিরিয়ে আনলে অনলাইনের হিসাব বদলে যাবে।"
+            ? "সপ্তাহে বা মাসে একবার ব্যাকআপ রাখুন। ফিরিয়ে আনলে অনলাইনের হিসাব বদলে যাবে, তবে বর্ডার পোর্টালের PIN বদলাবে না — PIN database-এ আলাদা থাকে, বদলাতে হলে ওপরের PIN ঘর থেকে বদলান।"
             : "তথ্য এই ব্রাউজারেই থাকে। সপ্তাহে একবার ব্যাকআপ রাখুন (ফাইলে PIN-সহ সব তথ্য থাকে)।"}
         </p>
         <div className="flex flex-wrap gap-2.5">
@@ -5489,7 +5535,7 @@ function AdminGuideline() {
           steps: [
             "বর্ডারের বিস্তারিত page থেকে “সম্পাদনা” করে নাম, ফ্ল্যাট/রুম, ভাড়া, মোবাইল ইত্যাদি বদলানো যাবে। ফ্ল্যাট/রুম বদলালে username-ও সেই অনুযায়ী বদলে যাবে — বর্ডারকে নতুন username জানিয়ে দিন। ভাড়া বদলালে নতুন ভাড়া শুধু সর্বশেষ খোলা মাসের হিসাবে বসবে, পুরনো মাসের হিসাব বদলাবে না; সব মাস লক থাকলে নতুন ভাড়া পরের মাস থেকে আসবে।",
             "বর্ডার চলে গেলে “চেক-আউট” করুন — তিনি মূল তালিকা ও খালি সিটের হিসাবে থাকবেন না, কিন্তু পুরোনো হিসাব থেকে যাবে। চেক-আউট করা বর্ডাররা বর্ডার তালিকার নিচে আলাদা “বিদায়ী বর্ডার” section-এ নিজস্ব ক্রমিক নম্বরসহ থাকবেন (নাম, ফ্ল্যাট/রুম, চলে যাওয়ার তারিখ ও সর্বশেষ বকেয়া/অগ্রিমসহ); ফ্ল্যাট/রুম page আর PDF-তেও একই আলাদা section থাকবে, আর খুঁজলেও তাঁদের ওই section-এই পাওয়া যাবে। চেক-আউট করা বর্ডার পোর্টালে ঢুকতে পারবেন না। বকেয়া বা অগ্রিম বাকি থাকলে চেক-আউটের সময় সর্বশেষ মাসের হিসাব ধরে সতর্কতা আসবে।",
-            "ভুল করে যোগ করা বর্ডার মুছে ফেলা যাবে — তবে মুছলে তাঁর হিসাবও মুছবে, তাই আসল বর্ডারের ক্ষেত্রে মোছার বদলে চেক-আউটই ব্যবহার করুন।",
+            "ভুল করে যোগ করা বর্ডার মুছে ফেলা যাবে — তবে মুছলে তাঁর হিসাব, আদায়ের রেকর্ড আর অভিযোগও সঙ্গে মুছে যাবে, তাই আসল বর্ডারের ক্ষেত্রে মোছার বদলে চেক-আউটই ব্যবহার করুন।",
           ],
         },
       ],
@@ -5676,6 +5722,7 @@ function AdminGuideline() {
             "Backup না রাখলেও সবাই হিসাব দেখতে পাবেন — হিসাব online-এই থাকে। Backup শুধু বাড়তি নিরাপত্তা, ভুল করে তথ্য নষ্ট হলে ফিরিয়ে আনার জন্য।",
             "Backup ফাইলে হিসাবের সব তথ্য থাকে — অন্য কাউকে পাঠাবেন না।",
             "ফিরিয়ে আনতে সেটিংস থেকে backup ফাইল বেছে দিন। ফিরিয়ে আনলে বর্তমান হিসাবের জায়গায় backup-এর হিসাব বসবে, তাই নিশ্চিত হয়ে তবেই করুন।",
+            "Backup ফিরিয়ে আনলে বর্ডার পোর্টালের PIN বদলায় না — PIN database-এ আলাদা থাকে, এখনকার PIN-ই চলবে। PIN বদলাতে হলে সেটিংসের PIN ঘর থেকে আলাদা করে বদলাতে হবে।",
           ],
         },
       ],
@@ -5742,6 +5789,7 @@ function AdminGuideline() {
             "কে কখন কী বদলালেন — বর্ডার যোগ, আদায়, সেটিংস, নিয়োগ — সব “Admin Log” tab-এ লেখা থাকে, যিনি বদলেছেন তাঁর নামসহ। শুধু “Admin/Moderator” নয়, সরাসরি তাঁর নামই আসবে।",
             "কোনো অঙ্ক নিয়ে প্রশ্ন উঠলে Admin Log দেখে বোঝা যাবে কোন Admin বা Moderator কখন বদলেছেন।",
             "Admin Log-এর PDF-ও download করা যাবে — PDF-এও প্রতি বদলের পাশে নাম থাকবে। মাস বেছে বিগত মাসের log-ও দেখা যাবে।",
+            "Admin Log-এ সর্বশেষ ১,০০০টি পরিবর্তন থাকে — তার চেয়ে পুরনো পরিবর্তন নিজে নিজে সরে যায়। পুরনো log দরকার হলে মাঝে মাঝে PDF download করে রাখুন।",
           ],
         },
         {
