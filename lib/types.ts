@@ -100,6 +100,20 @@ export interface Ticket {
   updatedAt: string;
 }
 
+/** বাসার খরচ (মালিকের সিদ্ধান্ত 2026-12-25): বাজার, গ্যাস, মেরামত
+ *  ইত্যাদি। তারিখ অনুযায়ী মাসে পড়ে; আয় (ওই মাসের আদায়) থেকে
+ *  খরচ বাদ দিয়ে বাকি দেখানো হয়। */
+export interface Expense {
+  id: string;
+  date: string; // YYYY-MM-DD
+  category: string; // বাজার / গ্যাস / মেরামত / বিদ্যুৎ / পানি / ওয়াইফাই / অন্যান্য
+  description: string;
+  amount: number;
+  spentBy: string; // login করা ব্যক্তির নাম (auto)
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuditEntry {
   id: string;
   at: string;
@@ -118,6 +132,7 @@ export interface AppState {
   payments: Payment[];
   notices: Notice[];
   tickets: Ticket[];
+  expenses: Expense[];
   audit: AuditEntry[];
   boarderCounter: number;
   receiptCounter: number;

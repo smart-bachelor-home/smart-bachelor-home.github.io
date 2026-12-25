@@ -6,12 +6,12 @@ import {
   Check, CheckCircle2, ChevronRight, ClipboardList, Copy, Crown, Download,
   FileText, HandCoins, Home, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
   Phone, Plus, Printer, Receipt, ScrollText, Search, Settings as SettingsIcon,
-  Share2, ShieldCheck, Sparkles, Trash2, TrendingUp, UserRound, Users,
+  Share2, ShieldCheck, ShoppingBasket, Sparkles, Trash2, TrendingUp, UserRound, Users,
   UtensilsCrossed, Wallet, Wifi, Wrench, X,
 } from "lucide-react";
 import type {
   Actor, AppState, AuditEntry, BillingEntry, BillingMonth, Boarder,
-  Payment, Ticket,
+  Expense, Payment, Ticket,
 } from "@/lib/types";
 import {
   CLOUD_MODE, createEditorAccount, fetchCloudState, fetchEditorProfile,
@@ -75,7 +75,7 @@ function initialState(): AppState {
       // (মালিকের নির্দেশ 2026-12-25; চলমান হিসাবের মান বদলায় না)।
       mealRate: SAMPLE_MEAL_RATE, wifiAmount: SAMPLE_WIFI, dueDate: "", locked: false,
     }],
-    entries: [], payments: [], notices: [], tickets: [], audit: [],
+    entries: [], payments: [], notices: [], tickets: [], expenses: [], audit: [],
     boarderCounter: 0, receiptCounter: 0,
   };
 }
@@ -111,7 +111,17 @@ function migrateState(raw: unknown): AppState | null {
       oldValue: roleLabel(a.oldValue || ""), newValue: roleLabel(a.newValue || ""),
     })),
   });
-  if (p.version === 2) return { ...relabel(p), settings } as AppState;
+  // খরচের হিসাব পরে যোগ হয়েছে (2026-12-25) — পুরনো তথ্য/backup-এ
+  // expenses না থাকলে খালি তালিকা ধরা হয়, পুরনো হিসাব ভাঙে না।
+  const expenses = (Array.isArray(p.expenses) ? p.expenses : [])
+    .filter((x: any) => x && typeof x === "object")
+    .map((x: any) => ({
+      id: x.id || uid(), date: x.date || "", category: x.category || "অন্যান্য",
+      description: x.description || "", amount: Number(x.amount) || 0,
+      spentBy: roleLabel(x.spentBy || ""), createdAt: x.createdAt || "",
+      updatedAt: x.updatedAt || "",
+    }));
+  if (p.version === 2) return { ...relabel(p), settings, expenses } as AppState;
   if (p.version !== 1 || !Array.isArray(p.rooms) || !Array.isArray(p.seats)) return null;
   const roomNum = (id: string | null) => p.rooms.find((r: any) => r.id === id)?.number || "";
   const seatLabel = (id: string | null) => p.seats.find((x: any) => x.id === id)?.label || "";
@@ -130,7 +140,7 @@ function migrateState(raw: unknown): AppState | null {
     })),
     payments: relabel(p).payments, notices: relabel(p).notices,
     tickets: p.tickets.map((t: any) => ({ ...t, locationSnapshot: t.roomNumber || "" })),
-    audit: relabel(p).audit,
+    audit: relabel(p).audit, expenses,
     boarderCounter: p.boarderCounter || 0, receiptCounter: p.receiptCounter || 0,
   };
 }
@@ -249,6 +259,7 @@ function mergeStates(
     payments: mergeList(base.payments, local.payments, remote.payments),
     notices: mergeList(base.notices, local.notices, remote.notices),
     tickets: mergeList(base.tickets, local.tickets, remote.tickets),
+    expenses: mergeList(base.expenses || [], local.expenses || [], remote.expenses || []),
     audit: mergeList(base.audit, local.audit, remote.audit)
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
       .slice(0, 1000),
@@ -260,7 +271,7 @@ function mergeStates(
 }
 
 type View = "home" | "editor" | "portal" | "guide";
-type Tab = "overview" | "flats" | "ledger" | "notices" | "tickets" | "audit" | "settings" | "guide";
+type Tab = "overview" | "flats" | "ledger" | "expenses" | "notices" | "tickets" | "audit" | "settings" | "guide";
 
 const inputCls =
   "w-full min-h-[48px] rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-[15px] font-medium text-slate-900 shadow-[inset_0_1px_2px_rgba(15,40,60,0.05)] outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:opacity-60";
@@ -1925,6 +1936,7 @@ export default function Page() {
     { id: "overview", label: "বর্ডার তালিকা", icon: Users },
     { id: "flats", label: "ফ্ল্যাট/রুম অনুযায়ী", icon: Building2 },
     { id: "ledger", label: "মাসিক হিসাব", icon: ClipboardList },
+    { id: "expenses", label: "খরচ", icon: ShoppingBasket },
     { id: "notices", label: "নোটিশ", icon: Bell },
     { id: "tickets", label: "অভিযোগ", icon: Wrench },
     { id: "audit", label: "Admin Log", icon: ScrollText },
@@ -2070,6 +2082,35 @@ export default function Page() {
             paymentsOf={(e: BillingEntry) => state.payments.filter((p) => p.monthId === e.monthId && p.boarderId === e.boarderId)}
             onReceipt={(p: Payment) => setReceipt(p)}
             showToast={showToast}
+          />
+        )}
+        {tab === "expenses" && (
+          <ExpensesView state={state} actorName={actorName} showToast={showToast}
+            onSave={(expense: Expense, isNew: boolean, oldExpense?: Expense) => {
+              commit((s) => {
+                s.expenses = isNew
+                  ? [expense, ...(s.expenses || [])]
+                  : (s.expenses || []).map((x) => x.id === expense.id ? expense : x);
+                return s;
+              }, {
+                summary: isNew
+                  ? `খরচ যোগ: ${expense.category} ${money(expense.amount)}${expense.description ? ` (${expense.description})` : ""}`
+                  : `খরচ বদল: ${expense.category} ${money(expense.amount)}${expense.description ? ` (${expense.description})` : ""}`,
+                oldValue: oldExpense ? `${oldExpense.category} ${money(oldExpense.amount)}` : "",
+                newValue: `${expense.category} ${money(expense.amount)}`,
+              });
+              showToast(isNew ? "খরচ যোগ হয়েছে।" : "খরচ হালনাগাদ হয়েছে।");
+            }}
+            onDelete={(expense: Expense) => {
+              commit((s) => {
+                s.expenses = (s.expenses || []).filter((x) => x.id !== expense.id);
+                return s;
+              }, {
+                summary: `খরচ মোছা: ${expense.category} ${money(expense.amount)}${expense.description ? ` (${expense.description})` : ""}`,
+                oldValue: `${expense.category} ${money(expense.amount)}`, newValue: "",
+              });
+              showToast("খরচ মুছে ফেলা হয়েছে।");
+            }}
           />
         )}
         {tab === "notices" && (
@@ -3966,6 +4007,279 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
   );
 }
 
+/** বাসার খরচের খাত (মালিকের সিদ্ধান্ত 2026-12-25)। */
+const EXPENSE_CATEGORIES = [
+  "বাজার", "গ্যাস", "মেরামত", "বিদ্যুৎ", "পানি", "ওয়াইফাই", "অন্যান্য",
+];
+
+/** খরচের হিসাব (মালিকের সিদ্ধান্ত 2026-12-25): মাস বেছে ওই মাসের
+ *  খরচের তালিকা, খাত অনুযায়ী মোট, আর ওই মাসের মোট আদায়ের
+ *  (আয়) সঙ্গে মিলিয়ে আয় − খরচ = বাকি। খরচ যোগ/বদল/মোছা
+ *  সবই Admin Log-এ নামসহ যাবে (commit-এর audit দিয়ে)। */
+function ExpensesView({ state, actorName, onSave, onDelete, showToast }: any) {
+  const [monthKey, setMonthKey] = useState(currentMonthKey());
+  const [editing, setEditing] = useState<Expense | null>(null);
+  const [date, setDate] = useState(todayISO());
+  const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
+  const [description, setDescription] = useState("");
+  const [amount, setAmount] = useState("");
+
+  const expenses: Expense[] = (state.expenses || [])
+    .filter((x: Expense) => calMonthKey(x.date) === monthKey)
+    .sort((a: Expense, b: Expense) =>
+      b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  const totalExpense = expenses.reduce((sum, x) => sum + x.amount, 0);
+  // আয় = ওই মাসের (billing month-এর) মোট আদায়
+  const billingMonthIds = new Set(
+    state.months
+      .filter((m: BillingMonth) => monthKeyOf(m.year, m.month) === monthKey)
+      .map((m: BillingMonth) => m.id));
+  const totalIncome = state.payments
+    .filter((x: Payment) => billingMonthIds.has(x.monthId))
+    .reduce((sum: number, x: Payment) => sum + x.amount, 0);
+  const balance = totalIncome - totalExpense;
+  const byCategory = EXPENSE_CATEGORIES
+    .map((c) => ({
+      category: c,
+      total: expenses.filter((x) => x.category === c)
+        .reduce((sum, x) => sum + x.amount, 0),
+    }))
+    .filter((x) => x.total > 0);
+  // তালিকায় থাকা অজানা খাতও (পুরনো backup থেকে এলে) যোগ হবে
+  for (const x of expenses) {
+    if (!EXPENSE_CATEGORIES.includes(x.category) &&
+        !byCategory.some((c) => c.category === x.category)) {
+      byCategory.push({
+        category: x.category,
+        total: expenses.filter((y) => y.category === x.category)
+          .reduce((sum, y) => sum + y.amount, 0),
+      });
+    }
+  }
+
+  const resetForm = (forMonth: string) => {
+    setEditing(null);
+    setDate(forMonth === currentMonthKey() ? todayISO() : `${forMonth}-01`);
+    setCategory(EXPENSE_CATEGORIES[0]);
+    setDescription("");
+    setAmount("");
+  };
+
+  const downloadExpensesPdf = async () => {
+    try {
+      await downloadSheetPdf(`খরচের-হিসাব-${monthKey}.pdf`, {
+        title: `খরচের হিসাব — ${calMonthLabel(monthKey)}`,
+        subtitle: `মোট খরচ ${money(totalExpense)} · মোট আদায় ${money(totalIncome)} · বাকি ${balance < 0 ? "−" : ""}${money(balance)} · ${fmtDate(todayISO())}`,
+        columns: [
+          { header: "তারিখ", width: 1.7 },
+          { header: "খাত", width: 1.5 },
+          { header: "বিবরণ", width: 3.6 },
+          { header: "খরচ করেছেন", width: 1.9 },
+          { header: "পরিমাণ", width: 1.6, align: "right" },
+        ],
+        rows: expenses.map((x) => [
+          { text: fmtDate(x.date), tone: "muted" as const },
+          { text: x.category, tone: "strong" as const },
+          { text: x.description || "—" },
+          { text: x.spentBy },
+          { text: money(x.amount), tone: "due" as const },
+        ]),
+        totalRow: [
+          { text: "মোট" },
+          { text: `${bnNum(expenses.length)}টি খরচ`, sub: `আদায় ${money(totalIncome)}` },
+          { text: byCategory.map((c) => `${c.category} ${money(c.total)}`).join(" · ") },
+          { text: "বাকি (আয় − খরচ)", sub: balance < 0 ? "খরচ আয়ের চেয়ে বেশি" : undefined },
+          { text: `${balance < 0 ? "−" : ""}${money(balance)}`,
+            tone: balance < 0 ? "due" as const : "ok" as const,
+            sub: `খরচ ${money(totalExpense)}`, subTone: "due" as const },
+        ],
+        emptyText: `${calMonthLabel(monthKey)}-এ কোনো খরচ তোলা হয়নি।`,
+      });
+      showToast("খরচের PDF ডাউনলোড হয়েছে।");
+    } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
+  };
+
+  return (
+    <div className="animate-rise space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageTitle icon={ShoppingBasket} title="খরচের হিসাব" chip="from-rose-500 to-red-600"
+          sub="বাজার, গ্যাস, মেরামতসহ বাসার সব খরচ। মাস বেছে বিগত মাসের খরচও দেখা যাবে।" />
+        <div className="flex flex-wrap gap-2">
+          <MonthSelect value={monthKey}
+            onChange={(v: string) => { setMonthKey(v); resetForm(v); }}
+            options={calendarMonthOptions((state.expenses || []).map((x: Expense) => x.date))
+              .filter((o) => o.value !== "all")} />
+          <button className={btnGhost} onClick={downloadExpensesPdf}>
+            <FileText size={17} /> PDF ডাউনলোড
+          </button>
+        </div>
+      </div>
+
+      <div className="stagger grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard icon={HandCoins} label={`মোট আদায় (আয়) · ${calMonthLabel(monthKey)}`}
+          value={money(totalIncome)}
+          sub={billingMonthIds.size ? "ওই মাসের হিসাবের আদায়" : "ওই মাসের হিসাব শুরু হয়নি"}
+          tile="from-emerald-500 to-green-600 shadow-emerald-500/35" glow="bg-emerald-300/30" />
+        <StatCard icon={ShoppingBasket} label={`মোট খরচ · ${calMonthLabel(monthKey)}`}
+          value={money(totalExpense)} sub={`${bnNum(expenses.length)}টি খরচ`}
+          tile="from-rose-500 to-red-600 shadow-red-500/35" glow="bg-rose-300/30" />
+        <StatCard icon={Wallet} label="বাকি (আয় − খরচ)"
+          value={`${balance < 0 ? "−" : ""}${money(balance)}`}
+          sub={balance < 0 ? "খরচ আয়ের চেয়ে বেশি" : "আয় থেকে খরচ বাদে বাকি"}
+          tile={balance < 0
+            ? "from-rose-500 to-red-600 shadow-red-500/35"
+            : "from-teal-500 to-emerald-600 shadow-emerald-600/35"}
+          glow={balance < 0 ? "bg-rose-300/30" : "bg-emerald-300/30"} />
+      </div>
+
+      {byCategory.length > 0 && (
+        <div className={`${cardCls} !p-4 sm:!p-5`}>
+          <p className="mb-2.5 text-sm font-bold text-slate-500">খাত অনুযায়ী মোট · {calMonthLabel(monthKey)}</p>
+          <div className="flex flex-wrap gap-2">
+            {byCategory.map((c) => (
+              <span key={c.category}
+                className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1.5 text-sm font-bold text-slate-700 ring-1 ring-rose-100">
+                {c.category} <span className="text-red-700">{money(c.total)}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <form className={cardCls} onSubmit={(e) => {
+        e.preventDefault();
+        const amt = Math.round(Number(
+          amount.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)))
+            .replace(/[^0-9.]/g, "")) || 0);
+        if (!date) { showToast("তারিখ বসান।"); return; }
+        if (amt <= 0) { showToast("টাকার পরিমাণ বসান।"); return; }
+        const now = new Date().toISOString();
+        const expense: Expense = editing
+          ? { ...editing, date, category, description: description.trim(), amount: amt, updatedAt: now }
+          : {
+              id: uid(), date, category, description: description.trim(),
+              amount: amt, spentBy: actorName, createdAt: now, updatedAt: now,
+            };
+        onSave(expense, !editing, editing || undefined);
+        // খরচ অন্য মাসের তারিখে হলে সেই মাসেই গিয়ে দেখানো হবে
+        const mk = calMonthKey(date);
+        setMonthKey(mk);
+        resetForm(mk);
+      }}>
+        <h2 className="mb-4 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white shadow"><ShoppingBasket size={18} /></span>
+          {editing ? "খরচ বদলান" : "খরচ যোগ করুন"}
+        </h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="তারিখ">
+            <input className={inputCls} type="date" required value={date}
+              onChange={(e) => setDate(e.target.value)} />
+          </Field>
+          <Field label="খাত">
+            <select className={inputCls} value={category}
+              onChange={(e) => setCategory(e.target.value)}>
+              {EXPENSE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              {editing && !EXPENSE_CATEGORIES.includes(editing.category) &&
+                <option>{editing.category}</option>}
+            </select>
+          </Field>
+          <Field label="টাকার পরিমাণ (৳)">
+            <input className={inputCls} inputMode="numeric" required value={amount}
+              placeholder="যেমন ৫০০" onChange={(e) => setAmount(e.target.value)} />
+          </Field>
+          <Field label="খরচ করেছেন">
+            <input className={inputCls} value={editing ? editing.spentBy : actorName} disabled />
+          </Field>
+          <div className="sm:col-span-2 lg:col-span-4">
+            <Field label="বিবরণ">
+              <input className={inputCls} value={description}
+                placeholder="যেমন: সাপ্তাহিক বাজার, ফ্যান মেরামত"
+                onChange={(e) => setDescription(e.target.value)} />
+            </Field>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="submit" className={btnAccent}>
+            {editing ? <><Check size={17} /> বদল সংরক্ষণ করুন</> : <><Plus size={17} /> খরচ যোগ করুন</>}
+          </button>
+          {editing && (
+            <button type="button" className={btnGhost} onClick={() => resetForm(monthKey)}>
+              বাতিল
+            </button>
+          )}
+        </div>
+      </form>
+
+      {expenses.length === 0 ? (
+        <EmptyState icon={ShoppingBasket}
+          title={`${calMonthLabel(monthKey)}-এ কোনো খরচ নেই`}
+          text="ওপরে তারিখ, খাত আর টাকার পরিমাণ বসিয়ে খরচ যোগ করুন। অন্য মাসের খরচ দেখতে ওপরে মাস বেছে নিন।" />
+      ) : (
+        <div className={tableWrapCls}>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-[15px]">
+              <thead className={theadCls}>
+                <tr>
+                  <th className="px-4 py-3 font-bold">তারিখ</th>
+                  <th className="px-4 py-3 font-bold">খাত</th>
+                  <th className="px-4 py-3 font-bold">বিবরণ</th>
+                  <th className="px-4 py-3 font-bold">খরচ করেছেন</th>
+                  <th className="px-4 py-3 text-right font-bold">পরিমাণ</th>
+                  <th className="px-4 py-3 text-right font-bold">কাজ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {expenses.map((x) => (
+                  <tr key={x.id} className="border-t border-slate-100 transition hover:bg-rose-50/50">
+                    <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-600">{fmtDate(x.date)}</td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-full bg-rose-50 px-2.5 py-1 text-[13px] font-bold text-rose-800 ring-1 ring-rose-100">{x.category}</span>
+                    </td>
+                    <td className="px-4 py-3 font-medium text-slate-800">{x.description || "—"}</td>
+                    <td className="px-4 py-3 font-medium text-slate-600">{x.spentBy}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-red-700">{money(x.amount)}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      <button className="mr-1 inline-flex h-9 w-9 items-center justify-center rounded-xl text-teal-700 transition hover:bg-teal-50"
+                        aria-label="খরচ বদলান" onClick={() => {
+                          setEditing(x); setDate(x.date); setCategory(x.category);
+                          setDescription(x.description); setAmount(String(x.amount));
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}>
+                        <Pencil size={16} />
+                      </button>
+                      <button className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-red-600 transition hover:bg-red-50"
+                        aria-label="খরচ মুছুন" onClick={() => {
+                          if (confirm(`${x.category} খাতে ${money(x.amount)} খরচের লেখাটা মুছে ফেলবেন?`)) {
+                            if (editing?.id === x.id) resetForm(monthKey);
+                            onDelete(x);
+                          }
+                        }}>
+                        <Trash2 size={16} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-teal-600/30 bg-teal-50/70 font-bold text-slate-900">
+                  <td className="px-4 py-3" colSpan={4}>
+                    মোট খরচ · {calMonthLabel(monthKey)}
+                    <span className="block text-[13px] font-medium text-slate-500">
+                      মোট আদায় {money(totalIncome)} · বাকি (আয় − খরচ) {balance < 0 ? "−" : ""}{money(balance)}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right text-red-700">{money(totalExpense)}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -4999,7 +5313,7 @@ function AdminGuideline() {
           steps: [
             "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বিগত ১২ মাস, চলতি মাস আর সামনের ২৪ মাস (২০২৭, ২০২৮ পর্যন্ত) সবসময় থাকে — চলতি মাসটা সবার আগে। যে মাসে হিসাব নেই, সেটা বাছলে “অমুক মাসের কোনো হিসাব নেই” বার্তা আসবে আর ওপরের সংখ্যাগুলো (মোট বর্ডার, ফ্ল্যাট, বকেয়া, আদায়) ০ দেখাবে; ওই মাসের হিসাব শুরু করতে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
             "“বর্ডার তালিকা” আর “ফ্ল্যাট/রুম অনুযায়ী” page-এ মাস বদলালে প্রতি বর্ডারের আদায় আর বকেয়া/অগ্রিম ওই মাসের হিসাব অনুযায়ী দেখাবে। Default সর্বশেষ মাস।",
-            "“অভিযোগ”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
+            "“খরচ” page-এ মাস বাছলে ওই মাসের খরচ, মোট আদায় আর বাকি (আয় − খরচ) দেখাবে। “অভিযোগ”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
             "PDF download-ও বেছে নেওয়া মাসেরই হবে — file-এর নামেও ওই মাস থাকবে।",
             "বিগত মাসের হিসাব শুধু দেখার জন্য। লক করা মাসের হিসাব বদলানো যাবে না — বদলাতে হলে আগে আনলক করতে হবে।",
           ],
@@ -5035,6 +5349,38 @@ function AdminGuideline() {
             "“শেয়ার করুন” চাপলে ওই ছবিটাই WhatsApp ইত্যাদিতে পাঠানো যাবে। যেখানে ছবি share চলে না, সেখানে ছবি download হয়ে যাবে।",
             "আগের রশিদ আবার লাগলে বর্ডারের বিস্তারিত page-এর আদায়ের ইতিহাস থেকে খুলুন।",
             "দরকার হলে মাসিক হিসাবের সারিতে স্বাক্ষর বসানো যাবে — নাম টাইপ করলেই স্বাক্ষর হিসেবে থাকবে, রশিদ/হিসাবেও দেখাবে।",
+          ],
+        },
+      ],
+    },
+    {
+      icon: ShoppingBasket, title: "খরচের হিসাব", tile: "from-rose-500 to-red-600",
+      intro: "বাসার খরচ — বাজার, গ্যাস, মেরামত — এক জায়গায় তোলা থাকবে, মাস শেষে আয় থেকে খরচ বাদ দিয়ে বাকি টাকাও দেখা যাবে।",
+      items: [
+        {
+          heading: "খরচ যোগ করা",
+          steps: [
+            "“খরচ” tab-এ যান। ওপরে মাস বেছে নিন — default চলতি মাস, বিগত বা সামনের মাসের খরচও মাস বদলে দেখা যাবে।",
+            "“খরচ যোগ করুন” ঘরে তারিখ, খাত (বাজার, গ্যাস, মেরামত, বিদ্যুৎ, পানি, ওয়াইফাই বা অন্যান্য), টাকার পরিমাণ আর বিবরণ বসিয়ে যোগ করুন। বাংলা সংখ্যায় টাকা লিখলেও চলবে।",
+            "“খরচ করেছেন” ঘরে login করা ব্যক্তির নাম নিজে থেকে বসবে — যিনি খরচটা তুললেন, তাঁর নামই থাকবে।",
+            "খরচ অন্য মাসের তারিখে বসালে page নিজে সেই মাসে গিয়ে খরচটা দেখাবে।",
+          ],
+        },
+        {
+          heading: "আয় − খরচ = বাকি",
+          steps: [
+            "Page-এর ওপরে তিনটা সংখ্যা থাকবে — ওই মাসের মোট আদায় (আয়), মোট খরচ, আর বাকি (আয় − খরচ)। খরচ আয়ের চেয়ে বেশি হলে বাকি লাল রঙে ঋণাত্মক দেখাবে।",
+            "আয় ধরা হয় ওই মাসের হিসাবের (মাসিক হিসাব page-এর) মোট আদায় থেকে — ওই মাসের হিসাব শুরু না হলে আয় ৳০ দেখাবে।",
+            "খাত অনুযায়ী মোটও আলাদা করে দেখা যাবে — কোন খাতে কত খরচ হলো এক নজরে বোঝা যাবে।",
+          ],
+        },
+        {
+          heading: "খরচ বদল, মোছা ও PDF",
+          steps: [
+            "তালিকার প্রতিটি খরচের পাশে বদল (কলম) আর মোছার (ঝুড়ি) বাটন আছে। বদলালে “খরচ করেছেন”-এর নাম আগেরটাই থাকবে; কে বদলালেন তা Admin Log-এ নামসহ লেখা থাকবে।",
+            "খরচ যোগ, বদল আর মোছা — সবই Admin Log-এ যিনি করলেন তাঁর নামসহ যাবে।",
+            "“PDF ডাউনলোড” চাপলে বেছে নেওয়া মাসের খরচের PDF নামবে — তারিখ, খাত, বিবরণ, কে খরচ করেছেন, পরিমাণ, শেষে মোট খরচ, মোট আদায় আর বাকি (আয় − খরচ)সহ।",
+            "খরচের তথ্য হিসাবের সঙ্গেই auto online save হয়, backup ফাইলেও থাকে — আলাদা করে কিছু করতে হয় না।",
           ],
         },
       ],
@@ -5109,7 +5455,7 @@ function AdminGuideline() {
         {
           heading: "PDF download",
           steps: [
-            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ, অভিযোগ, Admin Log।",
+            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, খরচ, নোটিশ, অভিযোগ, Admin Log।",
             "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
             "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের বেছে নেওয়া মাসের আদায় আর বকেয়া/অগ্রিম থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে। বিগত মাসের PDF লাগলে আগে ওপরে মাস বেছে তারপর download করুন।",
             "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
