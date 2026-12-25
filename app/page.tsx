@@ -236,9 +236,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** মাস সিলেক্টর (মালিকের নির্দেশ 2026-12-25): হিসাবের page-গুলোতে
- *  মাস বেছে বিগত মাসের হিসাবও দেখা যাবে — যেমন ডিসেম্বর ২০২৬ নাকি
- *  ডিসেম্বর ২০২৫। মাসের তালিকা তথ্য থেকেই auto তৈরি হয়, invented
- *  মাস নয়। সব page-এ একই ধাঁচের dropdown। */
+ *  মাস বেছে বিগত মাসের হিসাবও দেখা যাবে। সিলেক্টরে বর্তমান মাসসহ
+ *  শেষ ১২ মাস সবসময় থাকবে (তথ্য থাকুক বা না থাকুক), তার বাইরে
+ *  তথ্যে থাকা মাসগুলোও যোগ হবে। সব page-এ একই ধাঁচের dropdown। */
 interface MonthOption { value: string; label: string }
 
 function MonthSelect({ value, onChange, options, full }: {
@@ -279,6 +279,44 @@ const billingMonthOptions = (months: BillingMonth[]): MonthOption[] =>
     label: monthLabel(m.year, m.month) + (m.locked ? " (লক)" : ""),
   }));
 
+/** সিলেক্টরে সবসময় থাকা মাসগুলো (মালিকের নির্দেশ 2026-12-25):
+ *  বর্তমান মাসসহ শেষ ১২ মাস — যেমন ডিসেম্বর ২০২৬ চললে
+ *  জানুয়ারি ২০২৬ থেকে ডিসেম্বর ২০২৬। তথ্য থাকুক বা না থাকুক,
+ *  বিগত মাসগুলো সিলেক্টরে দেখা যাবে। "YYYY-MM" key, নতুন আগে। */
+const recentMonthKeys = (): string[] => {
+  const now = new Date();
+  const keys: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+  }
+  return keys;
+};
+
+const monthKeyOf = (year: number, month: number): string =>
+  `${year}-${String(month).padStart(2, "0")}`;
+
+/** দেখার page-গুলোর (বর্ডার তালিকা, ফ্ল্যাট/রুম) মাস সিলেক্টর:
+ *  হিসাবের তথ্যে থাকা মাসগুলো + শেষ ১২ মাস, নতুন থেকে পুরনো।
+ *  তথ্যে না থাকা মাসের value "cal:YYYY-MM" — বাছলে "এই মাসে
+ *  কোনো হিসাব নেই" বার্তা আসবে, page ভাঙবে না। তথ্যে এর চেয়ে
+ *  পুরনো/নতুন মাস থাকলে সেগুলোও থাকবে। */
+const billingViewMonthOptions = (months: BillingMonth[]): MonthOption[] => {
+  const byKey = new Map<string, MonthOption[]>();
+  for (const m of sortedBillingMonths(months)) {
+    const k = monthKeyOf(m.year, m.month);
+    const arr = byKey.get(k) || [];
+    arr.push({ value: m.id, label: monthLabel(m.year, m.month) + (m.locked ? " (লক)" : "") });
+    byKey.set(k, arr);
+  }
+  for (const k of recentMonthKeys()) {
+    if (!byKey.has(k)) {
+      byKey.set(k, [{ value: `cal:${k}`, label: calMonthLabel(k) }]);
+    }
+  }
+  return [...byKey.keys()].sort().reverse().flatMap((k) => byKey.get(k)!);
+};
+
 /** তারিখ থেকে "YYYY-MM" — স্থানীয় তারিখ অনুযায়ী, যাতে মাসের
  *  প্রথম/শেষ দিনের লেখা ভুল মাসে না যায়। */
 const calMonthKey = (iso: string): string => {
@@ -292,10 +330,10 @@ const calMonthKey = (iso: string): string => {
 const calMonthLabel = (key: string): string =>
   monthLabel(Number(key.slice(0, 4)), Number(key.slice(5, 7)));
 
-/** অভিযোগ/নোটিশ/খাতার মাসের তালিকা: তথ্যে যেসব মাস আছে সেগুলো
- *  + বর্তমান মাস, নতুন থেকে পুরনো; সবার আগে "সব মাস"। */
+/** অভিযোগ/নোটিশ/Admin Log-এর মাসের তালিকা: শেষ ১২ মাস সবসময়
+ *  + তথ্যে থাকা বাকি মাস, নতুন থেকে পুরনো; সবার আগে "সব মাস"। */
 const calendarMonthOptions = (dates: string[]): MonthOption[] => {
-  const keys = new Set<string>([todayISO().slice(0, 7)]);
+  const keys = new Set<string>(recentMonthKeys());
   for (const d of dates) {
     const k = calMonthKey(d);
     if (/^\d{4}-\d{2}$/.test(k)) keys.add(k);
@@ -1867,9 +1905,19 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
   // মাসিক হিসাব page-এর মাস থেকে আলাদা — এখানে মাস বদলালে
   // হিসাব সম্পাদনার মাস বদলায় না, শুধু দেখা বদলায়।
   const [selMonthId, setSelMonthId] = useState("");
-  const month: BillingMonth | undefined =
-    state.months.find((m: BillingMonth) => m.id === selMonthId) ||
-    sortedBillingMonths(state.months)[0] || globalMonth;
+  // সিলেক্টরে শেষ ১২ মাস সবসময় থাকে; তথ্যে না থাকা মাস বাছলে
+  // value আসে "cal:YYYY-MM" — তখন হিসাবের মাস নেই, খালি বার্তা
+  // দেখাবে, কিন্তু তালিকা/PDF ভাঙবে না।
+  const selCalKey = selMonthId.startsWith("cal:") ? selMonthId.slice(4) : "";
+  const month: BillingMonth | undefined = selCalKey
+    ? undefined
+    : state.months.find((m: BillingMonth) => m.id === selMonthId) ||
+      sortedBillingMonths(state.months)[0] || globalMonth;
+  const selMonthKey = month ? monthKeyOf(month.year, month.month)
+    : selCalKey || todayISO().slice(0, 7);
+  const selMonthLabel = calMonthLabel(selMonthKey);
+  const selHasEntries = !!month &&
+    state.entries.some((e: BillingEntry) => e.monthId === month.id);
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
   const [showLeft, setShowLeft] = useState(false);
@@ -1880,7 +1928,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     { label: "সেটিংসে ঠিকানা, ফোন ও WhatsApp বসান", done: !!(state.settings.phone || state.settings.whatsapp), go: () => goTab("settings") },
     { label: "বর্ডার পোর্টালের PIN সেট করুন", done: !!(state.settings.pin || state.settings.pinSet), go: () => goTab("settings") },
     { label: "বর্ডার যোগ করুন — ফ্ল্যাট নম্বর, রুম (A/B/C) ও তাঁর নিজের ভাড়াসহ", done: state.boarders.length > 0, go: onAddBoarder },
-    { label: "মাসিক হিসাবে মিল রেট ও ওয়াইফাই বিল বসান", done: !!(month && (month.mealRate > 0 || month.wifiAmount > 0)), go: () => goTab("ledger") },
+    { label: "মাসিক হিসাবে মিল রেট ও ওয়াইফাই বিল বসান", done: !!(globalMonth && (globalMonth.mealRate > 0 || globalMonth.wifiAmount > 0)), go: () => goTab("ledger") },
   ];
   const setupDone = setupSteps.every((x) => x.done);
 
@@ -1937,7 +1985,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     const paidCell = (b: Boarder) => {
       const e = selEntryOf(b.id);
       if (!e || !month) return { text: "—", tone: "muted" as const };
-      return { text: money(paidOf(e)), sub: monthLabel(month.year, month.month),
+      return { text: money(paidOf(e)), sub: selMonthLabel,
         tone: "ok" as const };
     };
     // বকেয়া/অগ্রিম: ওই মাসের statement — বকেয়া লাল, অগ্রিম/পরিশোধিত সবুজ।
@@ -1963,16 +2011,17 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     }
     try {
       await downloadSheetPdf(
-        `বর্ডার-তালিকা-${month ? `${month.year}-${String(month.month).padStart(2, "0")}` : todayISO().slice(0, 7)}.pdf`, {
+        `বর্ডার-তালিকা-${selMonthKey}.pdf`, {
         title: "বর্ডার তালিকা",
         subtitle: `মোট ${bnNum(sorted.length)} জন · সক্রিয় ${bnNum(activeCount)} জন` +
-          (month ? ` · হিসাব: ${monthLabel(month.year, month.month)}` : "") +
+          ` · হিসাব: ${selMonthLabel}` +
+          (selHasEntries ? "" : " · এই মাসে কোনো হিসাব নেই") +
           ` · ${fmtDate(todayISO())}`,
         columns: [
           { header: "ক্রমিক", width: 0.8, align: "center" },
           { header: "নাম", width: 3 },
           { header: "ফ্ল্যাট/রুম", width: 1.7 },
-          { header: "আদায়", subHeader: month ? `${monthLabel(month.year, month.month)}-এ দিয়েছেন` : "এই মাসে দিয়েছেন", width: 1.9, align: "right" },
+          { header: "আদায়", subHeader: `${selMonthLabel}-এ দিয়েছেন`, width: 1.9, align: "right" },
           { header: "বকেয়া · অগ্রিম", subHeader: "লাল বকেয়া · সবুজ অগ্রিম", width: 2.2, align: "right" },
         ],
         rows: sorted.map((b: Boarder, i: number) => [
@@ -2020,12 +2069,11 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Users} title="বর্ডার তালিকা"
-          sub={<>{month ? <>{monthLabel(month.year, month.month)}-এর হিসাব · </> : null}মাস বদলে বিগত মাসের হিসাবও দেখা যাবে।</>} />
+          sub={<>{selMonthLabel}-এর হিসাব · মাস বদলে বিগত মাসের হিসাবও দেখা যাবে।</>} />
         <div className="flex flex-wrap gap-2">
-          {state.months.length > 0 && month && (
-            <MonthSelect value={month.id} onChange={setSelMonthId}
-              options={billingMonthOptions(state.months)} />
-          )}
+          <MonthSelect value={selMonthId || month?.id || `cal:${selMonthKey}`}
+            onChange={setSelMonthId}
+            options={billingViewMonthOptions(state.months)} />
           <button className={btnGhost} onClick={downloadBoardersPdf}>
             <FileText size={17} /> PDF ডাউনলোড
           </button>
@@ -2043,7 +2091,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
           sub={dueCount > 0 ? `${bnNum(dueCount)} জনের বকেয়া আছে` : "কারো বকেয়া নেই"}
           tile="from-rose-500 to-red-600 shadow-red-500/35" glow="bg-rose-300/30" />
         <StatCard icon={HandCoins} label="মাসের আদায়" value={money(totalPaidMonth)}
-          sub={month ? monthLabel(month.year, month.month) : ""}
+          sub={selMonthLabel}
           tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
         <StatCard icon={Building2} label="ফ্ল্যাট" value={`${bnNum(flatCount)}টি`}
           sub={flatCount > 0 ? `${bnNum(activeCount)} জন বর্ডার আছেন` : "বর্ডার যোগ করলেই সাজিয়ে যাবে"}
@@ -2055,6 +2103,13 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
             : "সেটিংসে মোট সিট বসান"}
           tile="from-violet-500 to-purple-600 shadow-purple-500/35" glow="bg-violet-300/30" />
       </div>
+
+      {!selHasEntries && state.boarders.length > 0 && (
+        <div className="flex items-start gap-2.5 rounded-3xl border border-sky-200 bg-sky-50 p-4 font-medium text-sky-900 sm:p-5">
+          <CalendarDays size={20} className="mt-0.5 shrink-0 text-sky-600" />
+          <span>{selMonthLabel}-এ কোনো হিসাব নেই। অন্য মাস বেছে নিন, অথবা “মাসিক হিসাব” page থেকে ওই মাসের হিসাব শুরু করুন।</span>
+        </div>
+      )}
 
       {seatsOver && (
         <div className="flex items-start gap-2.5 rounded-3xl border border-red-200 bg-red-50 p-4 font-medium text-red-900 sm:p-5">
@@ -2282,7 +2337,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         </>
       )}
       <p className="text-sm text-slate-500">
-        হিসাবের ঘরগুলো {month ? monthLabel(month.year, month.month) : "চলতি মাস"}-এর।
+        হিসাবের ঘরগুলো {selMonthLabel}-এর।
         বর্ডারে চাপ দিলে তাঁর সব মাসের সম্পূর্ণ হিসাব ও আদায়ের ইতিহাস খুলবে।
       </p>
     </div>
@@ -2528,9 +2583,18 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
   // মাস সিলেক্টর: বেছে নেওয়া মাসের আদায়/বকেয়া প্রতি বর্ডারের পাশে
   // ও PDF-এ দেখাবে; default সর্বশেষ মাস।
   const [selMonthId, setSelMonthId] = useState("");
-  const month: BillingMonth | undefined =
-    state.months.find((m: BillingMonth) => m.id === selMonthId) ||
-    sortedBillingMonths(state.months)[0];
+  // সিলেক্টরে শেষ ১২ মাস সবসময় থাকে; তথ্যে না থাকা মাস বাছলে
+  // value আসে "cal:YYYY-MM" — তখন খালি বার্তা দেখাবে।
+  const selCalKey = selMonthId.startsWith("cal:") ? selMonthId.slice(4) : "";
+  const month: BillingMonth | undefined = selCalKey
+    ? undefined
+    : state.months.find((m: BillingMonth) => m.id === selMonthId) ||
+      sortedBillingMonths(state.months)[0];
+  const selMonthKey = month ? monthKeyOf(month.year, month.month)
+    : selCalKey || todayISO().slice(0, 7);
+  const selMonthLabel = calMonthLabel(selMonthKey);
+  const selHasEntries = !!month &&
+    state.entries.some((e: BillingEntry) => e.monthId === month.id);
   const entryOf = (boarderId: string): BillingEntry | undefined =>
     month ? state.entries.find(
       (e: BillingEntry) => e.monthId === month.id && e.boarderId === boarderId
@@ -2562,15 +2626,16 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
     }
     try {
       await downloadSheetPdf(
-        `ফ্ল্যাট-রুম-তালিকা-${month ? `${month.year}-${String(month.month).padStart(2, "0")}` : todayISO().slice(0, 7)}.pdf`, {
+        `ফ্ল্যাট-রুম-তালিকা-${selMonthKey}.pdf`, {
         title: "ফ্ল্যাট/রুম অনুযায়ী বর্ডার",
         subtitle: `মোট ${bnNum(rows.length)} জন` +
-          (month ? ` · হিসাব: ${monthLabel(month.year, month.month)}` : "") +
+          ` · হিসাব: ${selMonthLabel}` +
+          (selHasEntries ? "" : " · এই মাসে কোনো হিসাব নেই") +
           ` · ${fmtDate(todayISO())}`,
         columns: [
           { header: "ফ্ল্যাট/রুম", width: 2.3 },
           { header: "নাম", width: 3 },
-          { header: "আদায়", subHeader: month ? `${monthLabel(month.year, month.month)}-এ দিয়েছেন` : undefined, width: 1.8, align: "right" },
+          { header: "আদায়", subHeader: `${selMonthLabel}-এ দিয়েছেন`, width: 1.8, align: "right" },
           { header: "বকেয়া · অগ্রিম", subHeader: "লাল বকেয়া · সবুজ অগ্রিম", width: 2, align: "right" },
           { header: "মোবাইল", width: 1.9 },
         ],
@@ -2584,18 +2649,23 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
     <div className="animate-rise space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Building2} title="ফ্ল্যাট/রুম অনুযায়ী" chip="from-sky-500 to-blue-600"
-          sub={<>তলা → ফ্ল্যাট → রুম অনুযায়ী সাজানো।{month ? <> আদায়/বকেয়া {monthLabel(month.year, month.month)}-এর।</> : null}</>} />
+          sub={<>তলা → ফ্ল্যাট → রুম অনুযায়ী সাজানো। আদায়/বকেয়া {selMonthLabel}-এর।</>} />
         <div className="flex flex-wrap gap-2">
-          {state.months.length > 0 && month && (
-            <MonthSelect value={month.id} onChange={setSelMonthId}
-              options={billingMonthOptions(state.months)} />
-          )}
+          <MonthSelect value={selMonthId || month?.id || `cal:${selMonthKey}`}
+            onChange={setSelMonthId}
+            options={billingViewMonthOptions(state.months)} />
           <button className={btnGhost} onClick={downloadFlatsPdf}>
             <FileText size={17} /> PDF ডাউনলোড
           </button>
           <button className={`${btnAccent} min-h-[52px] px-6 text-[16px]`} onClick={onAddBoarder}><Plus size={20} /> বর্ডার যোগ করুন</button>
         </div>
       </div>
+      {!selHasEntries && arrangement.length > 0 && (
+        <div className="flex items-start gap-2.5 rounded-3xl border border-sky-200 bg-sky-50 p-4 font-medium text-sky-900 sm:p-5">
+          <CalendarDays size={20} className="mt-0.5 shrink-0 text-sky-600" />
+          <span>{selMonthLabel}-এ কোনো হিসাব নেই। অন্য মাস বেছে নিন, অথবা “মাসিক হিসাব” page থেকে ওই মাসের হিসাব শুরু করুন।</span>
+        </div>
+      )}
       {arrangement.length === 0 ? (
         <EmptyState icon={Building2} title="এখনো কোনো বর্ডার নেই"
           text="বর্ডার যোগ করলেই এখানে সাজিয়ে দেখা যাবে।">
@@ -4539,7 +4609,7 @@ function AdminGuideline() {
         {
           heading: "বিগত মাসের হিসাব দেখা (মাস সিলেক্টর)",
           steps: [
-            "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে, যেমন ডিসেম্বর ২০২৬ নাকি ডিসেম্বর ২০২৫। মাসের তালিকা হিসাবের তথ্য থেকেই নিজে তৈরি হয়।",
+            "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বর্তমান মাসসহ শেষ ১২ মাস সবসময় থাকে; যে মাসে হিসাব নেই, সেটা বাছলে “এই মাসে কোনো হিসাব নেই” বার্তা আসবে।",
             "“বর্ডার তালিকা” আর “ফ্ল্যাট/রুম অনুযায়ী” page-এ মাস বদলালে প্রতি বর্ডারের আদায় আর বকেয়া/অগ্রিম ওই মাসের হিসাব অনুযায়ী দেখাবে। Default সর্বশেষ মাস।",
             "“অভিযোগ”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
             "PDF download-ও বেছে নেওয়া মাসেরই হবে — file-এর নামেও ওই মাস থাকবে।",
