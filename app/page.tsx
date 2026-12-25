@@ -14,7 +14,7 @@ import type {
   Payment, Ticket,
 } from "@/lib/types";
 import {
-  CLOUD_MODE, fetchCloudState, fetchEditorProfile, fetchPortalBoarders,
+  CLOUD_MODE, createEditorAccount, fetchCloudState, fetchEditorProfile, fetchPortalBoarders,
   fetchPublicSettings, listEditors, portalLogin, portalSubmitTicket,
   saveCloudState, setEditorActive, setPortalPin, stateForCloud, supabase,
   upsertEditor,
@@ -268,6 +268,10 @@ export default function Page() {
     "idle" | "loading" | "ready" | "saving" | "error" | "conflict" | "migration"
   >("idle");
   const [cloudError, setCloudError] = useState("");
+  // Arrived via a password-reset / invite email link → set a new password
+  // first. This is also how the very first Admin sets their password when
+  // their account was created by an invite from the Supabase dashboard.
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
   const cloudVersionRef = useRef(0);
   const lastSavedRef = useRef("");
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -451,8 +455,13 @@ export default function Page() {
         setCloudError("Login যাচাই করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।");
       }
     };
+    // Reset/invite links land here with type=recovery|invite in the hash.
+    if (/type=(recovery|invite)/.test(window.location.hash)) {
+      setPasswordRecovery(true);
+    }
     supabase().auth.getSession().then(({ data }) => handleSession(Boolean(data.session)));
-    const { data: sub } = supabase().auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase().auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") setPasswordRecovery(true);
       handleSession(Boolean(session));
     });
     return () => { alive = false; sub.subscription.unsubscribe(); };
@@ -1221,6 +1230,25 @@ export default function Page() {
               showToast("আপনার অনুরোধ পাঠানো হয়েছে।");
             }}
             showToast={showToast}
+          />
+        </main>
+        {toastEl}
+      </div>
+    );
+  }
+
+  // ---------- Password reset / invite link: set a new password ----------
+  if (CLOUD_MODE && passwordRecovery) {
+    return (
+      <div className="min-h-screen">
+        {header}{storageBanner}
+        <main className="mx-auto max-w-md px-4 py-4 sm:py-6">
+          <SetPasswordForm
+            showToast={showToast}
+            onDone={() => {
+              setPasswordRecovery(false);
+              window.history.replaceState(null, "", window.location.pathname);
+            }}
           />
         </main>
         {toastEl}
@@ -3138,10 +3166,12 @@ function TicketCard({ ticket, boarder, onUpdate }: any) {
 /** Admin only: appoint/change/deactivate Admins and Moderators from
  *  inside the website (unlimited numbers of each). The database RPCs
  *  enforce the role check and the last-active-Admin guard; this UI only
- *  presents them. A newly appointed person still needs an account: they
- *  create it themselves on the login page ("নতুন অ্যাকাউন্ট") with the
- *  same email — access is granted by this allowlist, so a stranger
- *  signing up sees no accounts. */
+ *  presents them. There is no public sign-up: the appointing Admin sets
+ *  the new person's password here, the account is created for them, and
+ *  the Admin hands over the email + password. Only people given an
+ *  email + password can log in. Handover: the developer appoints the
+ *  client as Admin this way, the client logs in and can then deactivate
+ *  (remove) the developer from this same list. */
 function AdminManagement({ myEmail, showToast, onAudit }: any) {
   const [editors, setEditors] = useState<EditorRecord[] | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -3149,6 +3179,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState<Actor>("Moderator");
+  const [newPassword, setNewPassword] = useState("");
   // Per-row edits (name/role) before saving
   const [drafts, setDrafts] = useState<Record<string, { name: string; role: Actor }>>({});
 
@@ -3178,15 +3209,55 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
       showToast("নতুন সদস্যের email ঠিকমতো লিখুন।"); return;
     }
-    if (!confirm(`${email}-কে ${newRole} হিসেবে যোগ করবেন?`)) return;
+    if (newPassword.length < 6) {
+      showToast("তাঁর জন্য কমপক্ষে ৬ অক্ষরের password বসান।"); return;
+    }
+    if ((editors || []).some((r) => r.email.toLowerCase() === email)) {
+      showToast("এই email আগেই তালিকায় আছে — উপরের তালিকা থেকে ভূমিকা বদল বা চালু/বন্ধ করুন। Password বদলাতে তিনি login পেজে “Password ভুলে গেছেন?” ব্যবহার করবেন।");
+      return;
+    }
+    if (!confirm(`${email}-কে ${newRole} হিসেবে যোগ করবেন?\n\nআপনার বসানো password দিয়েই তাঁর account তৈরি হবে — email আর password-টা তাঁকে বুঝিয়ে দিতে হবে।`)) return;
     setBusy(true);
+    // Account first, allowlist second: if the appointment then fails, the
+    // account alone grants nothing and pressing যোগ করুন again finishes
+    // it (the retry reports the account already exists, password kept).
+    let account: string;
+    try {
+      account = await createEditorAccount(email, newPassword);
+    } catch (e: any) {
+      const m = String(e?.message || e || "");
+      const code = String(e?.code || "");
+      showToast(
+        code === "signup_disabled" || /signups? (are )?disabled|not allowed/i.test(m)
+          ? "নতুন account তৈরি বন্ধ আছে — database-এর Authentication সেটিংসে “Allow new users to sign up” চালু করতে হবে। নিয়োগ হয়নি।"
+          : code === "weak_password" || /password/i.test(m)
+            ? "Password গ্রহণ হয়নি — আরেকটু লম্বা/শক্ত password দিয়ে আবার চেষ্টা করুন। নিয়োগ হয়নি।"
+            : code.includes("rate_limit") || /rate limit|too many/i.test(m)
+              ? "অল্প সময়ে অনেকবার চেষ্টা হয়েছে — কিছুক্ষণ পরে আবার চেষ্টা করুন। নিয়োগ হয়নি।"
+              : "Account তৈরি করা যায়নি। Internet সংযোগ দেখে আবার চেষ্টা করুন। নিয়োগ হয়নি।"
+      );
+      setNewPassword("");
+      setBusy(false);
+      return;
+    }
     try {
       await upsertEditor(email, newName.trim(), newRole);
-      onAudit(`নিয়োগ: ${newName.trim() || email} (${email}) — ${newRole}`, "", newRole);
-      showToast(`${newRole} নিয়োগ হয়েছে। এখন তিনি অ্যাডমিন লগইন পেজে “নতুন অ্যাকাউন্ট” থেকে এই email দিয়ে নিজের password বসিয়ে ঢুকতে পারবেন।`);
-      setNewName(""); setNewEmail("");
-      await reload();
-    } catch (e) { showToast(errText(e)); }
+    } catch (e) {
+      showToast(`Account তৈরি হয়েছে, কিন্তু নিয়োগ সম্পন্ন হয়নি (${errText(e)}) আবার “যোগ করুন” চাপলেই নিয়োগ শেষ হবে — password আগেরটাই থাকবে।`);
+      setNewPassword("");
+      setBusy(false);
+      return;
+    }
+    onAudit(`নিয়োগ: ${newName.trim() || email} (${email}) — ${newRole}`, "", newRole);
+    showToast(
+      account === "created"
+        ? `${newRole} নিয়োগ সম্পন্ন। এই email আর আপনার বসানো password দিয়ে তিনি এখনই login করতে পারবেন — দুটোই তাঁকে বুঝিয়ে দিন।`
+        : account === "confirmation-needed"
+          ? `${newRole} নিয়োগ সম্পন্ন। তাঁর email-এ confirmation link পাঠানো হয়েছে — link-এ চাপলেই আপনার বসানো password দিয়ে login করতে পারবেন। Email আর password তাঁকে বুঝিয়ে দিন।`
+          : `${newRole} নিয়োগ সম্পন্ন। এই email-এ আগেই account ছিল, তাই password বদলায়নি — আগের password দিয়েই login হবে (ভুলে গেলে login পেজে “Password ভুলে গেছেন?”)।`
+    );
+    setNewName(""); setNewEmail(""); setNewPassword("");
+    await reload();
     setBusy(false);
   };
 
@@ -3237,12 +3308,18 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       <p className="mb-4 text-sm leading-relaxed text-slate-600">
         এখান থেকে <b>Admin</b> ও <b>Moderator</b> নিয়োগ, ভূমিকা বদল ও বন্ধ/চালু করা যায়
         (সংখ্যা নির্দিষ্ট নয়)। হিসাবের সব কাজ দুই ভূমিকাই পারবেন — শুধু এই
-        নিয়োগ/বাদ দেওয়ার ক্ষমতা Admin-এর। নতুন কাউকে যোগ করার পর তিনি
-        <b> অ্যাডমিন লগইন</b> পেজে
-        <b> “নতুন অ্যাকাউন্ট”</b> থেকে একই email দিয়ে নিজের password বসিয়ে
-        account খুলবেন (email-এ confirmation link এলে তা চাপতে হবে) —
-        তারপর login করলেই এই হিসাব দেখতে পাবেন। তালিকার বাইরের কেউ
-        account খুললেও কোনো হিসাব দেখতে পাবেন না।
+        নিয়োগ/বাদ দেওয়ার ক্ষমতা Admin-এর। Login পেজে নতুন account খোলার
+        কোনো option নেই: নতুন কাউকে যোগ করার সময় <b>আপনিই তাঁর password
+        বসিয়ে দেবেন</b>, তারপর email আর password-টা তাঁকে বুঝিয়ে দিলেই তিনি
+        login করে এই হিসাব দেখতে পাবেন। যাঁদের email ও password দেওয়া হবে
+        শুধু তাঁরাই ঢুকতে পারবেন।
+      </p>
+      <p className="mb-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900 ring-1 ring-amber-100">
+        <b>হস্তান্তর:</b> Developer এখান থেকে client-কে <b>Admin</b> নিয়োগ দিয়ে
+        email ও password বুঝিয়ে দেবেন। Client login করার পর এই তালিকা থেকেই
+        developer-কে <b>বন্ধ</b> করে দিতে পারবেন — তখন developer আর হিসাব
+        দেখতে পাবেন না। শেষ সক্রিয় Admin-কে বন্ধ করা যায় না, তাই client
+        Admin হওয়ার পরই developer-কে সরানো যাবে।
       </p>
 
       {loadError && (
@@ -3299,7 +3376,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
 
       <div className="mt-5 rounded-2xl border border-dashed border-teal-300 bg-teal-50/60 p-4">
         <h3 className="mb-3 font-bold text-slate-900">নতুন Admin/Moderator নিয়োগ করুন</h3>
-        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
+        <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
           <Field label="নাম">
             <input className={inputCls} value={newName} placeholder="নতুন সদস্যের নাম"
               onChange={(e) => setNewName(e.target.value)} />
@@ -3308,16 +3385,29 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
             <input className={inputCls} type="email" value={newEmail} placeholder="তাঁর email"
               onChange={(e) => setNewEmail(e.target.value)} />
           </Field>
-          <Field label="ভূমিকা">
-            <select className={inputCls} value={newRole}
-              onChange={(e) => setNewRole(e.target.value as Actor)}>
-              {ACTORS.map((a) => <option key={a} value={a}>{a}</option>)}
-            </select>
+          <Field label="Password (আপনি বসিয়ে দেবেন, কমপক্ষে ৬ অক্ষর)">
+            <input className={inputCls} type="text" autoComplete="off" value={newPassword}
+              placeholder="তাঁর login password"
+              onChange={(e) => setNewPassword(e.target.value)} />
           </Field>
-          <button className={btnAccent} disabled={busy} onClick={addAdmin}>
-            <Plus size={17} /> যোগ করুন
-          </button>
+          <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+            <Field label="ভূমিকা">
+              <select className={inputCls} value={newRole}
+                onChange={(e) => setNewRole(e.target.value as Actor)}>
+                {ACTORS.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            </Field>
+            <button className={btnAccent} disabled={busy} onClick={addAdmin}>
+              <Plus size={17} /> যোগ করুন
+            </button>
+          </div>
         </div>
+        <p className="mt-3 text-[13px] leading-relaxed text-slate-600">
+          যোগ করলেই ওই email ও password দিয়ে তাঁর account তৈরি হয়ে যাবে।
+          Email আর password-টা তাঁকে বুঝিয়ে দিন — তিনি শুধু login করবেন।
+          পরে password বদলাতে চাইলে তিনি login পেজে
+          “Password ভুলে গেছেন?” দিয়ে নিজেই নতুন বসাতে পারবেন।
+        </p>
       </div>
     </div>
   );
@@ -3491,32 +3581,19 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
 
 
 /** Cloud login: email/password (Supabase Auth). Role (Admin/Moderator)
- *  comes from the allowlist in the database, never from a button here. */
+ *  comes from the allowlist in the database, never from a button here.
+ *  There is deliberately NO public sign-up: an Admin creates each new
+ *  Admin/Moderator's account (with the password) from Settings →
+ *  অ্যাডমিন ব্যবস্থাপনা and hands over the email + password. Only people
+ *  given an email + password can log in. */
 function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<"login" | "signup">("login");
 
   const signIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    if (mode === "signup") {
-      // New account: access still comes from the Admin/Moderator allowlist —
-      // signing up alone grants nothing, so this is safe to offer publicly.
-      const { data, error } = await supabase().auth.signUp({
-        email: email.trim(), password,
-        options: { emailRedirectTo: window.location.origin + window.location.pathname },
-      });
-      setBusy(false);
-      if (error) {
-        showToast("Account খোলা যায়নি। Email/password দেখে আবার চেষ্টা করুন (password কমপক্ষে ৬ অক্ষর)।");
-      } else if (!data.session) {
-        showToast("Account খোলা হয়েছে। আপনার email-এ confirmation link পাঠানো হয়েছে — link-এ চাপ দিয়ে তারপর login করুন।");
-        setMode("login");
-      }
-      return;
-    }
     const { error } = await supabase().auth.signInWithPassword({
       email: email.trim(), password,
     });
@@ -3574,31 +3651,83 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5">
           <button type="submit" disabled={busy || !authChecked}
             className={`${btnPrimary} min-h-[46px] flex-1 text-[15px]`}>
-            {busy ? "অপেক্ষা করুন…" : mode === "signup" ? "নতুন অ্যাকাউন্ট খুলুন" : "লগইন করুন"} <ArrowRight size={17} />
+            {busy ? "অপেক্ষা করুন…" : "লগইন করুন"} <ArrowRight size={17} />
           </button>
-          {mode === "login" && (
-            <button type="button" onClick={resetPassword}
-              className="shrink-0 text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
-              Password ভুলে গেছেন?
-            </button>
-          )}
+          <button type="button" onClick={resetPassword}
+            className="shrink-0 text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
+            Password ভুলে গেছেন?
+          </button>
         </div>
-        {mode === "login" ? (
-          <button type="button" onClick={() => setMode("signup")}
-            className="text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
-            নতুন অ্যাকাউন্ট (Admin/Moderator)
-          </button>
-        ) : (
-          <button type="button" onClick={() => setMode("login")}
-            className="text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
-            আগে থেকে account আছে? লগইন করুন
-          </button>
-        )}
         <p className="text-center text-[13px] leading-relaxed text-slate-500">
-          {mode === "signup"
-            ? "কোনো Admin আপনার email তালিকায় যোগ করে থাকলেই account খোলার পর হিসাব দেখতে পাবেন। তালিকার বাইরের email দিয়ে account খুললে কোনো হিসাব দেখা যাবে না।"
-            : "শুধু Admin/Moderator তালিকায় থাকা email দিয়েই ঢোকা যাবে।"}
+          এখান থেকে নতুন account খোলা যায় না — শুধু Admin-এর দেওয়া
+          email ও password দিয়েই ঢোকা যাবে।
         </p>
+      </form>
+    </div>
+  );
+}
+
+/** Set a new password after arriving from a reset/invite email link.
+ *  The link itself signs the person in; this form only replaces the
+ *  password, then the normal panel opens. */
+function SetPasswordForm({ showToast, onDone }: any) {
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (password.length < 6) {
+      showToast("Password কমপক্ষে ৬ অক্ষর দিন।"); return;
+    }
+    if (password !== again) {
+      showToast("দুইবারের password মেলেনি। আবার লিখুন।"); return;
+    }
+    setBusy(true);
+    const { error } = await supabase().auth.updateUser({ password });
+    setBusy(false);
+    if (error) {
+      showToast("Password বসানো যায়নি — link-এর মেয়াদ শেষ হয়ে থাকতে পারে। Login পেজে “Password ভুলে গেছেন?” থেকে নতুন link নিন।");
+      return;
+    }
+    showToast("নতুন password বসানো হয়েছে। এখন থেকে এই password দিয়েই login করবেন।");
+    onDone();
+  };
+
+  return (
+    <div className="animate-rise overflow-hidden rounded-[28px] border border-white/70 bg-white/95 shadow-[0_24px_56px_-22px_rgba(8,47,73,0.45)] ring-1 ring-slate-900/[0.04]">
+      <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-4 text-white sm:px-6">
+        <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
+        <span aria-hidden className="pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-amber-400/30 blur-3xl" />
+        <div className="relative flex items-center gap-3.5">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 shadow-xl shadow-orange-600/40 ring-2 ring-white/30">
+            <KeyRound size={24} />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold leading-tight">নতুন password বসান</h1>
+            <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">
+              নিজের পছন্দের password বসান — এরপর থেকে এই password দিয়েই login করবেন।
+            </p>
+          </div>
+        </div>
+      </div>
+      <form className="space-y-3 p-5" onSubmit={submit}>
+        <label className="block">
+          <span className={labelClsCompact}>নতুন Password (কমপক্ষে ৬ অক্ষর)</span>
+          <input className={inputClsCompact} type="password" autoComplete="new-password" required
+            value={password} onChange={(e) => setPassword(e.target.value)}
+            placeholder="নতুন password" />
+        </label>
+        <label className="block">
+          <span className={labelClsCompact}>আবার লিখুন</span>
+          <input className={inputClsCompact} type="password" autoComplete="new-password" required
+            value={again} onChange={(e) => setAgain(e.target.value)}
+            placeholder="একই password আবার" />
+        </label>
+        <button type="submit" disabled={busy}
+          className={`${btnPrimary} min-h-[46px] w-full text-[15px]`}>
+          {busy ? "অপেক্ষা করুন…" : "Password বসান"} <ArrowRight size={17} />
+        </button>
       </form>
     </div>
   );

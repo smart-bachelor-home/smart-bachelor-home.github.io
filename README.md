@@ -99,16 +99,29 @@ Local-only mode চাইলে `NEXT_PUBLIC_SUPABASE_URL=off` বসিয়�
    on conflict (email) do update
      set name = excluded.name, role_label = excluded.role_label, is_active = true;
    ```
-3. **Account তৈরি:** প্রত্যেকে website-এর **অ্যাডমিন লগইন** পেজে
-   **"নতুন অ্যাকাউন্ট"** থেকে ওই email দিয়ে নিজের password বসিয়ে
-   account খুলবেন (email-এ confirmation link এলে তা চাপতে হবে)।
-   Dashboard থেকে Add user/invite করলেও হবে, বাধ্যতামূলক নয়।
-4. **Public sign-up চালু রাখুন:** **Authentication → Providers → Email**-এ
-   "Allow new users to sign up" **চালু** থাকতে হবে, নইলে নতুন Admin/Moderator নিজে
-   account খুলতে পারবেন না। নিরাপত্তা allowlist-এই: তালিকার বাইরের কেউ
-   account খুললেও কোনো হিসাব দেখতে পারবে না (প্রতিটা RPC যাচাই করে)।
+3. **প্রথম Admin-এর account:** login পেজে নতুন account খোলার কোনো
+   option নেই, আর password reset link দিয়ে account তৈরি হয় না
+   (reset শুধু আগের account-এর জন্য)। তাই প্রথম Admin-এর account
+   একবার dashboard থেকে তৈরি করতে হবে: **Authentication → Users →
+   Add user → Invite user**-এ তাঁর email দিন — email-এর link-এ চাপলেই
+   website-এ "নতুন password বসান" পেজ আসবে, password বসালেই তিনি
+   login করতে পারবেন। (অথবা Add user-এ password বসিয়ে "Auto Confirm
+   User" চালু করে সেই email+password তাঁকে বুঝিয়ে দিন।) এরপরের সব
+   Admin/Moderator-এর account website থেকেই তৈরি হবে (নিচে দেখুন)।
+4. **Sign-up toggle চালু রাখুন:** **Authentication → Providers → Email**-এ
+   "Allow new users to sign up" **চালু** থাকতে হবে — website-এর login
+   পেজে sign-up না থাকলেও, Admin যখন সেটিংস থেকে নতুন সদস্যের account
+   তৈরি করেন তখন এই অনুমতিটাই লাগে; বন্ধ থাকলে নিয়োগের সময় account
+   তৈরি হবে না। নিরাপত্তা allowlist-এই: তালিকার বাইরের কারো account
+   থাকলেও কোনো হিসাব দেখতে পারবে না (প্রতিটা RPC যাচাই করে)।
+   চাইলে একই জায়গায় **"Confirm email" বন্ধ** করে দিতে পারেন — তাহলে
+   Admin-এর বসানো password দিয়ে নতুন সদস্য সঙ্গে সঙ্গে login করতে
+   পারবেন, confirmation link-এর অপেক্ষা লাগবে না। চালু থাকলে নতুন
+   সদস্যকে আগে তাঁর email-এর confirmation link-এ চাপতে হবে (website
+   নিয়োগের সময় সেটা জানিয়ে দেয়)।
 5. **Site URL:** **Authentication → URL Configuration**-এ Site URL
-   `https://smart-bachelor-home.github.io/` বসান (password reset link-এর জন্য)।
+   `https://smart-bachelor-home.github.io/` বসান এবং Redirect URLs-এও
+   একই ঠিকানা যোগ করুন (invite/reset/confirmation link-এর জন্য)।
 6. **Deploy:** code push করলেই GitHub Actions build করে deploy করবে।
 7. **হিসাব online-এ তোলা:** যে browser-এ বর্তমান হিসাব আছে, সেখান থেকে
    login করলে "এই ব্রাউজারের হিসাব অনলাইনে তুলুন" ধাপ আসবে —
@@ -124,11 +137,15 @@ Local-only mode চাইলে `NEXT_PUBLIC_SUPABASE_URL=off` বসিয়�
 Admin **সেটিংস → অ্যাডমিন ব্যবস্থাপনা** থেকে SQL/dashboard ছোঁয়া ছাড়াই
 এসব করতে পারবেন। প্রতিটা পরিবর্তন **পরিবর্তনের খাতা**য় লেখা থাকে।
 
-- **নতুন নিয়োগ:** নাম, email, ভূমিকা (Admin/Moderator) বসিয়ে যোগ করুন।
-  তারপর তিনি **অ্যাডমিন লগইন → নতুন অ্যাকাউন্ট** থেকে একই email দিয়ে নিজের
-  password বসিয়ে account খুলবেন (confirmation link এলে চাপতে হবে),
-  তারপর login করলেই হিসাব দেখতে পাবেন। Password reset link দিয়ে
-  নতুন account হয় না — reset শুধু আগের account-এর জন্য।
+- **নতুন নিয়োগ:** নাম, email, **password** ও ভূমিকা (Admin/Moderator)
+  বসিয়ে যোগ করুন — password Admin-ই set করে দেবেন, ওই email+password
+  দিয়েই তাঁর account তৈরি হয়ে যাবে। তারপর email আর password-টা তাঁকে
+  বুঝিয়ে দিন; তিনি শুধু login করবেন। Login পেজে নতুন account খোলার
+  কোনো option নেই — যাঁদের email ও password দেওয়া হবে শুধু তাঁরাই
+  ঢুকতে পারবেন। ওই email-এ আগেই account থাকলে password বদলায় না
+  (আগের password-ই থাকবে; website সেটা জানিয়ে দেয়)। পরে password
+  বদলাতে তিনি login পেজে "Password ভুলে গেছেন?" দিয়ে নিজেই নতুন
+  বসাতে পারবেন।
 - **ভূমিকা বদল:** তালিকায় ভূমিকা বেছে সংরক্ষণ করুন; পরের login থেকে
   (বা পেজ reload করলে) নতুন ভূমিকা কার্যকর হবে।
 - **বন্ধ করা:** বন্ধ Admin/Moderator login করলেও হিসাব দেখতে পাবেন না;
@@ -139,14 +156,16 @@ Admin **সেটিংস → অ্যাডমিন ব্যবস্থা
 ### Client-কে transfer
 
 1. Developer প্রথম Admin হিসেবে login করে **সেটিংস → অ্যাডমিন
-   ব্যবস্থাপনা** থেকে client-এর email দিয়ে তাঁকে **Admin** নিয়োগ দিন।
-2. Client **অ্যাডমিন লগইন → নতুন অ্যাকাউন্ট** থেকে নিজের password
-   বসিয়ে login করে হিসাব দেখে নিন — এখন তিনিও নিয়োগ/বাদ দিতে পারবেন।
-3. তারপর developer চাইলে নিজে **Admin**-ই থেকে যেতে পারেন, অথবা
-   নিজের ভূমিকা **Moderator** করে নিতে পারেন (হিসাবের সব কাজ তখনও
-   পারবেন, শুধু নিয়োগ/বাদ পারবেন না), কিংবা নিজেকে বন্ধও করে দিতে
-   পারেন। শেষ সক্রিয় Admin সুরক্ষা থাকায় client Admin হওয়ার আগে
-   developer নিজেকে নামাতে/বন্ধ করতে পারবেন না — তাই কেউ lockout হবেন না।
+   ব্যবস্থাপনা** থেকে client-এর নাম, email, **password** বসিয়ে তাঁকে
+   **Admin** নিয়োগ দিন, তারপর email আর password-টা client-কে
+   বুঝিয়ে দিন (adminship হস্তান্তর)।
+2. Client ওই email+password দিয়ে login করে হিসাব দেখে নিন — এখন
+   তিনিও নিয়োগ/বাদ দিতে পারবেন।
+3. তারপর client চাইলে একই তালিকা থেকে **developer-কে বন্ধ করে দিতে
+   পারবেন** — তখন developer আর login করে হিসাব দেখতে পারবেন না।
+   Developer নিজে থেকে যেতে চাইলে Admin/Moderator হিসেবে থাকতেও
+   পারবেন। শেষ সক্রিয় Admin সুরক্ষা থাকায় client Admin হওয়ার আগে
+   developer-কে নামানো/বন্ধ করা যাবে না — তাই কেউ lockout হবেন না।
 
 ### নিরাপত্তা ও আচরণ
 

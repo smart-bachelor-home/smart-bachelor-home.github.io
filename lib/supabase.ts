@@ -209,3 +209,62 @@ export async function setEditorActive(
   if (error) throw error;
   return data as EditorRecord;
 }
+
+export type CreateAccountResult =
+  /** Account created and usable right away (email confirmation is off). */
+  | "created"
+  /** Account created, but the person must click the confirmation link
+   *  sent to their email before the password works. */
+  | "confirmation-needed"
+  /** An account with this email already existed — its password was NOT
+   *  changed; the old password (or a reset link) still applies. */
+  | "already-registered";
+
+/**
+ * Create a login account for a newly appointed Admin/Moderator with the
+ * password the appointing Admin set. There is no public sign-up on the
+ * login page any more; this runs only from Settings → অ্যাডমিন ব্যবস্থাপনা
+ * (Admin only in the UI, and access itself still comes from the
+ * allowlist — an account alone grants no accounts data).
+ *
+ * A throwaway secondary client is used so the new account's session can
+ * never replace the signed-in Admin's session: nothing is persisted
+ * (persistSession: false) and the client is discarded afterwards. The
+ * service_role key is never involved.
+ *
+ * Requires "Allow new users to sign up" to stay ON in Supabase Auth —
+ * that toggle also gates this call. The allowlist remains the real gate.
+ */
+export async function createEditorAccount(
+  email: string, password: string
+): Promise<CreateAccountResult> {
+  const secondary = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  const { data, error } = await secondary.auth.signUp({
+    email,
+    password,
+    options: {
+      emailRedirectTo: window.location.origin + window.location.pathname,
+    },
+  });
+  if (error) {
+    const code = (error as { code?: string }).code || "";
+    if (code === "user_already_exists" ||
+        /already registered|already exists/i.test(error.message)) {
+      return "already-registered";
+    }
+    throw error;
+  }
+  // With email confirmation on, signUp for an existing email returns a
+  // user with no identities instead of an error (anti-enumeration).
+  if (data.user && Array.isArray(data.user.identities) &&
+      data.user.identities.length === 0) {
+    return "already-registered";
+  }
+  return data.session ? "created" : "confirmation-needed";
+}

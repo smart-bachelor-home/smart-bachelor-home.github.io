@@ -564,11 +564,16 @@ grant execute on function public.portal_submit_ticket(text, text, text, text) to
 -- on conflict (email) do update
 --   set name = excluded.name, role_label = excluded.role_label, is_active = true;
 --
--- তারপর প্রত্যেকে website-এর অ্যাডমিন লগইন পেজে "নতুন অ্যাকাউন্ট"
--- থেকে ওই email দিয়ে নিজের password বসিয়ে account খুলবেন (email
--- confirmation link এলে তা চাপতে হবে)। তাই Authentication → Providers →
--- Email-এ "Allow new users to sign up" চালু রাখুন — allowlist-এর বাইরের
--- কেউ account খুললেও কোনো হিসাব দেখতে পারবে না (RPC-তে যাচাই হয়)।
--- পরের নিয়োগ/বাদ website-এর সেটিংস → অ্যাডমিন ব্যবস্থাপনা থেকেই হবে
--- (শুধু Admin পারবেন)।
+-- Login পেজে নতুন account খোলার option নেই। প্রথম Admin-এর account
+-- একবার dashboard থেকে তৈরি করুন (Authentication → Users → Invite
+-- user: email-এর link থেকে তিনি নিজের password বসাবেন; password
+-- reset link দিয়ে নতুন account হয় না)। পরের সব Admin/Moderator-এর
+-- account Admin website-এর সেটিংস → অ্যাডমিন ব্যবস্থাপনা থেকে password
+-- বসিয়ে তৈরি করবেন, তারপর email+password বুঝিয়ে দেবেন — যাঁদের
+-- দেওয়া হবে শুধু তাঁরাই login করতে পারবেন। সেজন্য Authentication →
+-- Providers → Email-এ "Allow new users to sign up" চালু রাখুন (বন্ধ
+-- থাকলে Admin-এর তৈরি করা account-ও হবে না); "Confirm email" বন্ধ
+-- থাকলে নতুন সদস্য সঙ্গে সঙ্গে login করতে পারবেন, চালু থাকলে আগে
+-- confirmation link চাপতে হবে। allowlist-এর বাইরের কারো account
+-- থাকলেও কোনো হিসাব দেখতে পারবে না (RPC-তে যাচাই হয়)।
 -- ---------------------------------------------------------------------
