@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, BookOpen, Building2, CalendarDays,
   Check, CheckCircle2, ChevronRight, ClipboardList, Copy, Crown, Download,
@@ -236,18 +236,34 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** মাস সিলেক্টর (মালিকের নির্দেশ 2026-12-25): হিসাবের page-গুলোতে
- *  মাস বেছে বিগত মাসের হিসাবও দেখা যাবে। সিলেক্টরে বর্তমান মাসসহ
- *  শেষ ১২ মাস সবসময় থাকবে (তথ্য থাকুক বা না থাকুক), তার বাইরে
- *  তথ্যে থাকা মাসগুলোও যোগ হবে। সব page-এ একই ধাঁচের dropdown। */
-interface MonthOption { value: string; label: string }
+ *  মাস বেছে বিগত ও সামনের মাসের হিসাবও দেখা যাবে। সিলেক্টরে
+ *  বিগত ১২ মাস (চলতি মাসসহ) + সামনের ২৪ মাস সবসময় থাকবে
+ *  (তথ্য থাকুক বা না থাকুক — যেমন ডিসেম্বর ২০২৬ চললে
+ *  জানুয়ারি ২০২৬ থেকে ডিসেম্বর ২০২৮), তার বাইরে তথ্যে থাকা
+ *  মাসগুলোও যোগ হবে। চলতি মাস খুঁজে পাওয়া সহজ রাখতে দুই
+ *  দলে সাজানো: "চলতি ও সামনের মাস" (চলতি মাস সবার আগে,
+ *  তারপর সামনের মাসগুলো ক্রমে) আর "বিগত মাস" (নতুন আগে)।
+ *  সব page-এ একই ধাঁচের dropdown। */
+interface MonthOption { value: string; label: string; group?: string }
 
 function MonthSelect({ value, onChange, options, full }: {
   value: string; onChange: (v: string) => void;
   options: MonthOption[]; full?: boolean;
 }) {
-  const opts = options.map((o) => (
-    <option key={o.value} value={o.value}>{o.label}</option>
-  ));
+  const groups: { name: string; items: MonthOption[] }[] = [];
+  for (const o of options) {
+    const name = o.group || "";
+    const g = groups.find((x) => x.name === name);
+    if (g) g.items.push(o); else groups.push({ name, items: [o] });
+  }
+  const opts = groups.map((g) => {
+    const items = g.items.map((o) => (
+      <option key={o.value} value={o.value}>{o.label}</option>
+    ));
+    return g.name
+      ? <optgroup key={g.name} label={g.name}>{items}</optgroup>
+      : <Fragment key="plain">{items}</Fragment>;
+  });
   if (full) {
     return (
       <select className={inputCls} value={value} aria-label="মাস বেছে নিন"
@@ -280,41 +296,68 @@ const billingMonthOptions = (months: BillingMonth[]): MonthOption[] =>
   }));
 
 /** সিলেক্টরে সবসময় থাকা মাসগুলো (মালিকের নির্দেশ 2026-12-25):
- *  বর্তমান মাসসহ শেষ ১২ মাস — যেমন ডিসেম্বর ২০২৬ চললে
- *  জানুয়ারি ২০২৬ থেকে ডিসেম্বর ২০২৬। তথ্য থাকুক বা না থাকুক,
- *  বিগত মাসগুলো সিলেক্টরে দেখা যাবে। "YYYY-MM" key, নতুন আগে। */
-const recentMonthKeys = (): string[] => {
+ *  বিগত ১২ মাস (চলতি মাসসহ) + সামনের ২৪ মাস — যেমন
+ *  ডিসেম্বর ২০২৬ চললে জানুয়ারি ২০২৬ থেকে ডিসেম্বর ২০২৮
+ *  (২০২৭, ২০২৮-এর মাসগুলোও select করা যাবে)। তথ্য থাকুক বা
+ *  না থাকুক, সব মাস সিলেক্টরে দেখা যাবে; খালি মাস বাছলে
+ *  "{মাস বছর}-এর কোনো হিসাব নেই" বার্তা আসবে। "YYYY-MM" key। */
+const selectorMonthKeys = (): string[] => {
   const now = new Date();
   const keys: string[] = [];
-  for (let i = 0; i < 12; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+  for (let i = -11; i <= 24; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
     keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   }
   return keys;
+};
+
+const currentMonthKey = (): string => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+};
+
+/** মাসের key অনুযায়ী দল: চলতি ও সামনের মাস আগে (চলতি মাস
+ *  সবার আগে, সামনেরগুলো ক্রমে), তারপর বিগত মাস নতুন আগে। */
+const monthGroupOf = (key: string): string =>
+  key >= currentMonthKey() ? "চলতি ও সামনের মাস" : "বিগত মাস";
+
+const sortMonthKeysForSelector = (keys: string[]): string[] => {
+  const cur = currentMonthKey();
+  const ahead = keys.filter((k) => k >= cur).sort();
+  const past = keys.filter((k) => k < cur).sort().reverse();
+  return [...ahead, ...past];
 };
 
 const monthKeyOf = (year: number, month: number): string =>
   `${year}-${String(month).padStart(2, "0")}`;
 
 /** দেখার page-গুলোর (বর্ডার তালিকা, ফ্ল্যাট/রুম) মাস সিলেক্টর:
- *  হিসাবের তথ্যে থাকা মাসগুলো + শেষ ১২ মাস, নতুন থেকে পুরনো।
- *  তথ্যে না থাকা মাসের value "cal:YYYY-MM" — বাছলে "এই মাসে
- *  কোনো হিসাব নেই" বার্তা আসবে, page ভাঙবে না। তথ্যে এর চেয়ে
- *  পুরনো/নতুন মাস থাকলে সেগুলোও থাকবে। */
+ *  হিসাবের তথ্যে থাকা মাসগুলো + বিগত ১২ ও সামনের ২৪ মাস।
+ *  তথ্যে না থাকা মাসের value "cal:YYYY-MM" — বাছলে "{মাস}-এর
+ *  কোনো হিসাব নেই" বার্তা আসবে, page ভাঙবে না। তথ্যে এর বাইরের
+ *  মাস থাকলে সেগুলোও থাকবে। */
 const billingViewMonthOptions = (months: BillingMonth[]): MonthOption[] => {
   const byKey = new Map<string, MonthOption[]>();
   for (const m of sortedBillingMonths(months)) {
     const k = monthKeyOf(m.year, m.month);
     const arr = byKey.get(k) || [];
-    arr.push({ value: m.id, label: monthLabel(m.year, m.month) + (m.locked ? " (লক)" : "") });
+    arr.push({
+      value: m.id, group: monthGroupOf(k),
+      label: monthLabel(m.year, m.month) + (m.locked ? " (লক)" : "") +
+        (k === currentMonthKey() ? " (চলতি মাস)" : ""),
+    });
     byKey.set(k, arr);
   }
-  for (const k of recentMonthKeys()) {
+  for (const k of selectorMonthKeys()) {
     if (!byKey.has(k)) {
-      byKey.set(k, [{ value: `cal:${k}`, label: calMonthLabel(k) }]);
+      byKey.set(k, [{
+        value: `cal:${k}`, group: monthGroupOf(k),
+        label: calMonthLabel(k) + (k === currentMonthKey() ? " (চলতি মাস)" : ""),
+      }]);
     }
   }
-  return [...byKey.keys()].sort().reverse().flatMap((k) => byKey.get(k)!);
+  return sortMonthKeysForSelector([...byKey.keys()])
+    .flatMap((k) => byKey.get(k)!);
 };
 
 /** তারিখ থেকে "YYYY-MM" — স্থানীয় তারিখ অনুযায়ী, যাতে মাসের
@@ -330,17 +373,21 @@ const calMonthKey = (iso: string): string => {
 const calMonthLabel = (key: string): string =>
   monthLabel(Number(key.slice(0, 4)), Number(key.slice(5, 7)));
 
-/** অভিযোগ/নোটিশ/Admin Log-এর মাসের তালিকা: শেষ ১২ মাস সবসময়
- *  + তথ্যে থাকা বাকি মাস, নতুন থেকে পুরনো; সবার আগে "সব মাস"। */
+/** অভিযোগ/নোটিশ/Admin Log-এর মাসের তালিকা: বিগত ১২ ও সামনের
+ *  ২৪ মাস সবসময় + তথ্যে থাকা বাকি মাস; সবার আগে "সব মাস",
+ *  তারপর চলতি ও সামনের মাস, শেষে বিগত মাস। */
 const calendarMonthOptions = (dates: string[]): MonthOption[] => {
-  const keys = new Set<string>(recentMonthKeys());
+  const keys = new Set<string>(selectorMonthKeys());
   for (const d of dates) {
     const k = calMonthKey(d);
     if (/^\d{4}-\d{2}$/.test(k)) keys.add(k);
   }
   return [
     { value: "all", label: "সব মাস" },
-    ...[...keys].sort().reverse().map((k) => ({ value: k, label: calMonthLabel(k) })),
+    ...sortMonthKeysForSelector([...keys]).map((k) => ({
+      value: k, group: monthGroupOf(k),
+      label: calMonthLabel(k) + (k === currentMonthKey() ? " (চলতি মাস)" : ""),
+    })),
   ];
 };
 
@@ -1905,7 +1952,8 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
   // মাসিক হিসাব page-এর মাস থেকে আলাদা — এখানে মাস বদলালে
   // হিসাব সম্পাদনার মাস বদলায় না, শুধু দেখা বদলায়।
   const [selMonthId, setSelMonthId] = useState("");
-  // সিলেক্টরে শেষ ১২ মাস সবসময় থাকে; তথ্যে না থাকা মাস বাছলে
+  // সিলেক্টরে বিগত ১২ ও সামনের ২৪ মাস সবসময় থাকে;
+  // তথ্যে না থাকা মাস বাছলে
   // value আসে "cal:YYYY-MM" — তখন হিসাবের মাস নেই, খালি বার্তা
   // দেখাবে, কিন্তু তালিকা/PDF ভাঙবে না।
   const selCalKey = selMonthId.startsWith("cal:") ? selMonthId.slice(4) : "";
@@ -2015,7 +2063,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         title: "বর্ডার তালিকা",
         subtitle: `মোট ${bnNum(sorted.length)} জন · সক্রিয় ${bnNum(activeCount)} জন` +
           ` · হিসাব: ${selMonthLabel}` +
-          (selHasEntries ? "" : " · এই মাসে কোনো হিসাব নেই") +
+          (selHasEntries ? "" : ` · ${selMonthLabel}-এর কোনো হিসাব নেই`) +
           ` · ${fmtDate(todayISO())}`,
         columns: [
           { header: "ক্রমিক", width: 0.8, align: "center" },
@@ -2583,7 +2631,8 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
   // মাস সিলেক্টর: বেছে নেওয়া মাসের আদায়/বকেয়া প্রতি বর্ডারের পাশে
   // ও PDF-এ দেখাবে; default সর্বশেষ মাস।
   const [selMonthId, setSelMonthId] = useState("");
-  // সিলেক্টরে শেষ ১২ মাস সবসময় থাকে; তথ্যে না থাকা মাস বাছলে
+  // সিলেক্টরে বিগত ১২ ও সামনের ২৪ মাস সবসময় থাকে;
+  // তথ্যে না থাকা মাস বাছলে
   // value আসে "cal:YYYY-MM" — তখন খালি বার্তা দেখাবে।
   const selCalKey = selMonthId.startsWith("cal:") ? selMonthId.slice(4) : "";
   const month: BillingMonth | undefined = selCalKey
@@ -2630,7 +2679,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
         title: "ফ্ল্যাট/রুম অনুযায়ী বর্ডার",
         subtitle: `মোট ${bnNum(rows.length)} জন` +
           ` · হিসাব: ${selMonthLabel}` +
-          (selHasEntries ? "" : " · এই মাসে কোনো হিসাব নেই") +
+          (selHasEntries ? "" : ` · ${selMonthLabel}-এর কোনো হিসাব নেই`) +
           ` · ${fmtDate(todayISO())}`,
         columns: [
           { header: "ফ্ল্যাট/রুম", width: 2.3 },
@@ -4609,7 +4658,7 @@ function AdminGuideline() {
         {
           heading: "বিগত মাসের হিসাব দেখা (মাস সিলেক্টর)",
           steps: [
-            "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বর্তমান মাসসহ শেষ ১২ মাস সবসময় থাকে; যে মাসে হিসাব নেই, সেটা বাছলে “এই মাসে কোনো হিসাব নেই” বার্তা আসবে।",
+            "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বিগত ১২ মাস, চলতি মাস আর সামনের ২৪ মাস (২০২৭, ২০২৮ পর্যন্ত) সবসময় থাকে — চলতি মাসটা সবার আগে। যে মাসে হিসাব নেই, সেটা বাছলে “অমুক মাসের কোনো হিসাব নেই” বার্তা আসবে; ওই মাসের হিসাব শুরু করতে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
             "“বর্ডার তালিকা” আর “ফ্ল্যাট/রুম অনুযায়ী” page-এ মাস বদলালে প্রতি বর্ডারের আদায় আর বকেয়া/অগ্রিম ওই মাসের হিসাব অনুযায়ী দেখাবে। Default সর্বশেষ মাস।",
             "“অভিযোগ”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
             "PDF download-ও বেছে নেওয়া মাসেরই হবে — file-এর নামেও ওই মাস থাকবে।",
