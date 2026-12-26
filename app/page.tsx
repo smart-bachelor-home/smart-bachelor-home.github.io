@@ -2574,7 +2574,8 @@ export default function Page() {
                 inline
                 title="স্মার্ট হোমে যোগ দিন"
                 submitLabel="স্মার্ট হোমে যোগ দিন"
-                note="তথ্যগুলো শুধু অফিসের কাছেই যাবে। Approve হলে আপনার WhatsApp নম্বরে বর্ডার পোর্টালের User ID ও login PIN পাঠানো হবে — তাই WhatsApp নম্বরটা ঠিকমতো বসান।"
+                note="তথ্যগুলো শুধু অফিসের কাছেই যাবে। সব ঘরে আসল তথ্য দিন — কোনো ঘর skip করা যাবে না, শুধু ছবি ঐচ্ছিক। Approve হলে আপনার WhatsApp নম্বরে বর্ডার পোর্টালের User ID ও login PIN পাঠানো হবে — তাই WhatsApp নম্বরটা ঠিকমতো বসান।"
+                strictRegistration
                 onClose={() => setView("portal")}
                 onSave={submitRegistration}
               />
@@ -5250,12 +5251,17 @@ function WelcomeWhatsAppModal({ boarder, username, knownPin, showToast, onClose,
   );
 }
 
-function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inline, note }: {
+function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inline, note, strictRegistration }: {
   initial: Boarder | null; state: AppState;
   onClose: () => void;
   // Registration-এ onSave async হতে পারে; false ফেরত এলে form খোলা থাকে।
   onSave: (b: Boarder) => void | boolean | Promise<boolean>;
   title?: string; submitLabel?: string; inline?: boolean; note?: string;
+  // Registration ("স্মার্ট হোমে যোগ দিন")-এ skip চলবে না (মালিকের
+  // নির্দেশ 2026-12-26): ছবি ছাড়া সব ঘরে আসল তথ্য লাগবে, -/+ বা
+  // চিহ্নমাত্র দিলে হবে না। Admin-এর "বর্ডার যোগ করুন" form-এ আগের
+  // skip নিয়মই থাকবে — এই prop শুধু registration-এ দেওয়া হয়।
+  strictRegistration?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState(initial?.name || "");
@@ -5308,9 +5314,53 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
             ?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
           return;
         }
+        if (strictRegistration) {
+          // Registration-এ skip নেই: প্রতিটা ঘরে আসল তথ্য যাচাই।
+          // বাংলা সংখ্যাও চলবে, যাচাইয়ের আগে ইংরেজি সংখ্যায় বদলে নেওয়া হয়।
+          const enDigits = (v: string) =>
+            v.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)));
+          const digitsOf = (v: string) => enDigits(v).replace(/\D/g, "");
+          const lettersOf = (v: string) => (v.match(/\p{L}/gu) || []).length;
+          const bdMobile = /^(880|00880)?01[3-9]\d{8}$/;
+          const fb = fbLink(facebook);
+          const fbPath = fb.replace(/^https?:\/\/(www\.|m\.)?(facebook|fb)\.com\//i, "");
+          const errs: Record<string, string> = {};
+          if (name.trim().length < 3 || lettersOf(name) < 2)
+            errs.name = "আসল পুরো নাম লিখুন";
+          if (!bdMobile.test(digitsOf(mobile)))
+            errs.mobile = "আসল WhatsApp নম্বর দিন (01 দিয়ে শুরু 11 সংখ্যা)";
+          if (!fb || (fbPath.replace(/[^A-Za-z0-9]/g, "").length < 3 &&
+              !/^profile\.php\?id=\d+/i.test(fbPath)))
+            errs.facebook = "আসল Facebook link বা username দিন";
+          if (![10, 13, 17].includes(digitsOf(nid).length))
+            errs.nid = "আসল NID নম্বর দিন (10, 13 বা 17 সংখ্যা)";
+          if (!/^[0-9]+([/-][A-Za-z0-9]+)?$/.test(enDigits(flatNumber.trim())) ||
+              floorOf(enDigits(flatNumber)) <= 0)
+            errs.flatNumber = "আসল ফ্ল্যাট নম্বর দিন (যেমন 603)";
+          if (!/^[A-Z0-9]{1,3}$/.test(normalizeRoomName(roomName)))
+            errs.roomName = "রুম বেছে নিন (A/B/C/D)";
+          if (!(Number(rent) > 0))
+            errs.rent = "আসল মাসিক ভাড়া বসান";
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(joinDate) ||
+              Number.isNaN(Date.parse(joinDate)))
+            errs.joinDate = "যোগদানের আসল তারিখ বেছে নিন";
+          if (lettersOf(emergency) < 2 ||
+              !/(880|00880)?01[3-9]\d{8}/.test(digitsOf(emergency)))
+            errs.emergency = "অভিভাবকের নাম ও মোবাইল নম্বর দিন";
+          if (!(Number(deposit) >= 0))
+            errs.deposit = "জামানতের পরিমাণ বসান (না থাকলে ০)";
+          if (remarks.trim().length < 3 || lettersOf(remarks) < 2)
+            errs.remarks = "মন্তব্য লিখুন (কিছু না থাকলে তা-ই লিখুন)";
+          if (Object.keys(errs).length > 0) {
+            setErrors(errs);
+            setTimeout(() => document.getElementById("boarder-form-errors")
+              ?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+            return;
+          }
+        }
         setErrors({});
         const mobileDigits = mobile.replace(/\D/g, "");
-        if (mobileDigits && !/^(880)?01\d{9}$/.test(mobileDigits) &&
+        if (!strictRegistration && mobileDigits && !/^(880)?01\d{9}$/.test(mobileDigits) &&
             !confirm("WhatsApp নম্বরটি ঠিক মনে হচ্ছে না (11 সংখ্যার 01 দিয়ে শুরু হওয়ার কথা)। তবু সংরক্ষণ করবেন?")) return;
         const dup = mobileDigits.length >= 11 && state.boarders.some((x: Boarder) =>
           x.id !== initial?.id && x.status === "active" &&
@@ -5321,13 +5371,19 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
           await onSave({
           id: initial?.id || uid(), code: initial?.code || "",
           name: name.trim() || name,
-          mobile, facebook, nid, photo, emergency, joinDate,
+          mobile: strictRegistration ? mobile.trim() : mobile,
+          facebook: strictRegistration ? facebook.trim() : facebook,
+          nid: strictRegistration ? nid.trim() : nid,
+          photo,
+          emergency: strictRegistration ? emergency.trim() : emergency,
+          joinDate,
           leaveDate: initial?.leaveDate || "",
           flatNumber: flatNumber.trim() || flatNumber,
           roomName: normalizeRoomName(roomName) || roomName,
           rent: Math.max(0, Number(rent) || 0), wifi, dining,
           deposit: Math.max(0, Number(deposit) || 0),
-          status: initial?.status || "active", remarks,
+          status: initial?.status || "active",
+          remarks: strictRegistration ? remarks.trim() : remarks,
           });
         } finally {
           setSaving(false);
@@ -5341,12 +5397,18 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
         )}
         <p className="flex items-start gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200">
           <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber-600" />
-          <span>সব ঘর পূরণ করা বাধ্যতামূলক (<span className="text-red-600">*</span>) — খালি ঘর লাল দেখাবে, save হবে না। কোনো তথ্য না থাকলে ওই ঘরে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে।</span>
+          {strictRegistration ? (
+            <span>সব ঘরে <b>আসল তথ্য</b> দিতে হবে (<span className="text-red-600">*</span>) — কোনো ঘর skip করা যাবে না, - বা + দিলে চলবে না। শুধু <b>ছবি ঐচ্ছিক</b>, ছবি না দিলেও চলবে।</span>
+          ) : (
+            <span>সব ঘর পূরণ করা বাধ্যতামূলক (<span className="text-red-600">*</span>) — খালি ঘর লাল দেখাবে, save হবে না। কোনো তথ্য না থাকলে ওই ঘরে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে।</span>
+          )}
         </p>
         {Object.values(errors).some(Boolean) && (
           <p id="boarder-form-errors" className="flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 font-bold text-red-800 ring-1 ring-red-200">
             <AlertTriangle size={18} className="mt-0.5 shrink-0" />
-            <span>লাল ঘরগুলো পূরণ করুন — তথ্য না থাকলে যেকোনো একটা চিহ্ন (- বা +) দিলেই চলবে।</span>
+            <span>{strictRegistration
+              ? "লাল ঘরগুলোতে আসল তথ্য দিন — skip করা যাবে না, শুধু ছবি ঐচ্ছিক।"
+              : "লাল ঘরগুলো পূরণ করুন — তথ্য না থাকলে যেকোনো একটা চিহ্ন (- বা +) দিলেই চলবে।"}</span>
           </p>
         )}
         <div className="rounded-2xl bg-gradient-to-br from-teal-50 to-emerald-50/60 p-3 ring-1 ring-teal-100 sm:p-4">
@@ -7427,7 +7489,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
           heading: "নতুন বর্ডার হলে “স্মার্ট হোমে যোগ দিন”",
           steps: [
             "প্রথম পেজ থেকে “বর্ডার পোর্টাল”-এ ঢুকুন — পোর্টালের ভিতরে, login-এর নিচেই “স্মার্ট হোমে যোগ দিন” বাটন আছে, ওখানে চাপুন।",
-            "নিজের সব তথ্য পূরণ করুন — নাম, WhatsApp নম্বর, Facebook link, NID, ফ্ল্যাট, রুম, ভাড়া, যোগদানের তারিখ, জরুরি যোগাযোগ, জামানত আর মন্তব্য; চাইলে ছবিও দিতে পারবেন। কোনো তথ্য না থাকলে ওই ঘরে একটা চিহ্ন (- বা +) দিলেই চলবে, তবে WhatsApp নম্বরটা ঠিকমতো বসাবেন — ওই নম্বরেই login-এর তথ্য যাবে।",
+            "নিজের সব তথ্য পূরণ করুন — নাম, WhatsApp নম্বর, Facebook link, NID, ফ্ল্যাট, রুম, ভাড়া, যোগদানের তারিখ, জরুরি যোগাযোগ (অভিভাবকের নাম ও মোবাইল নম্বর), জামানত আর মন্তব্য। সব ঘরে আসল তথ্য দিতে হবে — কোনো ঘর skip করা যাবে না, - বা + দিলে চলবে না। শুধু ছবি ঐচ্ছিক, চাইলে দিতে পারবেন, না দিলেও চলবে। WhatsApp নম্বরটা ঠিকমতো বসাবেন — ওই নম্বরেই login-এর তথ্য যাবে।",
             "“স্মার্ট হোমে যোগ দিন” চাপলেই request অফিসের কাছে পৌঁছে যাবে।",
             "অফিস যাচাই করে approve করলে আপনার WhatsApp নম্বরে বর্ডার পোর্টালের User ID আর login PIN পাঠানো হবে — ওই User ID ও PIN দিয়েই পোর্টালে ঢুকবেন।",
             "একই NID বা WhatsApp নম্বরে দুইবার registration করা যাবে না। তথ্য ভুল দিয়ে থাকলে অফিসে যোগাযোগ করুন।",
@@ -7793,7 +7855,7 @@ function AdminGuideline() {
         {
           heading: "Registration request approve করা",
           steps: [
-            "নতুন বর্ডার বর্ডার পোর্টালের ভিতর থেকে “স্মার্ট হোমে যোগ দিন” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, ছবিসহ) পাঠালে request “চিঠি বক্স” tab-এ আলাদা সবুজ কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে।",
+            "নতুন বর্ডার বর্ডার পোর্টালের ভিতর থেকে “স্মার্ট হোমে যোগ দিন” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, যোগদানের তারিখ, জরুরি যোগাযোগ, জামানত, মন্তব্য) পাঠালে request “চিঠি বক্স” tab-এ আলাদা সবুজ কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে। Registration-এ কোনো ঘর skip করা যায় না — শুধু ছবি ঐচ্ছিক, বাকি সব ঘরে আসল তথ্য দিয়েই পাঠাতে হয়। (Admin panel-এর “বর্ডার যোগ করুন” form-এ skip-এর চিহ্ন দেওয়ার নিয়ম আগের মতোই আছে।)",
             "তথ্য যাচাই করে “Approve করুন” চাপুন — তিনি বর্ডার তালিকায় যোগ হবেন, তাঁর User ID তৈরি হবে আর চলতি খোলা মাসের হিসাবে তাঁর entry বসে যাবে।",
             "Approve-এর পরপরই “WhatsApp-এ User ID পাঠান” ধাপ আসবে — বর্ডার পোর্টালের common PIN বসিয়ে বাটন চাপলেই তাঁর WhatsApp chat খুলবে তৈরি messageসহ (স্বাগতম, User ID, login PIN, পোর্টালের link)। Phone-এ WhatsApp app খুলবে, message-টা পাঠিয়ে দিলেই হবে। PIN শুধু ওই message-এই যায় — website-এ কোথাও সংরক্ষণ বা log হয় না।",
             "তখন পাঠাতে না পারলে পরে চিঠি বক্স tab-এর অনুমোদিত কার্ড থেকেও “WhatsApp-এ User ID পাঠান” বাটনে আবার পাঠানো যাবে। WhatsApp নম্বর না থাকলে message copy করে অন্য উপায়ে পাঠান।",

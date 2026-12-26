@@ -770,11 +770,15 @@ $$;
 
 
 -- বর্ডার registration request (মালিকের নির্দেশ 2026-12-26): নতুন
--- বর্ডার login ছাড়াই public page থেকে admin-এর "বর্ডার যোগ করুন"
--- form-এর সব ঘর পূরণ করে request পাঠান; request online হিসাবের
+-- বর্ডার বর্ডার পোর্টালের ভিতর থেকে "স্মার্ট হোমে যোগ দিন" form-এর
+-- সব ঘর পূরণ করে request পাঠান; request online হিসাবের
 -- registrationRequests তালিকায় জমা হয় (চিঠি বক্সে approve-এর
--- জন্য আসে)। সব ঘর mandatory (skip-এর চিহ্ন -/+ চলবে, একদম
--- খালি চলবে না), ছবি শুধু ছোট JPEG data URL। একই NID বা
+-- জন্য আসে)। Registration-এ কোনো ঘর skip করা যায় না — শুধু ছবি
+-- ঐচ্ছিক (ছোট JPEG data URL), বাকি সব ঘরে আসল তথ্য লাগবে
+-- (-/+ চিহ্নমাত্র চলবে না; আসল WhatsApp নম্বর, NID, Facebook,
+-- ফ্ল্যাট/রুম, ভাড়া, অভিভাবকের নাম ও মোবাইল যাচাই হয়)। Admin
+-- panel-এর "বর্ডার যোগ করুন" form-এ skip নিয়ম আগের মতোই, সেটা
+-- এই RPC-র আওতায় নয়। একই NID বা
 -- WhatsApp নম্বরে বর্তমান বর্ডার থাকলে, কিংবা অপেক্ষমাণ/
 -- অনুমোদিত request থাকলে duplicate আটকে যাবে (বাতিল request
 -- আটকাবে না — ঠিক করে আবার পাঠানো যাবে)। অপব্যবহার ঠেকাতে
@@ -788,26 +792,63 @@ declare
   state jsonb;
   request jsonb;
   audit_entry jsonb;
-  v_name text := coalesce(p_data ->> 'name', '');
-  v_mobile text := coalesce(p_data ->> 'mobile', '');
-  v_nid text := coalesce(p_data ->> 'nid', '');
+  v_name text := btrim(coalesce(p_data ->> 'name', ''));
+  v_mobile text := btrim(coalesce(p_data ->> 'mobile', ''));
+  v_facebook text := btrim(coalesce(p_data ->> 'facebook', ''));
+  v_nid text := btrim(coalesce(p_data ->> 'nid', ''));
   v_photo text := coalesce(p_data ->> 'photo', '');
-  v_mobile_digits text := regexp_replace(v_mobile, '\D', '', 'g');
-  v_nid_digits text := regexp_replace(v_nid, '\D', '', 'g');
+  v_emergency text := btrim(coalesce(p_data ->> 'emergency', ''));
+  v_join_date text := btrim(coalesce(p_data ->> 'joinDate', ''));
+  v_flat text := btrim(coalesce(p_data ->> 'flatNumber', ''));
+  v_room text := upper(btrim(coalesce(p_data ->> 'roomName', '')));
+  v_remarks text := btrim(coalesce(p_data ->> 'remarks', ''));
+  -- বাংলা সংখ্যাও চলবে, যাচাইয়ের আগে ইংরেজি সংখ্যায় বদলে নেওয়া হয়
+  v_mobile_digits text := regexp_replace(
+    translate(v_mobile, '০১২৩৪৫৬৭৮৯', '0123456789'), '\D', '', 'g');
+  v_nid_digits text := regexp_replace(
+    translate(v_nid, '০১২৩৪৫৬৭৮৯', '0123456789'), '\D', '', 'g');
+  v_emergency_digits text := regexp_replace(
+    translate(v_emergency, '০১২৩৪৫৬৭৮৯', '0123456789'), '\D', '', 'g');
+  v_flat_en text := translate(v_flat, '০১২৩৪৫৬৭৮৯', '0123456789');
   v_now text := to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
   k text;
 begin
   if p_data is null or jsonb_typeof(p_data) <> 'object' then
     return 'invalid';
   end if;
-  -- সব ঘর mandatory: একদম খালি (শূন্য দৈর্ঘ্য) হলে চলবে না,
-  -- skip-এর একটা চিহ্ন (-, +, অক্ষর, space) থাকলেই চলবে।
+  -- সব ঘর mandatory, skip নেই (মালিকের নির্দেশ 2026-12-26):
+  -- শুধু ছবি ঐচ্ছিক, বাকি সব ঘরে আসল তথ্য লাগবে — -/+ চিহ্নমাত্র
+  -- বা ফাঁকা জায়গা দিলে চলবে না। form-এর যাচাইয়ের পাশাপাশি
+  -- এখানেও একই যাচাই, যাতে বাইরে থেকে skip তথ্য ঢুকতে না পারে।
   foreach k in array array['name','mobile','facebook','nid','emergency',
       'joinDate','flatNumber','roomName','remarks'] loop
-    if coalesce(p_data ->> k, '') = '' or length(p_data ->> k) > 500 then
+    if btrim(coalesce(p_data ->> k, '')) = ''
+       or length(p_data ->> k) > 500 then
       return 'invalid';
     end if;
   end loop;
+  if length(v_name) < 3
+     or length(regexp_replace(v_name, '[^A-Za-zঅ-৿]', '', 'g')) < 2
+     or v_mobile_digits !~ '^(880|00880)?01[3-9][0-9]{8}$'
+     or not (
+       v_facebook ~* '^https?://(www\.|m\.)?(facebook|fb)\.com/(profile\.php\?id=[0-9]+|[A-Za-z0-9._]{3,}.*)$'
+       or v_facebook ~* '^(www\.|m\.)?(facebook|fb)\.com/(profile\.php\?id=[0-9]+|[A-Za-z0-9._]{3,}.*)$'
+       or v_facebook ~ '^[A-Za-z0-9][A-Za-z0-9.]{4,}$')
+     or length(v_nid_digits) not in (10, 13, 17)
+     or v_flat_en !~ '^[1-9][0-9]*([/-][A-Za-z0-9]+)?$'
+     or v_room !~ '^[A-Z0-9]{1,3}$'
+     or length(regexp_replace(v_emergency, '[^A-Za-zঅ-৿]', '', 'g')) < 2
+     or v_emergency_digits !~ '(880|00880)?01[3-9][0-9]{8}'
+     or length(v_remarks) < 3
+     or length(regexp_replace(v_remarks, '[^A-Za-zঅ-৿]', '', 'g')) < 2 then
+    return 'invalid';
+  end if;
+  -- যোগদানের তারিখ আসল তারিখ হতে হবে (2026-02-30 চলবে না)
+  begin
+    perform v_join_date::date;
+  exception when others then
+    return 'invalid';
+  end;
   if coalesce(p_data ->> 'rent', '') !~ '^[0-9]+(\.[0-9]+)?$'
      or coalesce(p_data ->> 'deposit', '') !~ '^[0-9]+(\.[0-9]+)?$'
      or coalesce(p_data ->> 'wifi', 'false') not in ('true', 'false')
@@ -815,8 +856,8 @@ begin
     return 'invalid';
   end if;
   if length(v_name) > 200
-     or coalesce(p_data ->> 'joinDate', '') !~ '^\d{4}-\d{2}-\d{2}$'
-     or coalesce((p_data ->> 'rent')::numeric, -1) < 0
+     or v_join_date !~ '^\d{4}-\d{2}-\d{2}$'
+     or coalesce((p_data ->> 'rent')::numeric, 0) <= 0
      or coalesce((p_data ->> 'rent')::numeric, 0) > 10000000
      or coalesce((p_data ->> 'deposit')::numeric, -1) < 0
      or coalesce((p_data ->> 'deposit')::numeric, 0) > 100000000
@@ -838,8 +879,8 @@ begin
     return 'invalid';
   end if;
 
-  -- একই NID/WhatsApp duplicate: অর্থবহ সংখ্যা থাকলেই মেলানো হয়
-  -- (skip-এর চিহ্নমাত্র থাকলে duplicate ধরা হয় না)।
+  -- একই NID/WhatsApp duplicate আটকানো হয় (ওপরে আসল নম্বর
+  -- যাচাই হয়ে গেছে, তাই সবসময় অর্থবহ সংখ্যা থাকবে)।
   if exists (
     select 1 from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
     where (length(v_nid_digits) >= 6
@@ -864,18 +905,18 @@ begin
     'id', gen_random_uuid()::text,
     'name', v_name,
     'mobile', v_mobile,
-    'facebook', coalesce(p_data ->> 'facebook', ''),
+    'facebook', v_facebook,
     'nid', v_nid,
     'photo', v_photo,
-    'emergency', coalesce(p_data ->> 'emergency', ''),
-    'joinDate', coalesce(p_data ->> 'joinDate', ''),
-    'flatNumber', coalesce(p_data ->> 'flatNumber', ''),
-    'roomName', coalesce(p_data ->> 'roomName', ''),
+    'emergency', v_emergency,
+    'joinDate', v_join_date,
+    'flatNumber', v_flat,
+    'roomName', v_room,
     'rent', coalesce((p_data ->> 'rent')::numeric, 0),
     'wifi', coalesce((p_data ->> 'wifi')::boolean, false),
     'dining', coalesce((p_data ->> 'dining')::boolean, false),
     'deposit', coalesce((p_data ->> 'deposit')::numeric, 0),
-    'remarks', coalesce(p_data ->> 'remarks', ''),
+    'remarks', v_remarks,
     'status', 'pending',
     'createdAt', v_now,
     'updatedAt', v_now,
@@ -888,8 +929,8 @@ begin
     'at', v_now,
     'actor', v_name,
     'summary', 'নতুন registration request: ' || v_name
-      || ' (ফ্ল্যাট ' || coalesce(p_data ->> 'flatNumber', '')
-      || ' · রুম ' || coalesce(p_data ->> 'roomName', '') || ')',
+      || ' (ফ্ল্যাট ' || v_flat
+      || ' · রুম ' || v_room || ')',
     'oldValue', '',
     'newValue', ''
   );
