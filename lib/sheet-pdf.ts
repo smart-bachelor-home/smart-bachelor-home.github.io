@@ -47,6 +47,9 @@ export interface SheetData {
   /** শেষের মোট সারি (গাঢ় রঙে, শেষ পেজে)। */
   totalRow?: SheetCell[];
   emptyText?: string;
+  /** অনেক column-এর শিটে (যেমন মিল লিস্টে তারিখ ১–৩১) পাশের
+   *  ফাঁকা জায়গা কমিয়ে সব column এক পেজের চওড়ায় ধরা হয়। */
+  compact?: boolean;
 }
 
 /* A4 মাপ (point) আর canvas-এর ঘনত্ব (~200dpi, print-এ পরিষ্কার)। */
@@ -269,13 +272,16 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
 
   // Column বেশি হলে A4 landscape, কম হলে portrait।
   const landscape = data.columns.length >= 6;
+  // মিল লিস্টের মতো অনেক column-এর শিটে পাশের ফাঁক কমানো হয়।
+  const pad = data.compact ? 16 : PAD;
+  const cellPadX = data.compact ? 2 : CELL_PAD_X;
   const pageW = landscape ? A4_LONG : A4_SHORT;
   const pageH = landscape ? A4_SHORT : A4_LONG;
-  const innerW = pageW - PAD * 2;
+  const innerW = pageW - pad * 2;
   const totalUnits = data.columns.reduce((s, c) => s + c.width, 0) || 1;
   const colW = data.columns.map((c) => (c.width / totalUnits) * innerW);
   const colX: number[] = [];
-  colW.reduce((x, w, i) => { colX[i] = x; return x + w; }, PAD);
+  colW.reduce((x, w, i) => { colX[i] = x; return x + w; }, pad);
 
   const measure = document.createElement("canvas").getContext("2d");
   if (!measure) throw new Error("canvas-unavailable");
@@ -295,9 +301,9 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
         total || cell.tone === "strong" || cell.tone === "due" || cell.tone === "ok" ? 700 : 600,
         FONT_SIZE,
       );
-      const lines = wrapText(measure, cell.text, colW[i] - CELL_PAD_X * 2);
+      const lines = wrapText(measure, cell.text, colW[i] - cellPadX * 2);
       measure.font = font(500, SUB_SIZE);
-      const subLines = cell.sub ? wrapText(measure, cell.sub, colW[i] - CELL_PAD_X * 2) : [];
+      const subLines = cell.sub ? wrapText(measure, cell.sub, colW[i] - cellPadX * 2) : [];
       height = Math.max(height, lines.length * LINE_H + subLines.length * SUB_LINE_H);
       return { lines, subLines, cell };
     });
@@ -335,7 +341,7 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
     ctx.fillRect(0, 0, pageW, HEADER_H);
 
     const tile = 34;
-    const tileX = PAD;
+    const tileX = pad;
     const tileY = (HEADER_H - tile) / 2;
     const tileGrad = ctx.createLinearGradient(tileX, tileY, tileX + tile, tileY + tile);
     tileGrad.addColorStop(0, "#fbbf24");
@@ -377,9 +383,9 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
     data.columns.forEach((col, i) => {
       const align = col.align || "left";
       ctx.textAlign = align;
-      const x = align === "right" ? colX[i] + colW[i] - CELL_PAD_X
+      const x = align === "right" ? colX[i] + colW[i] - cellPadX
         : align === "center" ? colX[i] + colW[i] / 2
-        : colX[i] + CELL_PAD_X;
+        : colX[i] + cellPadX;
       ctx.fillStyle = "#ffffff";
       ctx.font = font(700, 12.5);
       if (col.subHeader) {
@@ -413,12 +419,12 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
         ctx.textAlign = "left";
         ctx.fillStyle = "#ffffff";
         ctx.font = font(700, 14);
-        ctx.fillText(laid.cells[0].lines[0] || "", PAD, y + laid.height / 2 + 5);
+        ctx.fillText(laid.cells[0].lines[0] || "", pad, y + laid.height / 2 + 5);
         if (laid.cells[0].subLines[0]) {
           ctx.textAlign = "right";
           ctx.fillStyle = "rgba(226,232,240,0.9)";
           ctx.font = font(600, 11.5);
-          ctx.fillText(laid.cells[0].subLines[0], pageW - PAD, y + laid.height / 2 + 4);
+          ctx.fillText(laid.cells[0].subLines[0], pageW - pad, y + laid.height / 2 + 4);
         }
         y += laid.height;
         return;
@@ -436,9 +442,9 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
         const col = data.columns[i];
         const align = col.align || "left";
         ctx.textAlign = align;
-        const x = align === "right" ? colX[i] + colW[i] - CELL_PAD_X
+        const x = align === "right" ? colX[i] + colW[i] - cellPadX
           : align === "center" ? colX[i] + colW[i] / 2
-          : colX[i] + CELL_PAD_X;
+          : colX[i] + cellPadX;
         const tone = laidCell.cell.tone || "normal";
         ctx.fillStyle = TONE_COLOR[laid.total && tone === "normal" ? "strong" : tone];
         ctx.font = font(
@@ -466,8 +472,8 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
       ctx.strokeStyle = "#e2e8f0";
       ctx.lineWidth = 0.8;
       ctx.beginPath();
-      ctx.moveTo(PAD, y + laid.height - 0.4);
-      ctx.lineTo(pageW - PAD, y + laid.height - 0.4);
+      ctx.moveTo(pad, y + laid.height - 0.4);
+      ctx.lineTo(pageW - pad, y + laid.height - 0.4);
       for (let i = 1; i < colX.length; i++) {
         ctx.moveTo(colX[i], y + 3);
         ctx.lineTo(colX[i], y + laid.height - 3);
@@ -492,9 +498,9 @@ export async function sheetPdfBlob(data: SheetData): Promise<Blob> {
     ctx.font = font(500, 10.5);
     ctx.fillStyle = "#94a3b8";
     ctx.textAlign = "left";
-    ctx.fillText("স্মার্ট ব্যাচেলর হোম", PAD, pageH - 9);
+    ctx.fillText("স্মার্ট ব্যাচেলর হোম", pad, pageH - 9);
     ctx.textAlign = "right";
-    ctx.fillText(`পেজ ${bnNum(pageIndex + 1)}/${bnNum(pageCount)}`, pageW - PAD, pageH - 9);
+    ctx.fillText(`পেজ ${bnNum(pageIndex + 1)}/${bnNum(pageCount)}`, pageW - pad, pageH - 9);
 
     return canvas;
   };
