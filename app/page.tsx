@@ -599,22 +599,39 @@ function Avatar({ name, photo, size = "md" }: {
   );
 }
 
-/** KPI / stat card with a colourful icon tile. */
-function StatCard({ icon: Icon, label, value, sub, tile, glow }: any) {
-  return (
-    <div className="card-lift relative overflow-hidden rounded-2xl border border-white/70 bg-white/95 p-3 shadow-[0_12px_36px_-18px_rgba(8,47,73,0.32)] ring-1 ring-slate-900/[0.04] sm:rounded-3xl sm:p-5">
+/** KPI / stat card with a colourful icon tile.
+ *  টাকার অঙ্ক কখনো কাটা (truncate) যাবে না — পুরো অঙ্ক দেখা
+ *  মালিকের নির্দেশ (2026-12-26, Android screenshot)। onClick
+ *  থাকলে কার্ডটা বাটন: চাপ দিলে সংশ্লিষ্ট লিস্ট/পেজ খুলবে,
+ *  ডানদিকে ছোট তীর চিহ্নে তা বোঝা যাবে। */
+function StatCard({ icon: Icon, label, value, sub, tile, glow, onClick, className = "" }: any) {
+  const inner = (
+    <>
       <span aria-hidden className={`pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full ${glow} blur-2xl`} />
       <div className="relative flex items-start gap-2.5 sm:gap-3.5">
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${tile} text-white shadow-lg sm:h-12 sm:w-12 sm:rounded-2xl [&_svg]:h-[18px] [&_svg]:w-[18px] sm:[&_svg]:h-[23px] sm:[&_svg]:w-[23px]`}>
           <Icon size={23} />
         </span>
-        <span className="min-w-0">
-          <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-slate-500 sm:text-[13px]">{label}</span>
-          <span className="block truncate text-[19px] font-bold leading-tight text-slate-900 sm:text-[26px]">{value}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[11px] font-bold uppercase leading-tight tracking-wide text-slate-500 sm:text-[13px]">{label}</span>
+          <span className="block whitespace-nowrap text-[18px] font-bold leading-tight tracking-tight text-slate-900 min-[400px]:text-[20px] sm:text-[26px]">{value}</span>
           {sub && <span className="block text-[11px] font-medium leading-tight text-slate-500 sm:text-[13px]">{sub}</span>}
         </span>
+        {onClick && (
+          <ChevronRight size={18} aria-hidden
+            className="mt-1 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-teal-700" />
+        )}
       </div>
-    </div>
+    </>
+  );
+  const cls = `card-lift relative overflow-hidden rounded-2xl border border-white/70 bg-white/95 p-3 shadow-[0_12px_36px_-18px_rgba(8,47,73,0.32)] ring-1 ring-slate-900/[0.04] sm:rounded-3xl sm:p-5 ${className}`;
+  return onClick ? (
+    <button type="button" onClick={onClick} aria-label={`${label} — লিস্ট দেখুন`}
+      className={`group w-full cursor-pointer text-left transition hover:ring-teal-600/30 active:scale-[0.98] ${cls}`}>
+      {inner}
+    </button>
+  ) : (
+    <div className={cls}>{inner}</div>
   );
 }
 
@@ -3448,6 +3465,9 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     state.entries.some((e: BillingEntry) => e.monthId === month.id);
   const [search, setSearch] = useState("");
   const [dueOnly, setDueOnly] = useState(false);
+  // KPI কার্ডে চাপ দিলে সংশ্লিষ্ট লিস্ট (মালিকের নির্দেশ 2026-12-26):
+  // বকেয়া লিস্ট / আদায় লিস্ট / খালি সিটের তথ্য modal-এ খুলবে।
+  const [kpiList, setKpiList] = useState<null | "due" | "paid" | "vacant">(null);
   const hasData = state.boarders.length > 0 || state.payments.length > 0;
   const backupStale = hasData && (!lastBackupAt ||
     Date.now() - new Date(lastBackupAt).getTime() > 7 * 24 * 3600 * 1000);
@@ -3519,6 +3539,54 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
   const kpiActiveCount = selHasEntries ? activeCount : 0;
   const kpiFlatCount = selHasEntries ? flatCount : 0;
   const kpiVacantSeats = selHasEntries ? vacantSeats : 0;
+
+  // KPI কার্ডের লিস্টগুলো (মালিকের নির্দেশ 2026-12-26) — বেছে
+  // নেওয়া মাসের হিসাব ধরেই। বকেয়া লিস্ট বড় থেকে ছোট সাজানো।
+  const boarderById = new Map<string, Boarder>(
+    state.boarders.map((b: Boarder) => [b.id, b]));
+  const dueList: { entry: BillingEntry; boarder: Boarder; due: number }[] = month && selHasEntries
+    ? state.entries
+        .filter((e: BillingEntry) => e.monthId === month.id && dueOf(e) > 0)
+        .map((e: BillingEntry) => ({ entry: e, boarder: boarderById.get(e.boarderId), due: dueOf(e) }))
+        .filter((x: { entry: BillingEntry; boarder: Boarder | undefined; due: number }): x is { entry: BillingEntry; boarder: Boarder; due: number } => !!x.boarder)
+        .sort((a: { due: number }, b: { due: number }) => b.due - a.due)
+    : [];
+  const paidList: { payment: Payment; boarder: Boarder | undefined }[] = month && selHasEntries
+    ? state.payments
+        .filter((pay: Payment) => pay.monthId === month.id)
+        .map((pay: Payment) => ({ payment: pay, boarder: boarderById.get(pay.boarderId) }))
+        .sort((a: { payment: Payment }, b: { payment: Payment }) => b.payment.date.localeCompare(a.payment.date) ||
+          b.payment.amount - a.payment.amount)
+    : [];
+  // খালি সিট: মোট সিট শুধু সংখ্যায় বসানো থাকে, রুম অনুযায়ী সিটের
+  // তথ্য input নেই — তাই কোন রুম খালি তা জানা যায় না। যা জানা
+  // যায় তা-ই দেখানো হবে: মোট/খালি সংখ্যা আর ফ্ল্যাট অনুযায়ী
+  // এখন কারা কোন রুমে আছেন (invented তথ্য নয়)।
+  const flatOccupancy = (() => {
+    const byFlat = new Map<string, Map<string, number>>();
+    for (const b of state.boarders) {
+      if (b.status !== "active") continue;
+      if (!byFlat.has(b.flatNumber)) byFlat.set(b.flatNumber, new Map());
+      const rooms = byFlat.get(b.flatNumber)!;
+      rooms.set(b.roomName, (rooms.get(b.roomName) || 0) + 1);
+    }
+    return [...byFlat.entries()]
+      .sort((a, b) => floorOf(b[0]) - floorOf(a[0]) ||
+        b[0].localeCompare(a[0], undefined, { numeric: true }))
+      .map(([flat, rooms]) => ({
+        flat,
+        rooms: [...rooms.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+        count: [...rooms.values()].reduce((sum, n) => sum + n, 0),
+      }));
+  })();
+  /** মোট বর্ডার কার্ড: বর্ডার লিস্টেই (প্রথম পেজ) নিয়ে যাবে —
+   *  খোঁজা/বকেয়া ছাঁকনি মুছে তালিকার কাছে scroll করে দেবে। */
+  const openBoarderList = () => {
+    setSearch("");
+    setDueOnly(false);
+    document.getElementById("boarder-list-section")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   /** সব বর্ডারের তালিকার শিট PDF — মালিকের সাজ (2026-12-25):
    *  ক্রমিক, নাম (নিচে username), ফ্ল্যাট/রুম, আদায় (বেছে নেওয়া
@@ -3798,22 +3866,31 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         </div>
       </div>
 
-      <div className="stagger grid grid-cols-3 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-5">
+      {/* Android-এ ২ column: কার্ড বড়, টাকার পুরো অঙ্ক দেখা যাবে
+          (আগে ৩ column-এ "৳১,২…" কেটে যেত — মালিকের screenshot
+          2026-12-26)। শেষ কার্ডটা পুরো চওড়া। প্রতিটা কার্ডে
+          চাপ দিলে সংশ্লিষ্ট লিস্ট/পেজ খুলবে। */}
+      <div className="stagger grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">
         <StatCard icon={Users} label="মোট বর্ডার" value={`${bnNum(kpiActiveCount)} জন`}
           sub={selHasEntries ? `${bnNum(kpiFlatCount)}টি ফ্ল্যাটে আছেন` : `${selMonthLabel}-এ হিসাব নেই`}
+          onClick={openBoarderList}
           tile="from-teal-500 to-emerald-600 shadow-emerald-600/35" glow="bg-emerald-300/30" />
         <StatCard icon={AlertTriangle} label="মোট বকেয়া" value={money(totalDue)}
           sub={dueCount > 0 ? `${bnNum(dueCount)} জনের বকেয়া আছে` : "কারো বকেয়া নেই"}
+          onClick={() => setKpiList("due")}
           tile="from-rose-500 to-red-600 shadow-red-500/35" glow="bg-rose-300/30" />
         <StatCard icon={HandCoins} label="মাসের আদায়" value={money(totalPaidMonth)}
           sub={selMonthLabel}
+          onClick={() => setKpiList("paid")}
           tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
         <StatCard icon={Building2} label="ফ্ল্যাট" value={`${bnNum(kpiFlatCount)}টি`}
           sub={!selHasEntries && state.boarders.length > 0
             ? `${selMonthLabel}-এ হিসাব নেই`
             : kpiFlatCount > 0 ? `${bnNum(kpiActiveCount)} জন বর্ডার আছেন` : "বর্ডার যোগ করলেই সাজিয়ে যাবে"}
+          onClick={() => goTab("flats")}
           tile="from-sky-500 to-blue-600 shadow-blue-500/35" glow="bg-sky-300/30" />
-        <StatCard icon={BedDouble} label="খালি সিট"
+        <StatCard icon={BedDouble} label="খালি সিট" className="col-span-2 lg:col-span-1"
+          onClick={() => setKpiList("vacant")}
           value={!selHasEntries && state.boarders.length > 0
             ? `${bnNum(kpiVacantSeats)}টি`
             : totalSeats > 0 ? `${bnNum(kpiVacantSeats)}টি` : "—"}
@@ -3924,7 +4001,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
       })()}
 
       {state.boarders.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-3xl border border-white/70 bg-white/95 p-3 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04] sm:gap-3 sm:p-3.5">
+        <div id="boarder-list-section" className="flex scroll-mt-24 flex-wrap items-center gap-2 rounded-3xl border border-white/70 bg-white/95 p-3 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04] sm:gap-3 sm:p-3.5">
           <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
             <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input className={`${inputCls} pl-11`} value={search} onChange={(e) => setSearch(e.target.value)}
@@ -4001,6 +4078,142 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         হিসাবের ঘরগুলো {selMonthLabel}-এর; বিদায়ী বর্ডারদের ঘরে তাঁদের সর্বশেষ মাসের হিসাব।
         বর্ডারে চাপ দিলে তাঁর সব মাসের সম্পূর্ণ হিসাব ও আদায়ের ইতিহাস খুলবে।
       </p>
+
+      {/* KPI কার্ডের লিস্ট (মালিকের নির্দেশ 2026-12-26) */}
+      {kpiList === "due" && (
+        <Modal title={`বকেয়া লিস্ট — ${selMonthLabel}`} onClose={() => setKpiList(null)}>
+          {dueList.length === 0 ? (
+            <p className="rounded-2xl bg-emerald-50 p-4 font-bold text-emerald-800">
+              {selHasEntries ? "এই মাসে কারো বকেয়া নেই।" : `${selMonthLabel}-এ কোনো হিসাব নেই।`}
+            </p>
+          ) : (
+            <>
+              <p className="mb-3 flex items-baseline justify-between gap-3 rounded-2xl bg-red-50 px-4 py-3">
+                <span className="font-bold text-red-800">মোট বকেয়া · {bnNum(dueList.length)} জন</span>
+                <b className="whitespace-nowrap text-xl text-red-700">{money(totalDue)}</b>
+              </p>
+              <div className="space-y-2">
+                {dueList.map(({ entry, boarder, due }, i) => (
+                  <button key={entry.id} type="button"
+                    onClick={() => { setKpiList(null); onOpenBoarder(boarder); }}
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-slate-100 bg-white p-3 text-left shadow-sm ring-1 ring-slate-900/[0.04] transition hover:ring-red-300 active:scale-[0.99]">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-red-600 text-sm font-bold text-white">
+                      {bnNum(i + 1)}
+                    </span>
+                    <Avatar name={boarder!.name} photo={boarder!.photo} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <b className="block text-slate-900">{boarder!.name}</b>
+                      <span className="block text-[13px] font-medium text-slate-500">
+                        ফ্ল্যাট {entry.flatSnapshot || boarder!.flatNumber} · রুম {entry.roomSnapshot || boarder!.roomName}
+                        {boarder!.status === "left" ? " · বিদায়ী" : ""}
+                      </span>
+                    </span>
+                    <b className="whitespace-nowrap text-red-700">{money(due)}</b>
+                    <ChevronRight size={17} className="shrink-0 text-slate-300" />
+                  </button>
+                ))}
+              </div>
+              <p className="mt-3 text-sm text-slate-500">কারো ওপর চাপ দিলে তাঁর বিস্তারিত হিসাব খুলবে।</p>
+            </>
+          )}
+        </Modal>
+      )}
+
+      {kpiList === "paid" && (
+        <Modal title={`আদায়ের লিস্ট — ${selMonthLabel}`} onClose={() => setKpiList(null)}>
+          {paidList.length === 0 ? (
+            <p className="rounded-2xl bg-amber-50 p-4 font-bold text-amber-800">
+              {selHasEntries ? "এই মাসে এখনো কোনো আদায় হয়নি।" : `${selMonthLabel}-এ কোনো হিসাব নেই।`}
+            </p>
+          ) : (
+            <>
+              <p className="mb-3 flex items-baseline justify-between gap-3 rounded-2xl bg-emerald-50 px-4 py-3">
+                <span className="font-bold text-emerald-800">মোট আদায় · {bnNum(paidList.length)}টি</span>
+                <b className="whitespace-nowrap text-xl text-emerald-700">{money(totalPaidMonth)}</b>
+              </p>
+              <div className="space-y-2">
+                {paidList.map(({ payment, boarder }) => (
+                  <button key={payment.id} type="button" disabled={!boarder}
+                    onClick={() => { if (boarder) { setKpiList(null); onOpenBoarder(boarder); } }}
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-slate-100 bg-white p-3 text-left shadow-sm ring-1 ring-slate-900/[0.04] transition hover:ring-emerald-300 active:scale-[0.99] disabled:cursor-default">
+                    <Avatar name={boarder?.name || "?"} photo={boarder?.photo} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <b className="block text-slate-900">{boarder?.name || "মুছে ফেলা বর্ডার"}</b>
+                      <span className="block text-[13px] font-medium text-slate-500">
+                        {fmtDate(payment.date)} · {methodLabel(payment.method)}
+                        {boarder ? ` · ফ্ল্যাট ${boarder.flatNumber} · রুম ${boarder.roomName}` : ""}
+                      </span>
+                    </span>
+                    <b className="whitespace-nowrap text-emerald-700">{money(payment.amount)}</b>
+                    {boarder && <ChevronRight size={17} className="shrink-0 text-slate-300" />}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-3 text-sm text-slate-500">কারো ওপর চাপ দিলে তাঁর বিস্তারিত হিসাব খুলবে।</p>
+            </>
+          )}
+        </Modal>
+      )}
+
+      {kpiList === "vacant" && (
+        <Modal title="খালি সিট" onClose={() => setKpiList(null)}>
+          {totalSeats <= 0 ? (
+            <>
+              <p className="rounded-2xl bg-violet-50 p-4 font-bold text-violet-900">
+                মোট সিট সংখ্যা এখনো বসানো হয়নি — তাই খালি সিট কয়টা, তা জানা যাচ্ছে না।
+              </p>
+              <button className={`${btnPrimary} mt-3 w-full`} onClick={() => goTab("settings")}>
+                সেটিংসে মোট সিট বসান
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="mb-3 flex items-baseline justify-between gap-3 rounded-2xl bg-violet-50 px-4 py-3">
+                <span className="font-bold text-violet-900">
+                  মোট {bnNum(totalSeats)}টি সিট · বর্ডার {bnNum(activeCount)} জন
+                </span>
+                <b className="whitespace-nowrap text-xl text-violet-700">খালি {bnNum(vacantSeats)}টি</b>
+              </p>
+              {seatsOver && (
+                <p className="mb-3 rounded-2xl bg-red-50 p-3.5 font-bold text-red-800">
+                  মোট সিটের চেয়ে বর্ডার বেশি — সেটিংসে মোট সিট সংখ্যা ঠিক করুন।
+                </p>
+              )}
+              <h4 className="mb-2 font-bold text-slate-900">ফ্ল্যাট অনুযায়ী এখন কারা আছেন</h4>
+              {flatOccupancy.length === 0 ? (
+                <p className="rounded-2xl bg-slate-50 p-4 font-medium text-slate-600">এখন কোনো সক্রিয় বর্ডার নেই।</p>
+              ) : (
+                <div className="space-y-2">
+                  {flatOccupancy.map(({ flat, rooms, count }) => (
+                    <div key={flat} className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm ring-1 ring-slate-900/[0.04]">
+                      <span className="rounded-lg bg-teal-700 px-2.5 py-1 font-bold text-white">ফ্ল্যাট {flat}</span>
+                      {floorOf(flat) > 0 && (
+                        <span className="text-[13px] font-semibold text-slate-500">{floorLabel(floorOf(flat))}</span>
+                      )}
+                      <span className="flex flex-wrap gap-1.5">
+                        {rooms.map(([room, n]) => (
+                          <span key={room} className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-bold text-amber-900 ring-1 ring-amber-200">
+                            রুম {room} · {bnNum(n)} জন
+                          </span>
+                        ))}
+                      </span>
+                      <b className="ml-auto whitespace-nowrap text-slate-700">মোট {bnNum(count)} জন</b>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="mt-3 text-sm leading-relaxed text-slate-500">
+                সিটের তথ্য শুধু মোট সংখ্যায় বসানো থাকে, রুম অনুযায়ী আলাদা করে বসানো নেই —
+                তাই কোন রুমে সিট খালি, তা এখান থেকে বলা যাচ্ছে না। ওপরের তালিকা দেখে
+                বোঝা যাবে কোন ফ্ল্যাটের কোন রুমে এখন কয়জন আছেন।
+              </p>
+              <button className={`${btnGhost} mt-3 w-full`} onClick={() => goTab("flats")}>
+                <Building2 size={17} /> ফ্ল্যাট/রুম পেজ দেখুন
+              </button>
+            </>
+          )}
+        </Modal>
+      )}
     </div>
   );
 }
@@ -7390,6 +7603,7 @@ function AdminGuideline() {
           steps: [
             "“বর্ডার তালিকা” হলো প্রধান page — মূল অংশে ক্রমিক নম্বরসহ সক্রিয় বর্ডাররা, কার্ডে ভাড়া, বকেয়া, ডাইনিং আর আদায় এক নজরে; নিচে আলাদা “বিদায়ী বর্ডার” section-এ চেক-আউট করা বর্ডাররা নিজস্ব ক্রমিকসহ। ওপরের “মাস” dropdown থেকে মাস বদলে বিগত মাসের আদায়/বকেয়াও দেখা যাবে।",
             "নাম, username, ফ্ল্যাট বা মোবাইল লিখে খুঁজতে পারবেন।",
+            "ওপরের কার্ডগুলোতে (মোট বর্ডার, মোট বকেয়া, মাসের আদায়, ফ্ল্যাট, খালি সিট) চাপ দেওয়া যাবে — টাকার পুরো অঙ্ক কার্ডেই দেখা যাবে। “মোট বকেয়া”-তে চাপ দিলে কার কার বকেয়া সেই লিস্ট আসবে (বড় বকেয়া আগে, নামে চাপ দিলে তাঁর বিস্তারিত হিসাব); “মাসের আদায়”-এ চাপ দিলে ওই মাসের সব আদায়ের লিস্ট (নাম, তারিখ, পরিমাণ, মাধ্যম); “মোট বর্ডার”-এ চাপ দিলে বর্ডার লিস্টে নিয়ে যাবে; “ফ্ল্যাট”-এ চাপ দিলে ফ্ল্যাট/রুম page খুলবে; “খালি সিট”-এ চাপ দিলে মোট/খালি সিটের সংখ্যা আর ফ্ল্যাট অনুযায়ী কোন রুমে কয়জন আছেন তা দেখা যাবে (মোট সিট বসানো না থাকলে সেটিংসে বসাতে বলবে)। লিস্টগুলো ওপরে বেছে নেওয়া মাসের হিসাব ধরেই আসবে।",
             "কোনো বর্ডারের ওপর চাপ দিলে তাঁর বিস্তারিত page খুলবে — তথ্য, মাসে মাসে হিসাব, আদায়ের ইতিহাস আর রশিদ।",
             "বর্ডারের WhatsApp আর Facebook icon পাশাপাশি সবসময় দেখা যাবে (তালিকার কার্ডে, ফ্ল্যাট/রুম page-এ আর বিস্তারিত page-এ) — নম্বর/link লেখা থাকবে না, শুধু icon-এ চাপ দিলেই সরাসরি তাঁর WhatsApp chat বা Facebook খুলবে। নম্বর/link না থাকলে বা চিহ্নমাত্র থাকলে icon ধূসর থাকবে আর পাশে “নেই” লেখা থাকবে, তখন তথ্য বদলান থেকে যোগ করুন।",
             "“ফ্ল্যাট/রুম অনুযায়ী” tab-এ তলা → ফ্ল্যাট → রুম সাজানো অবস্থায় কে কোথায় আছেন দেখা যাবে।",
