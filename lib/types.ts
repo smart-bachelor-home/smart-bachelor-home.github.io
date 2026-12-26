@@ -31,6 +31,10 @@ export interface Boarder {
   facebook: string;
   // NID নম্বর — পরে লোকটাকে ধরার জন্য রেখে দেওয়া (2026-12-25)।
   nid: string;
+  // বর্ডারের ছবি (মালিকের নির্দেশ 2026-12-26): ছোট করে বানানো
+  // JPEG data URL (সর্বোচ্চ ~২০০px), যাতে app_state ভারী না হয়।
+  // পুরনো তথ্যে না থাকলে "" — তখন নামের প্রথম অক্ষর দেখায়।
+  photo: string;
   emergency: string;
   joinDate: string;
   leaveDate: string;

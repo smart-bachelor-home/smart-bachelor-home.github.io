@@ -5,7 +5,7 @@ import {
   AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, BookOpen, Building2, CalendarDays,
   Check, CheckCircle2, ChevronRight, ClipboardList, Copy, Crown, Download,
   FileText, HandCoins, Home, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
-  Phone, Plus, Printer, Receipt, ScrollText, Search, Settings as SettingsIcon,
+  Phone, Plus, Printer, Camera, Receipt, ScrollText, Search, Settings as SettingsIcon,
   Share2, ShieldCheck, ShoppingBasket, Sparkles, Trash2, TrendingUp, UserRound, Users,
   UtensilsCrossed, Wallet, Wifi, Wrench, X,
 } from "lucide-react";
@@ -300,6 +300,11 @@ function migrateState(raw: unknown): AppState | null {
   const normBoarders = (list: any[]) => (list || []).map((b: any) => ({
     ...b, mobile: b.mobile || "", facebook: b.facebook || "",
     nid: b.nid || "", emergency: b.emergency || "", remarks: b.remarks || "",
+    // ছবি পরে যোগ হয়েছে (2026-12-26) — শুধু ছোট JPEG data URL
+    // গ্রহণ করা হয়, বড়/অন্য কিছু থাকলে বাদ (তথ্য ভারী হবে না)।
+    photo: typeof b.photo === "string" &&
+      b.photo.startsWith("data:image/jpeg;base64,") && b.photo.length <= 60000
+      ? b.photo : "",
   }));
   if (p.version === 2) return { ...relabel(p), settings, expenses, moneyRequests, mealEntries, boarders: normBoarders(p.boarders) } as AppState;
   if (p.version !== 1 || !Array.isArray(p.rooms) || !Array.isArray(p.seats)) return null;
@@ -309,7 +314,7 @@ function migrateState(raw: unknown): AppState | null {
     version: 2, settings,
     boarders: p.boarders.map((b: any) => ({
       id: b.id, code: b.code || "", name: b.name || "", mobile: b.mobile || "",
-      facebook: b.facebook || "", nid: b.nid || "",
+      facebook: b.facebook || "", nid: b.nid || "", photo: "",
       emergency: b.emergency || "", joinDate: b.joinDate || "", leaveDate: b.leaveDate || "",
       flatNumber: roomNum(b.roomId), roomName: normalizeRoomName(seatLabel(b.seatId)) || "A",
       rent: b.rent || 0, wifi: !!b.wifi, dining: !!b.dining, deposit: b.deposit || 0,
@@ -480,21 +485,68 @@ const tableWrapCls =
 const theadCls =
   "bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] text-left text-white";
 
-/** Colourful initial avatar for a boarder (colour picked from the name). */
+/** বর্ডারের ছবি ছোট করে বানানো (মালিকের নির্দেশ 2026-12-26):
+ *  মাঝখান থেকে বর্গাকার কেটে সর্বোচ্চ ২০০px JPEG — সাধারণত
+ *  ১০–২৫KB, যাতে app_state/backup/Supabase free সীমা ভারী না হয়।
+ *  তবু বড় হলে quality ও আকার ধাপে ধাপে কমানো হয়। */
+async function fileToBoarderPhoto(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error("bad-image"));
+      i.src = url;
+    });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    if (!side) throw new Error("bad-image");
+    const sx = (img.naturalWidth - side) / 2;
+    const sy = (img.naturalHeight - side) / 2;
+    for (const size of [200, 160, 128]) {
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("no-canvas");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+      for (const q of [0.82, 0.72, 0.6, 0.5]) {
+        const data = canvas.toDataURL("image/jpeg", q);
+        if (data.length <= 40000) return data;
+      }
+    }
+    throw new Error("too-big");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Colourful initial avatar for a boarder (colour picked from the name).
+ *  ছবি থাকলে গোল ছবি, না থাকলে নামের প্রথম অক্ষর আগের মতোই। */
 const AVATAR_GRADIENTS = [
   "from-teal-500 to-emerald-600", "from-sky-500 to-blue-600",
   "from-violet-500 to-purple-600", "from-amber-500 to-orange-600",
   "from-rose-500 to-pink-600", "from-cyan-500 to-teal-600",
   "from-indigo-500 to-violet-600", "from-emerald-500 to-green-600",
 ];
-function Avatar({ name, size = "md" }: { name: string; size?: "sm" | "md" | "lg" }) {
+function Avatar({ name, photo, size = "md" }: {
+  name: string; photo?: string; size?: "sm" | "md" | "lg";
+}) {
   const clean = (name || "?").trim();
   const initial = clean ? [...clean][0] : "?";
   let hash = 0;
   for (const ch of clean) hash = (hash * 31 + ch.codePointAt(0)!) % 997;
   const dim = size === "lg" ? "h-14 w-14 text-2xl" : size === "sm" ? "h-9 w-9 text-base" : "h-11 w-11 text-lg";
+  if (photo) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={photo} alt={clean ? `${clean}-এর ছবি` : "বর্ডারের ছবি"}
+        className={`${dim} shrink-0 rounded-full object-cover shadow-md shadow-slate-900/15 ring-2 ring-white`} />
+    );
+  }
   return (
-    <span aria-hidden className={`flex ${dim} shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length]} font-bold text-white shadow-md shadow-slate-900/15 ring-2 ring-white`}>
+    <span aria-hidden className={`flex ${dim} shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length]} font-bold text-white shadow-md shadow-slate-900/15 ring-2 ring-white`}>
       {initial}
     </span>
   );
@@ -3065,7 +3117,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         className={`card-lift w-full cursor-pointer rounded-3xl border border-white/70 bg-white/95 p-4 text-left shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] transition active:scale-[0.99] ${left ? "opacity-80" : ""}`}>
         <div className="flex items-start gap-3">
           <span className="relative shrink-0">
-            <Avatar name={b.name} />
+            <Avatar name={b.name} photo={b.photo} />
             <span className={`absolute -bottom-1.5 -right-1.5 flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[12px] font-bold text-white ring-2 ring-white ${left ? "bg-slate-500" : "bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b]"}`}>
               {bnNum(i + 1)}
             </span>
@@ -3146,7 +3198,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                 </td>
                 <td className="px-3.5 py-3">
                   <span className="flex items-center gap-3">
-                    <Avatar name={b.name} size="sm" />
+                    <Avatar name={b.name} photo={b.photo} size="sm" />
                     <span className="min-w-0">
                       <b className="text-slate-900">{b.name}</b>
                       <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
@@ -3541,7 +3593,7 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
           <span aria-hidden className="pointer-events-none absolute -right-12 -top-16 h-44 w-44 rounded-full bg-amber-400/25 blur-3xl" />
           <div className="relative flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3.5">
-            <Avatar name={b.name} size="lg" />
+            <Avatar name={b.name} photo={b.photo} size="lg" />
             <div>
             <p className="flex flex-wrap items-center gap-1.5">
               <span className="glass rounded-full px-2.5 py-0.5 text-[13px] font-bold">{b.code}</span>
@@ -3848,7 +3900,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
                         <ul className="divide-y divide-white/80">
                           {room.boarders.map((b: Boarder) => (
                             <li key={b.id} className="flex flex-wrap items-center gap-2.5 py-2.5">
-                              <Avatar name={b.name} size="sm" />
+                              <Avatar name={b.name} photo={b.photo} size="sm" />
                               <span className="min-w-[130px] flex-1">
                                 <b className="text-slate-900">{b.name}</b>
                                 <span className="flex items-center gap-2 text-sm font-medium text-slate-500">
@@ -3914,7 +3966,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-500 text-sm font-bold text-white">
                       {bnNum(i + 1)}
                     </span>
-                    <Avatar name={b.name} size="sm" />
+                    <Avatar name={b.name} photo={b.photo} size="sm" />
                     <span className="min-w-[150px] flex-1">
                       <b className="text-slate-900">{b.name}</b>
                       <span className="block text-sm font-medium text-slate-500">
@@ -4202,7 +4254,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
               <div key={e.id} className="rounded-3xl border border-white/70 bg-white/95 p-4 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] sm:p-5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    <Avatar name={b?.name || "?"} />
+                    <Avatar name={b?.name || "?"} photo={b?.photo} />
                     <div>
                       <b className="text-[17px] text-slate-900">{b?.name || "—"}</b>
                       <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b?.code}</span>
@@ -4280,7 +4332,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                     </td>
                     <td className="px-3 py-3">
                       <span className="flex items-center gap-2.5">
-                        <Avatar name={b?.name || "?"} size="sm" />
+                        <Avatar name={b?.name || "?"} photo={b?.photo} size="sm" />
                         <span>
                           <b className="text-slate-900">{b?.name || "—"}</b>
                           <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b?.code}</span>
@@ -4374,6 +4426,11 @@ function BoarderForm({ initial, state, onClose, onSave }: {
   const [mobile, setMobile] = useState(initial?.mobile || "");
   const [facebook, setFacebook] = useState(initial?.facebook || "");
   const [nid, setNid] = useState(initial?.nid || "");
+  // বর্ডারের ছবি (2026-12-26): ঐচ্ছিক, mandatory নয়। বেছে নিলেই
+  // ছোট করে (২০০px JPEG) রাখা হয়; বদলানো ও মোছা যায়।
+  const [photo, setPhoto] = useState(initial?.photo || "");
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState("");
   const [emergency, setEmergency] = useState(initial?.emergency || "");
   const [joinDate, setJoinDate] = useState(initial?.joinDate || todayISO());
   const [flatNumber, setFlatNumber] = useState(initial?.flatNumber || "");
@@ -4427,7 +4484,7 @@ function BoarderForm({ initial, state, onClose, onSave }: {
         onSave({
           id: initial?.id || uid(), code: initial?.code || "",
           name: name.trim() || name,
-          mobile, facebook, nid, emergency, joinDate,
+          mobile, facebook, nid, photo, emergency, joinDate,
           leaveDate: initial?.leaveDate || "",
           flatNumber: flatNumber.trim() || flatNumber,
           roomName: normalizeRoomName(roomName) || roomName,
@@ -4451,6 +4508,41 @@ function BoarderForm({ initial, state, onClose, onSave }: {
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow"><UserRound size={16} /></span>
             ব্যক্তিগত তথ্য
           </h4>
+          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-white/80 p-3 ring-1 ring-teal-100">
+            <Avatar name={name || "?"} photo={photo} size="lg" />
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-slate-800">বর্ডারের ছবি <span className="text-sm font-semibold text-slate-500">(ঐচ্ছিক)</span></p>
+              <p className="text-sm text-slate-500">ছবি নিজে থেকে ছোট করে রাখা হবে, হিসাব ভারী হবে না। ছবি না থাকলে নামের প্রথম অক্ষর দেখাবে।</p>
+              {photoError && <p className="mt-1 text-sm font-bold text-red-700">{photoError}</p>}
+            </div>
+            <div className="flex gap-2">
+              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 px-4 py-2 font-bold text-white shadow-md transition hover:brightness-110 active:scale-[0.98]">
+                <Camera size={17} /> {photoBusy ? "ছবি তৈরি হচ্ছে…" : photo ? "ছবি বদলান" : "ছবি বেছে নিন"}
+                <input type="file" accept="image/*" className="sr-only" disabled={photoBusy}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    setPhotoBusy(true);
+                    setPhotoError("");
+                    try {
+                      setPhoto(await fileToBoarderPhoto(f));
+                    } catch {
+                      setPhotoError("এই ছবিটা নেওয়া গেল না — অন্য ছবি বেছে নিন।");
+                    } finally {
+                      setPhotoBusy(false);
+                    }
+                  }} />
+              </label>
+              {photo && (
+                <button type="button"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 font-bold text-red-700 shadow-sm transition hover:bg-red-50 active:scale-[0.98]"
+                  onClick={() => { setPhoto(""); setPhotoError(""); }}>
+                  <Trash2 size={16} /> ছবি মুছুন
+                </button>
+              )}
+            </div>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
           <Field label="নাম" required error={errors.name}>
             <input className={cls("name")} value={name}
@@ -4599,7 +4691,7 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
           <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
           <p className="relative flex items-center justify-between gap-3">
             <span className="flex items-center gap-2 font-bold text-teal-50">
-              <Avatar name={boarder?.name || "?"} size="sm" /> বর্তমান বকেয়া
+              <Avatar name={boarder?.name || "?"} photo={boarder?.photo} size="sm" /> বর্তমান বকেয়া
             </span>
             <span className={`text-2xl font-bold ${due > 0 ? "text-rose-300" : "text-emerald-300"}`}>
               {due < 0 ? `অগ্রিম ${money(due)}` : money(due)}
@@ -5280,7 +5372,7 @@ function MoneyRequestCard({ request: r, boarder, username, duplicate, onApprove,
         : "bg-gradient-to-b from-amber-400 to-orange-600"}`} />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-center gap-3">
-          <Avatar name={boarder?.name || "বর্ডার"} size="sm" />
+          <Avatar name={boarder?.name || "বর্ডার"} photo={boarder?.photo} size="sm" />
           <div>
             <b className="text-slate-900">{boarder?.name || "বর্ডার"}{" "}
               <span className="font-medium text-slate-500">
@@ -5359,7 +5451,7 @@ function TicketCard({ ticket, boarder, onUpdate }: any) {
         : "bg-gradient-to-b from-amber-400 to-orange-600"}`} />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-center gap-3">
-          <Avatar name={boarder?.name || "বর্ডার"} size="sm" />
+          <Avatar name={boarder?.name || "বর্ডার"} photo={boarder?.photo} size="sm" />
           <div>
             <b className="text-slate-900">{boarder?.name || "বর্ডার"} <span className="font-medium text-slate-500">({boarder?.code}) · {ticket.locationSnapshot || "—"}</span></b>
             <p className="text-sm font-medium text-slate-500">
@@ -6191,6 +6283,7 @@ function AdminGuideline() {
           heading: "বর্ডার যোগ করা",
           steps: [
             "“বর্ডার তালিকা” page থেকে “বর্ডার যোগ করুন” চাপুন।",
+            "বর্ডারের ছবি দিতে চাইলে ব্যক্তিগত তথ্যের ওপরে “ছবি বেছে নিন” চেপে phone/laptop থেকে ছবি বেছে নিন — ছবি নিজে থেকে ছোট করে রাখা হয় (হিসাব ভারী হয় না), তালিকার কার্ডে, বিস্তারিত page-এ আর বর্ডারের নিজের পোর্টালে গোল আকারে দেখা যাবে। ছবি ঐচ্ছিক — না দিলে নামের প্রথম অক্ষর দেখাবে। পরে “তথ্য বদলান” থেকে ছবি বদলানো বা মোছা যাবে।",
             "নাম, WhatsApp নম্বর, Facebook link, NID নম্বর, জরুরি যোগাযোগ, যোগদানের তারিখ বসান। NID নম্বরটা রেখে দেওয়া হয়, যাতে পরে দরকার হলে লোকটাকে ধরা যায় — তা বর্ডারের বিস্তারিত page-এ দেখা যাবে।",
             "সব ঘর পূরণ করা বাধ্যতামূলক (*) — কোনো ঘর খালি রেখে save করতে চাইলে save হবে না, খালি ঘর লাল দেখাবে। কোনো তথ্য না থাকলে ওই ঘরে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে। তথ্য বদলানোর সময়ও একই নিয়ম — পুরনো খালি ঘর থাকলে save-এর আগে পূরণ বা চিহ্ন দিতে হবে।",
             "ফ্ল্যাট নম্বর (যেমন 603) আর রুম (A/B/C) বসান — তলা ফ্ল্যাট নম্বর থেকেই বোঝা যাবে, তালিকা তলা → ফ্ল্যাট → রুম অনুযায়ী নিজে সাজিয়ে যাবে।",
@@ -6642,7 +6735,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
         <span aria-hidden className="animate-float pointer-events-none absolute -right-14 -top-20 h-56 w-56 rounded-full bg-amber-400/25 blur-3xl" />
         <div className="relative flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <Avatar name={me.name} size="lg" />
+            <Avatar name={me.name} photo={me.photo} size="lg" />
             <div>
               <p className="text-sm font-bold text-amber-300">আসসালামু আলাইকুম</p>
               <h1 className="text-2xl font-bold leading-tight sm:text-3xl">{me.name}</h1>

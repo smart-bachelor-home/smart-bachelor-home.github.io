@@ -87,7 +87,7 @@ export function addSampleData(s: AppState, month: BillingMonth, actor: string): 
       id: `${PREFIX}boarder-${n}`,
       code: `SAMPLE-${String(n).padStart(2, "0")}`,
       name: spec.name,
-      mobile: "", facebook: "", nid: "", emergency: "",
+      mobile: "", facebook: "", nid: "", photo: "", emergency: "",
       joinDate: isoDay(month, 1),
       leaveDate: spec.status === "left" ? isoDay(month, 2) : "",
       flatNumber: spec.flat, roomName: spec.room,
