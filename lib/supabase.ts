@@ -161,7 +161,7 @@ export async function portalSubmitTicket(
 /** Portal থেকে Send Money Request: বিকাশ/নগদে টাকা পাঠিয়ে
  *  transaction ID দিয়ে Admin-দের জানানো। PIN database-এ যাচাই হয়,
  *  request সরাসরি online হিসাবের moneyRequests তালিকায় জমা হয়
- *  (অভিযোগের মতোই) — Admin panel-এর অভিযোগ page-এ approve-এর
+ *  (অভিযোগের মতোই) — Admin panel-এর চিঠি বক্স page-এ approve-এর
  *  জন্য আসে। ফেরত: "ok" | "duplicate" (একই transaction ID আগেই
  *  আছে) | "invalid" | "auth"। */
 export async function portalSubmitMoneyRequest(
@@ -204,7 +204,7 @@ export async function portalSubmitMeal(
  *  Login লাগে না; database RPC যাচাই করে (সব ঘর, ছবির আকার,
  *  একই NID/WhatsApp দিয়ে duplicate) request online হিসাবের
  *  registrationRequests তালিকায় জমা করে — Admin panel-এর
- *  অভিযোগ box-এ approve-এর জন্য আসে।
+ *  চিঠি বক্সে approve-এর জন্য আসে।
  *  ফেরত: "ok" | "duplicate" | "invalid"। */
 export async function submitRegistrationRequest(
   req: Omit<RegistrationRequest,

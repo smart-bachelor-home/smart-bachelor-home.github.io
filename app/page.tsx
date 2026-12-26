@@ -7,7 +7,7 @@ import {
   FileText, HandCoins, Home, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
   Menu, Phone, Plus, Printer, Camera, Receipt, ScrollText, Search, Settings as SettingsIcon,
   Share2, ShieldCheck, ShoppingBasket, Sparkles, Trash2, TrendingUp, UserRound, Users,
-  UtensilsCrossed, Wallet, Wifi, Wrench, X,
+  Mailbox, UtensilsCrossed, Wallet, Wifi, X,
 } from "lucide-react";
 import type {
   Actor, AppState, AuditEntry, BillingEntry, BillingMonth, Boarder,
@@ -803,7 +803,7 @@ const calMonthKey = (iso: string): string => {
 const calMonthLabel = (key: string): string =>
   monthLabel(Number(key.slice(0, 4)), Number(key.slice(5, 7)));
 
-/** অভিযোগ/নোটিশ/Admin Log-এর মাসের তালিকা: বিগত ১২ ও সামনের
+/** চিঠি বক্স/নোটিশ/Admin Log-এর মাসের তালিকা: বিগত ১২ ও সামনের
  *  ২৪ মাস সবসময় + তথ্যে থাকা বাকি মাস; সবার আগে "সব মাস",
  *  তারপর চলতি ও সামনের মাস, শেষে বিগত মাস। */
 const calendarMonthOptions = (dates: string[]): MonthOption[] => {
@@ -1789,7 +1789,7 @@ export default function Page() {
   };
 
   // ---------- Registration request approve / বাতিল (2026-12-26) ----------
-  // নতুন বর্ডার নিজে registration করে request পাঠান, তা অভিযোগ
+  // নতুন বর্ডার নিজে registration করে request পাঠান, তা চিঠি বক্সে
   // box-এ আসে। Approve করলে বর্ডার তালিকায় যোগ হয় (username
   // তৈরি হয়) আর WhatsApp-এ User ID + common PIN পাঠানোর ধাপ
   // আসে — PIN Admin নিজে বসিয়ে পাঠান, কোথাও সংরক্ষণ/log হয় না।
@@ -1881,7 +1881,7 @@ export default function Page() {
     showToast("Registration request বাতিল করা হয়েছে — বর্ডার তালিকায় যোগ হয়নি।");
   };
 
-  /** Approved বর্ডারকে আবার User ID পাঠানোর ধাপ (অভিযোগ box-এর
+  /** Approved বর্ডারকে আবার User ID পাঠানোর ধাপ (চিঠি বক্সের
    *  অনুমোদিত কার্ড থেকে) — username বর্তমান তালিকা থেকে হিসাব হয়। */
   const resendWelcome = (req: RegistrationRequest) => {
     const b = boarderById(req.boarderId);
@@ -1917,7 +1917,7 @@ export default function Page() {
     )) return;
     commit((s) => { addSampleData(s, month, actorName); return s; },
       { summary: `নমুনা তথ্য যোগ করা হয়েছে (${monthLabel(month.year, month.month)}, মিল রেট ${money(SAMPLE_MEAL_RATE)} · ওয়াইফাই ${money(SAMPLE_WIFI)})` });
-    showToast("নমুনা তথ্য যোগ হয়েছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ ও অভিযোগ ঘুরে দেখুন।");
+    showToast("নমুনা তথ্য যোগ হয়েছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, নোটিশ ও চিঠি বক্স ঘুরে দেখুন।");
   };
 
   const removeSample = () => {
@@ -2101,7 +2101,7 @@ export default function Page() {
     { id: "meals", label: "মিল লিস্ট", icon: UtensilsCrossed },
     { id: "expenses", label: "খরচ", icon: ShoppingBasket },
     { id: "notices", label: "নোটিশ", icon: Bell },
-    { id: "tickets", label: "অভিযোগ", icon: Wrench },
+    { id: "tickets", label: "চিঠি বক্স", icon: Mailbox },
     { id: "audit", label: "Admin Log", icon: ScrollText },
     { id: "settings", label: "সেটিংস", icon: SettingsIcon },
     { id: "guide", label: "গাইডলাইন", icon: BookOpen },
@@ -3044,7 +3044,7 @@ export default function Page() {
             { id: "overview" as Tab, label: "বর্ডার", icon: Users },
             { id: "ledger" as Tab, label: "হিসাব", icon: ClipboardList },
             { id: "meals" as Tab, label: "মিল", icon: UtensilsCrossed },
-            { id: "tickets" as Tab, label: "অভিযোগ", icon: Wrench },
+            { id: "tickets" as Tab, label: "চিঠি বক্স", icon: Mailbox },
           ]).map((t) => {
             const badge = t.id === "tickets" ? tabBadge("tickets") : 0;
             const active = tab === t.id;
@@ -6241,8 +6241,8 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
   const usernames = boarderUsernames(state.boarders);
   const downloadTicketsPdf = async () => {
     try {
-      await downloadSheetPdf(`অভিযোগ-তালিকা-${monthFilter === "all" ? todayISO().slice(0, 7) : monthFilter}.pdf`, {
-        title: "অভিযোগ ও অনুরোধ",
+      await downloadSheetPdf(`চিঠি-বক্স-তালিকা-${monthFilter === "all" ? todayISO().slice(0, 7) : monthFilter}.pdf`, {
+        title: "চিঠি বক্স",
         subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · অভিযোগ ${bnNum(tickets.length)}টি · Send Money Request ${bnNum(moneyRequests.length)}টি · Registration ${bnNum(registrationRequests.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
           { header: "নাম", width: 2.4 },
@@ -6290,14 +6290,14 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
         })],
         emptyText: monthFilter === "all" ? "এখনো কোনো অভিযোগ, অনুরোধ, Send Money Request বা registration আসেনি।" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ, অনুরোধ বা registration আসেনি।`,
       });
-      showToast("অভিযোগের PDF ডাউনলোড হয়েছে।");
+      showToast("চিঠি বক্সের PDF ডাউনলোড হয়েছে।");
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
   return (
     <div className="animate-rise space-y-3.5 sm:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
-          sub="বর্ডারদের অভিযোগ, Send Money Request আর নতুন registration request এখানে আসবে। মাস বেছে বিগত মাসেরগুলোও দেখা যাবে।" />
+        <PageTitle icon={Mailbox} title="চিঠি বক্স" chip="from-rose-500 to-red-600"
+          sub="বর্ডারদের অভিযোগ, Send Money Request আর নতুন registration request — সব চিঠি এখানে আসবে। মাস বেছে বিগত মাসেরগুলোও দেখা যাবে।" />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={monthFilter} onChange={setMonthFilter}
             options={calendarMonthOptions([...state.tickets.map((t: Ticket) => t.createdAt), ...(state.moneyRequests || []).map((r: MoneyRequest) => r.createdAt), ...(state.registrationRequests || []).map((r: RegistrationRequest) => r.createdAt)])} />
@@ -6307,11 +6307,11 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
         </div>
       </div>
       {tickets.length === 0 && moneyRequests.length === 0 && registrationRequests.length === 0 ? (
-        <EmptyState icon={Wrench}
+        <EmptyState icon={Mailbox}
           title={monthFilter === "all" ? "এখনো কোনো অভিযোগ বা অনুরোধ আসেনি" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ আসেনি`}
           text={monthFilter === "all"
             ? "বর্ডার পোর্টাল থেকে কেউ পাঠালে, বা নতুন কেউ registration করলে এখানে দেখা যাবে।"
-            : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে সব অভিযোগ দেখুন।"} />
+            : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে চিঠি বক্সের সব চিঠি দেখুন।"} />
       ) : (
         <div className="stagger space-y-3">
           {registrationRequests.map((r: RegistrationRequest) => (
@@ -6339,7 +6339,7 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
 }
 
 
-/** Registration request কার্ড (অভিযোগ box-এ): নতুন বর্ডারের সব
+/** Registration request কার্ড (চিঠি বক্সে): নতুন বর্ডারের সব
  *  তথ্য ছবিসহ — approve করলে বর্ডার তালিকায় যোগ হবেন ও
  *  WhatsApp-এ User ID + PIN পাঠানোর ধাপ আসবে; বাতিল করলে
  *  যোগ হবেন না। একই NID/WhatsApp duplicate হলে সতর্কতা ও
@@ -6435,7 +6435,7 @@ function RegistrationRequestCard({ request: r, boarder, username, duplicate, onA
   );
 }
 
-/** Send Money Request কার্ড (অভিযোগ page-এ): বর্ডার বিকাশ/নগদে টাকা
+/** Send Money Request কার্ড (চিঠি বক্স page-এ): বর্ডার বিকাশ/নগদে টাকা
  *  পাঠিয়ে transaction ID দিয়েছেন — Admin/Moderator নিজের
  *  বিকাশ/নগদে ID মিলিয়ে approve করলে হিসাবে আদায় যোগ হবে ও
  *  রশিদ তৈরি হবে; বাতিল করলে হিসাব বদলাবে না। একই ID আগেই
@@ -7267,7 +7267,7 @@ function GuidelineBook({ onPortal, onEditor, onRegister }: { onPortal: () => voi
       ],
     },
     {
-      icon: Bell, title: "নোটিশ ও অভিযোগ", tile: "from-rose-500 to-red-600",
+      icon: Bell, title: "নোটিশ ও চিঠি বক্স", tile: "from-rose-500 to-red-600",
       items: [
         {
           heading: "নোটিশ দেখা",
@@ -7300,7 +7300,7 @@ function GuidelineBook({ onPortal, onEditor, onRegister }: { onPortal: () => voi
         {
           heading: "অভিযোগ / অনুরোধ পাঠানো",
           steps: [
-            "পোর্টালের নিচে “অভিযোগ / অনুরোধ” অংশে যান।",
+            "পোর্টালের নিচে “চিঠি বক্স” অংশে যান।",
             "বিষয় বেছে নিন — রক্ষণাবেক্ষণ, ওয়াইফাই, ডাইনিং বা অন্যান্য।",
             "সমস্যাটা বিস্তারিত লিখে “পাঠান” চাপুন।",
             "পাঠানো অভিযোগের অবস্থা ওখানেই দেখা যাবে — অপেক্ষমাণ, চলমান নাকি সমাধান হয়েছে। অফিস থেকে মন্তব্য দিলে তাও দেখা যাবে।",
@@ -7365,8 +7365,8 @@ function AdminGuideline() {
         {
           heading: "Android/mobile-এ মেনু (তিন দাগ ☰)",
           steps: [
-            "Phone-এ ওপরের tab bar থাকবে না — তার বদলে ওপরের ডানদিকের তিন দাগের (☰) বাটনে চাপ দিলে পাশ থেকে মেনু খুলবে। সব page (বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, মিল লিস্ট, খরচ, নোটিশ, অভিযোগ, Admin Log, সেটিংস, গাইডলাইন) ওই মেনুতেই থাকবে, অভিযোগের সংখ্যাও ওখানে দেখা যাবে।",
-            "দৈনন্দিন কাজের জন্য নিচে bottom navigation থাকবে — বর্ডার, হিসাব, মিল, অভিযোগ আর মেনু। এক চাপেই ওই page-এ যাওয়া যাবে, scroll করে ওপরে উঠতে হবে না।",
+            "Phone-এ ওপরের tab bar থাকবে না — তার বদলে ওপরের ডানদিকের তিন দাগের (☰) বাটনে চাপ দিলে পাশ থেকে মেনু খুলবে। সব page (বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, মিল লিস্ট, খরচ, নোটিশ, চিঠি বক্স, Admin Log, সেটিংস, গাইডলাইন) ওই মেনুতেই থাকবে, চিঠি বক্সে অপেক্ষমাণ চিঠির সংখ্যাও ওখানে দেখা যাবে।",
+            "দৈনন্দিন কাজের জন্য নিচে bottom navigation থাকবে — বর্ডার, হিসাব, মিল, চিঠি বক্স আর মেনু। এক চাপেই ওই page-এ যাওয়া যাবে, scroll করে ওপরে উঠতে হবে না।",
             "মেনুর ওপরে নিজের নাম, ভূমিকা আর “অনলাইনে সংরক্ষিত” অবস্থা দেখা যাবে; মেনুর নিচে লগআউট বাটন। বর্তমান page-এর নাম আর সংরক্ষণের অবস্থা page-এর ওপরের ছোট বারেও থাকবে।",
             "Laptop/computer-এ আগের মতোই ওপরে সব tab এক সারিতে থাকবে — সেখানে কোনো বদল নেই।",
           ],
@@ -7375,7 +7375,7 @@ function AdminGuideline() {
           heading: "Admin ও Moderator-এর পার্থক্য",
           steps: [
             "Admin: হিসাবের সব কাজ + Admin/Moderator নিয়োগ, ভূমিকা বদল, বন্ধ/চালু করা।",
-            "Moderator: বর্ডার যোগ, মাসিক হিসাব, আদায়, রশিদ, নোটিশ, অভিযোগ, PDF, backup — সব নিয়মিত কাজ পারবেন। শুধু লোক নিয়োগ আর বাদ দেওয়া পারবেন না।",
+            "Moderator: বর্ডার যোগ, মাসিক হিসাব, আদায়, রশিদ, নোটিশ, চিঠি বক্স, PDF, backup — সব নিয়মিত কাজ পারবেন। শুধু লোক নিয়োগ আর বাদ দেওয়া পারবেন না।",
             "শেষ সক্রিয় Admin-কে বন্ধ বা Moderator করা যায় না — যাতে হিসাব কখনো মালিকহীন না হয়।",
           ],
         },
@@ -7466,7 +7466,7 @@ function AdminGuideline() {
           steps: [
             "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বিগত ১২ মাস, চলতি মাস আর সামনের ২৪ মাস (২০২৭, ২০২৮ পর্যন্ত) সবসময় থাকে — চলতি মাসটা সবার আগে। যে মাসে হিসাব নেই, সেটা বাছলে “অমুক মাসের কোনো হিসাব নেই” বার্তা আসবে আর ওপরের সংখ্যাগুলো (মোট বর্ডার, ফ্ল্যাট, বকেয়া, আদায়) ০ দেখাবে; ওই মাসের হিসাব শুরু করতে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
             "“বর্ডার তালিকা” আর “ফ্ল্যাট/রুম অনুযায়ী” page-এ মাস বদলালে প্রতি বর্ডারের আদায় আর বকেয়া/অগ্রিম ওই মাসের হিসাব অনুযায়ী দেখাবে। Default সর্বশেষ মাস।",
-            "“খরচ” page-এ মাস বাছলে ওই মাসের খরচ, মোট আদায় আর বাকি (আয় − খরচ) দেখাবে। “মিল লিস্ট” page-এ মাস বাছলে ওই মাসের তারিখ অনুযায়ী মিলের লিস্ট দেখাবে। “অভিযোগ”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। অভিযোগে default “সব মাস”, যাতে অপেক্ষমাণ অভিযোগ আড়ালে না পড়ে।",
+            "“খরচ” page-এ মাস বাছলে ওই মাসের খরচ, মোট আদায় আর বাকি (আয় − খরচ) দেখাবে। “মিল লিস্ট” page-এ মাস বাছলে ওই মাসের তারিখ অনুযায়ী মিলের লিস্ট দেখাবে। “চিঠি বক্স”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। চিঠি বক্সে default “সব মাস”, যাতে অপেক্ষমাণ চিঠি আড়ালে না পড়ে।",
             "PDF download-ও বেছে নেওয়া মাসেরই হবে — file-এর নামেও ওই মাস থাকবে।",
             "বিগত মাসের হিসাব শুধু দেখার জন্য। লক করা মাসের হিসাব বদলানো যাবে না — বদলাতে হলে আগে আনলক করতে হবে।",
           ],
@@ -7571,7 +7571,7 @@ function AdminGuideline() {
       ],
     },
     {
-      icon: Bell, title: "নোটিশ ও অভিযোগ", tile: "from-rose-500 to-red-600",
+      icon: Bell, title: "নোটিশ ও চিঠি বক্স", tile: "from-rose-500 to-red-600",
       items: [
         {
           heading: "নোটিশ দেওয়া",
@@ -7584,7 +7584,7 @@ function AdminGuideline() {
         {
           heading: "অভিযোগের জবাব দেওয়া",
           steps: [
-            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “অভিযোগ” tab-এ আসবে; অপেক্ষমাণ অভিযোগ, Send Money Request আর registration request মিলিয়ে সংখ্যা tab-এর পাশে badge-এ দেখা যাবে।",
+            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “চিঠি বক্স” tab-এ আসবে; অপেক্ষমাণ অভিযোগ, Send Money Request আর registration request মিলিয়ে সংখ্যা tab-এর পাশে badge-এ দেখা যাবে।",
             "অভিযোগ খুলে অবস্থা বদলান — অপেক্ষমাণ, চলমান বা সমাধান হয়েছে।",
             "অফিসের মন্তব্য লিখে দিলে বর্ডার পোর্টালে তা দেখতে পাবেন।",
           ],
@@ -7592,10 +7592,10 @@ function AdminGuideline() {
         {
           heading: "Registration request approve করা",
           steps: [
-            "নতুন বর্ডার public page থেকে “রেজিস্ট্রেশন করুন” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, ছবিসহ) পাঠালে request “অভিযোগ” tab-এ আলাদা সবুজ কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে।",
+            "নতুন বর্ডার public page থেকে “রেজিস্ট্রেশন করুন” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, ছবিসহ) পাঠালে request “চিঠি বক্স” tab-এ আলাদা সবুজ কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে।",
             "তথ্য যাচাই করে “Approve করুন” চাপুন — তিনি বর্ডার তালিকায় যোগ হবেন, তাঁর User ID তৈরি হবে আর চলতি খোলা মাসের হিসাবে তাঁর entry বসে যাবে।",
             "Approve-এর পরপরই “WhatsApp-এ User ID পাঠান” ধাপ আসবে — বর্ডার পোর্টালের common PIN বসিয়ে বাটন চাপলেই তাঁর WhatsApp chat খুলবে তৈরি messageসহ (স্বাগতম, User ID, login PIN, পোর্টালের link)। Phone-এ WhatsApp app খুলবে, message-টা পাঠিয়ে দিলেই হবে। PIN শুধু ওই message-এই যায় — website-এ কোথাও সংরক্ষণ বা log হয় না।",
-            "তখন পাঠাতে না পারলে পরে অভিযোগ tab-এর অনুমোদিত কার্ড থেকেও “WhatsApp-এ User ID পাঠান” বাটনে আবার পাঠানো যাবে। WhatsApp নম্বর না থাকলে message copy করে অন্য উপায়ে পাঠান।",
+            "তখন পাঠাতে না পারলে পরে চিঠি বক্স tab-এর অনুমোদিত কার্ড থেকেও “WhatsApp-এ User ID পাঠান” বাটনে আবার পাঠানো যাবে। WhatsApp নম্বর না থাকলে message copy করে অন্য উপায়ে পাঠান।",
             "তথ্য ঠিক না হলে “বাতিল করুন” — তিনি বর্ডার তালিকায় যোগ হবেন না, পরে ঠিক তথ্য দিয়ে আবার registration করা যাবে।",
             "একই NID বা WhatsApp নম্বরে আগেই বর্ডার বা অপেক্ষমাণ/অনুমোদিত request থাকলে duplicate registration আটকে যাবে, কার্ডেও সতর্কতা দেখা যাবে।",
           ],
@@ -7603,7 +7603,7 @@ function AdminGuideline() {
         {
           heading: "Send Money Request approve করা",
           steps: [
-            "বর্ডার বিকাশ/নগদে টাকা পাঠিয়ে পোর্টাল থেকে Send Money Request পাঠালে তা “অভিযোগ” tab-এর ওপরে আলাদা সবুজ কার্ডে আসবে — বর্ডারের নাম, username, ফ্ল্যাট/রুম, পরিমাণ, মাধ্যম, transaction ID, পাঠানো নম্বর আর সময়সহ। অপেক্ষমাণ request সবার আগে থাকবে।",
+            "বর্ডার বিকাশ/নগদে টাকা পাঠিয়ে পোর্টাল থেকে Send Money Request পাঠালে তা “চিঠি বক্স” tab-এর ওপরে আলাদা সবুজ কার্ডে আসবে — বর্ডারের নাম, username, ফ্ল্যাট/রুম, পরিমাণ, মাধ্যম, transaction ID, পাঠানো নম্বর আর সময়সহ। অপেক্ষমাণ request সবার আগে থাকবে।",
             "প্রথমে নিজের বিকাশ/নগদে transaction ID-টা মিলিয়ে নিন — কার্ডে ID-র পাশের copy বাটনে ID copy করা যাবে। পরিমাণ আর পাঠানো নম্বরও মিলিয়ে দেখুন।",
             "সব ঠিক থাকলে “Approve করুন” চাপুন — টাকাটা সর্বশেষ খোলা মাসের হিসাবে ওই বর্ডারের আদায় হিসেবে যোগ হবে, মাধ্যম ও transaction IDসহ রশিদ তৈরি হবে, আর কে approve করলেন তা Admin Log-এ নামসহ যাবে। বর্ডার পোর্টালে “অনুমোদিত” ও রশিদ নম্বর দেখতে পাবেন।",
             "টাকা না এসে থাকলে বা ID মিল না হলে “বাতিল করুন” — হিসাবে কোনো টাকা যোগ হবে না, বর্ডার পোর্টালে “বাতিল” দেখতে পাবেন। বাতিলের পর ঠিক ID দিয়ে আবার request পাঠানো যাবে।",
@@ -7640,7 +7640,7 @@ function AdminGuideline() {
         {
           heading: "PDF download",
           steps: [
-            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, মিল লিস্ট, খরচ, নোটিশ, অভিযোগ, Admin Log। মিল লিস্টের PDF landscape আকারে তারিখের সব columnসহ আসবে, চাইলে “প্রিন্ট” বাটনে সরাসরি print-ও করা যাবে।",
+            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, মিল লিস্ট, খরচ, নোটিশ, চিঠি বক্স, Admin Log। মিল লিস্টের PDF landscape আকারে তারিখের সব columnসহ আসবে, চাইলে “প্রিন্ট” বাটনে সরাসরি print-ও করা যাবে।",
             "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
             "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের বেছে নেওয়া মাসের আদায় আর বকেয়া/অগ্রিম থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে। বিগত মাসের PDF লাগলে আগে ওপরে মাস বেছে তারপর download করুন।",
             "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
@@ -8160,8 +8160,8 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
 
       <div className={cardCls}>
         <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white shadow"><Wrench size={18} /></span>
-          অভিযোগ / অনুরোধ
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white shadow"><Mailbox size={18} /></span>
+          চিঠি বক্স
         </h2>
         <form className="space-y-4" onSubmit={(e) => {
           e.preventDefault();

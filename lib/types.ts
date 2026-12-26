@@ -163,7 +163,7 @@ export interface MealEntry {
 
 /** বর্ডার registration request (মালিকের নির্দেশ 2026-12-26): নতুন
  *  বর্ডার নিজে public page থেকে admin-এর "বর্ডার যোগ করুন"
- *  form-এর সব ঘর পূরণ করে request পাঠান; request অভিযোগ
+ *  form-এর সব ঘর পূরণ করে request পাঠান; request চিঠি বক্সে
  *  box-এ আসে। Admin/Moderator approve করলে বর্ডার তালিকায়
  *  যোগ হয় ও WhatsApp-এ তাঁর User ID + common PIN পাঠানোর
  *  ধাপ আসে (PIN কোথাও সংরক্ষণ হয় না), বাতিল করলে যোগ হয় না। */

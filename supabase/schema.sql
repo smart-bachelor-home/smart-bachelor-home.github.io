@@ -535,7 +535,7 @@ $$;
 -- Portal থেকে Send Money Request (মালিকের নির্দেশ 2026-12-26):
 -- বর্ডার বিকাশ/নগদে টাকা পাঠিয়ে transaction ID দিয়ে Admin-দের
 -- জানান। PIN যাচাইসহ request online হিসাবের moneyRequests তালিকায়
--- জমা হয় (অভিযোগের মতোই, version বাড়ে) — Admin panel-এর অভিযোগ
+-- জমা হয় (অভিযোগের মতোই, version বাড়ে) — Admin panel-এর চিঠি বক্স
 -- page-এ approve-এর জন্য আসে; approve website থেকেই হয়, তখন
 -- আদায় + রশিদ তৈরি হয়। একই transaction ID আগেই কোনো আদায় বা
 -- অপেক্ষমাণ/অনুমোদিত request-এ থাকলে 'duplicate' ফেরত আসে,
@@ -772,7 +772,7 @@ $$;
 -- বর্ডার registration request (মালিকের নির্দেশ 2026-12-26): নতুন
 -- বর্ডার login ছাড়াই public page থেকে admin-এর "বর্ডার যোগ করুন"
 -- form-এর সব ঘর পূরণ করে request পাঠান; request online হিসাবের
--- registrationRequests তালিকায় জমা হয় (অভিযোগ box-এ approve-এর
+-- registrationRequests তালিকায় জমা হয় (চিঠি বক্সে approve-এর
 -- জন্য আসে)। সব ঘর mandatory (skip-এর চিহ্ন -/+ চলবে, একদম
 -- খালি চলবে না), ছবি শুধু ছোট JPEG data URL। একই NID বা
 -- WhatsApp নম্বরে বর্তমান বর্ডার থাকলে, কিংবা অপেক্ষমাণ/
