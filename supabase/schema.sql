@@ -416,7 +416,17 @@ begin
       'pinSet', true,
       'totalSeats', coalesce((state -> 'settings' ->> 'totalSeats')::int, 0)
     ),
-    'boarders', jsonb_build_array(me),
+    'boarders', jsonb_build_array(jsonb_build_object(
+      'id', me ->> 'id', 'code', coalesce(me ->> 'code', ''),
+      'name', coalesce(me ->> 'name', ''),
+      'flatNumber', coalesce(me ->> 'flatNumber', ''),
+      'roomName', coalesce(me ->> 'roomName', ''),
+      'rent', coalesce((me ->> 'rent')::numeric, 0),
+      'wifi', coalesce((me ->> 'wifi')::boolean, false),
+      'dining', coalesce((me ->> 'dining')::boolean, false),
+      'status', coalesce(me ->> 'status', 'active'),
+      'photo', coalesce(me ->> 'photo', '')
+    )),
     'months', coalesce(state -> 'months', '[]'::jsonb),
     'entries', coalesce((
       select jsonb_agg(e) from jsonb_array_elements(coalesce(state -> 'entries', '[]'::jsonb)) e

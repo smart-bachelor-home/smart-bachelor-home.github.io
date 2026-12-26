@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, ArrowRight, BadgeCheck, BedDouble, Bell, BookOpen, Building2, CalendarDays,
+  AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, BedDouble, Bell, BookOpen, Building2, CalendarDays,
   Check, CheckCircle2, ChevronRight, ClipboardList, Copy, Crown, Download,
   FileText, HandCoins, Home, KeyRound, Layers, LogOut, MapPin, MessageCircle, Pencil,
   Phone, Plus, Printer, Camera, Receipt, ScrollText, Search, Settings as SettingsIcon,
@@ -91,7 +91,7 @@ const WhatsAppButton = ({ num, name, small, showEmpty }: { num?: string; name?: 
 const fbLink = (v?: string): string => {
   const t = (v || "").trim();
   if (!t) return "";
-  if (/^https?:\/\//i.test(t)) return t.includes(".") ? t : "";
+  if (/^https?:\/\//i.test(t)) return /^https?:\/\/(www\.|m\.)?(facebook|fb)\.com\//i.test(t) ? t : "";
   if (/^(www\.|m\.)?(facebook|fb)\.com\/.+/i.test(t)) return `https://${t}`;
   if (/^[A-Za-z0-9][A-Za-z0-9.]{4,}$/.test(t)) return `https://www.facebook.com/${t}`;
   return "";
@@ -229,7 +229,7 @@ function migrateState(raw: unknown): AppState | null {
   }
   const settings = {
     address: p.settings.address || "", phone: p.settings.phone || "",
-    whatsapp: p.settings.whatsapp || "", pin: p.settings.pin || "",
+    whatsapp: p.settings.whatsapp || "", pin: p.settings.pin || "", pinSet: Boolean(p.settings.pinSet),
     // পুরনো manual খালি-সিট লেখা (vacancyInfo) আর নেই — মোট সিট থেকে auto।
     totalSeats: Math.max(0, Math.floor(Number(p.settings.totalSeats) || 0)),
   };
@@ -1341,6 +1341,12 @@ export default function Page() {
   };
 
   const deleteBoarder = (b: Boarder) => {
+    const lockedMonths = state.months.filter((m) => m.locked &&
+      state.entries.some((e) => e.boarderId === b.id && e.monthId === m.id));
+    if (lockedMonths.length) {
+      showToast(`লক করা মাসের হিসাব আছে (${lockedMonths.map((m) => monthLabel(m.year, m.month)).join(", ")}) — বর্ডার মোছা যাবে না। দরকার হলে আগে মাস আনলক করুন, অথবা চেক-আউট করুন।`);
+      return;
+    }
     const payCount = state.payments.filter((p) => p.boarderId === b.id).length;
     const ticketCount = state.tickets.filter((t) => t.boarderId === b.id).length;
     const moneyCount = (state.moneyRequests || []).filter((r) => r.boarderId === b.id).length;
@@ -1494,7 +1500,7 @@ export default function Page() {
     }
     commit((s) => {
       s.months = s.months.map((m) => (m.id === month.id ? { ...m, ...patch } : m));
-      if (patch.wifiAmount !== undefined) {
+      if (patch.wifiAmount !== undefined && patch.wifiAmount !== month.wifiAmount) {
         s.entries = s.entries.map((e) => {
           if (e.monthId !== month.id) return e;
           const b = s.boarders.find((x) => x.id === e.boarderId);
@@ -1582,6 +1588,11 @@ export default function Page() {
 
   const addPayment = (entry: BillingEntry, amount: number, method: Payment["method"], trxId: string, date: string) => {
     if (!month || month.locked) { showToast("এই মাস লক করা আছে।"); return; }
+    const normTrx = trxId.trim().toUpperCase().replace(/\s+/g, "");
+    if (normTrx && state.payments.some((x) => (x.trxId || "").trim().toUpperCase().replace(/\s+/g, "") === normTrx)) {
+      showToast("এই Transaction ID দিয়ে আগেই আদায় তোলা হয়েছে — একই ID দুইবার চলবে না।");
+      return;
+    }
     let created: Payment | null = null;
     commit((s) => {
       s.receiptCounter += 1;
@@ -1945,8 +1956,8 @@ export default function Page() {
   ) : null;
 
   const toastEl = toast ? (
-    <div className="animate-toast no-print fixed bottom-5 left-1/2 z-[60] flex w-[92%] max-w-md -translate-x-1/2 items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] px-5 py-3.5 text-center font-bold text-white shadow-2xl ring-1 ring-white/25">
-      <CheckCircle2 size={19} className="shrink-0 text-emerald-300" /> {toast}
+    <div className="animate-toast no-print fixed bottom-4 left-1/2 z-[60] flex w-auto max-w-[92%] -translate-x-1/2 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] px-4 py-2.5 text-center text-sm font-bold text-white shadow-2xl ring-1 ring-white/25 sm:max-w-md">
+      <CheckCircle2 size={17} className="shrink-0 text-emerald-300" /> {toast}
     </div>
   ) : null;
 
@@ -2137,6 +2148,9 @@ export default function Page() {
       <div className="min-h-screen">
         {header}{storageBanner}
         <main className="mx-auto max-w-3xl px-4 py-6 pb-16">
+          <button className="no-print mb-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 active:scale-[0.98]" onClick={() => setView("home")}>
+            <ArrowLeft size={17} /> প্রথম পেজে ফিরুন
+          </button>
           <GuidelineBook onPortal={() => setView("portal")} onEditor={() => setView("editor")} />
         </main>
         {toastEl}
@@ -2536,10 +2550,16 @@ export default function Page() {
               {CLOUD_MODE && editorProfile && <span className="text-slate-500"> · {editorProfile.email}</span>}
               {CLOUD_MODE && (
                 <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${
-                  cloudStatus === "saving"
+                  cloudStatus === "saving" || cloudStatus === "loading"
                     ? "bg-amber-50 text-amber-800 ring-amber-200"
-                    : "bg-emerald-50 text-emerald-800 ring-emerald-200"}`}>
-                  {cloudStatus === "saving" ? "অনলাইনে সংরক্ষণ হচ্ছে…" : "অনলাইনে সংরক্ষিত ✓"}
+                    : cloudStatus === "error" || cloudStatus === "conflict"
+                      ? "bg-red-50 text-red-800 ring-red-200"
+                      : "bg-emerald-50 text-emerald-800 ring-emerald-200"}`}>
+                  {cloudStatus === "saving" ? "অনলাইনে সংরক্ষণ হচ্ছে…"
+                    : cloudStatus === "loading" ? "লোড হচ্ছে…"
+                    : cloudStatus === "error" ? "সংরক্ষণ হয়নি — সতর্কতা দেখুন"
+                    : cloudStatus === "conflict" ? "অন্যের বদলের সঙ্গে মেলাতে হবে"
+                    : "অনলাইনে সংরক্ষিত ✓"}
                 </span>
               )}
             </span>
@@ -2668,6 +2688,10 @@ export default function Page() {
         {tab === "expenses" && (
           <ExpensesView state={state} actorName={actorName} showToast={showToast}
             onSave={(expense: Expense, isNew: boolean, oldExpense?: Expense) => {
+              const lockedFor = (d: string) => state.months.find((m) => m.locked &&
+                m.year === Number(d.slice(0, 4)) && m.month === Number(d.slice(5, 7)));
+              const lm = lockedFor(expense.date) || (oldExpense ? lockedFor(oldExpense.date) : undefined);
+              if (lm) { showToast(`${monthLabel(lm.year, lm.month)} মাস লক করা আছে — ওই মাসের খরচ বদলানো যাবে না।`); return; }
               commit((s) => {
                 s.expenses = isNew
                   ? [expense, ...(s.expenses || [])]
@@ -2683,6 +2707,9 @@ export default function Page() {
               showToast(isNew ? "খরচ যোগ হয়েছে।" : "খরচ হালনাগাদ হয়েছে।");
             }}
             onDelete={(expense: Expense) => {
+              const lm = state.months.find((m) => m.locked &&
+                m.year === Number(expense.date.slice(0, 4)) && m.month === Number(expense.date.slice(5, 7)));
+              if (lm) { showToast(`${monthLabel(lm.year, lm.month)} মাস লক করা আছে — ওই মাসের খরচ মোছা যাবে না।`); return; }
               commit((s) => {
                 s.expenses = (s.expenses || []).filter((x) => x.id !== expense.id);
                 return s;
@@ -3511,7 +3538,7 @@ function MonthlyEntries({ entries, state, paidOf, diningOf, dueOf, showFlat }: a
             </div>
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[14px]">
               {[
-                ["পূর্বের বকেয়া", money(e.previousDue)],
+                [e.previousDue < 0 ? "পূর্বের অগ্রিম" : "পূর্বের বকেয়া", money(e.previousDue)],
                 ["রানিং মাস", money(e.runningRent)],
                 ["ওয়াইফাই", money(e.wifiBill)],
                 [`ডাইনিং (${diningBreakdown(e, m?.mealRate || 0)})`, money(diningOf(e))],
@@ -4652,8 +4679,8 @@ function BoarderForm({ initial, state, onClose, onSave }: {
             onChange={(e) => { setRemarks(e.target.value); clearErr("remarks"); }} />
         </Field>
         <div className="flex gap-2.5">
-          <button type="submit" className={`${btnAccent} min-h-[52px] flex-1 text-[16px]`}>
-            <CheckCircle2 size={19} /> সংরক্ষণ করুন
+          <button type="submit" disabled={photoBusy} className={`${btnAccent} min-h-[52px] flex-1 text-[16px] disabled:opacity-60`}>
+            <CheckCircle2 size={19} /> {photoBusy ? "ছবি তৈরি হচ্ছে…" : "সংরক্ষণ করুন"}
           </button>
           <button type="button" className={btnGhost} onClick={onClose}>বাতিল</button>
         </div>
@@ -5564,6 +5591,12 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       setBusy(false);
       return;
     }
+    if (account === "already-registered") {
+      showToast("এই email-এ আগেই account আছে — নিরাপত্তার জন্য নিয়োগ থামানো হলো। Account-টা সত্যিই তাঁর নিজের কিনা নিশ্চিত হয়ে, তিনি login পেজে “Password ভুলে গেছেন?” দিয়ে নিজের password বসানোর পর আবার চেষ্টা করুন।");
+      setNewPassword("");
+      setBusy(false);
+      return;
+    }
     try {
       await upsertEditor(email, newName.trim(), newRole);
     } catch (e) {
@@ -5698,7 +5731,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
               onChange={(e) => setNewEmail(e.target.value)} />
           </Field>
           <Field label="Login Password">
-            <input className={inputCls} type="text" autoComplete="off" value={newPassword}
+            <input className={inputCls} type="password" autoComplete="new-password" value={newPassword}
               placeholder="Password"
               onChange={(e) => setNewPassword(e.target.value)} />
           </Field>
@@ -6131,7 +6164,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
           steps: [
             "Username তৈরি হয় নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম মিলিয়ে।",
             "যেমন রহিম উদ্দিন, ফ্ল্যাট 603, রুম B হলে username হবে উদ্দিন603B।",
-            "ইংরেজি নামেও একই নিয়ম — Rahim Uddin হলে Uddin603B।",
+            "ইংরেজি নামেও একই নিয়ম — Rahim Uddin হলে Uddin603B। নামের শেষ অংশ সংখ্যা হলে username-ও সংখ্যা দিয়েই শুরু হতে পারে।",
             "একই username দুজনের হয়ে গেলে পরের জনের username-এর শেষে ২, ৩ এভাবে সংখ্যা বসে। নিজের username ঠিক কোনটা, তা অফিস থেকে জেনে নিন।",
             "লেখার সময় বড়-ছোট হাতের অক্ষর, মাঝখানের ফাঁকা জায়গা আর বাংলা সংখ্যা নিয়ে চিন্তা নেই — যেভাবেই লিখুন, মিলিয়ে নেওয়া হবে।",
           ],
@@ -6305,7 +6338,7 @@ function AdminGuideline() {
         {
           heading: "তথ্য বদল, চেক-আউট ও মোছা",
           steps: [
-            "বর্ডারের বিস্তারিত page থেকে “সম্পাদনা” করে নাম, ফ্ল্যাট/রুম, ভাড়া, মোবাইল ইত্যাদি বদলানো যাবে। ফ্ল্যাট/রুম বদলালে username-ও সেই অনুযায়ী বদলে যাবে — বর্ডারকে নতুন username জানিয়ে দিন। ভাড়া বদলালে নতুন ভাড়া শুধু সর্বশেষ খোলা মাসের হিসাবে বসবে, পুরনো মাসের হিসাব বদলাবে না; সব মাস লক থাকলে নতুন ভাড়া পরের মাস থেকে আসবে।",
+            "বর্ডারের বিস্তারিত page থেকে “তথ্য বদলান” দিয়ে নাম, ফ্ল্যাট/রুম, ভাড়া, মোবাইল ইত্যাদি বদলানো যাবে। ফ্ল্যাট/রুম বদলালে username-ও সেই অনুযায়ী বদলে যাবে — বর্ডারকে নতুন username জানিয়ে দিন। ভাড়া বদলালে নতুন ভাড়া শুধু সর্বশেষ খোলা মাসের হিসাবে বসবে, পুরনো মাসের হিসাব বদলাবে না; সব মাস লক থাকলে নতুন ভাড়া পরের মাস থেকে আসবে।",
             "বর্ডার চলে গেলে “চেক-আউট” করুন — তিনি মূল তালিকা ও খালি সিটের হিসাবে থাকবেন না, কিন্তু পুরোনো হিসাব থেকে যাবে। চেক-আউট করা বর্ডাররা বর্ডার তালিকার নিচে আলাদা “বিদায়ী বর্ডার” section-এ নিজস্ব ক্রমিক নম্বরসহ থাকবেন (নাম, ফ্ল্যাট/রুম, চলে যাওয়ার তারিখ ও সর্বশেষ বকেয়া/অগ্রিমসহ); ফ্ল্যাট/রুম page আর PDF-তেও একই আলাদা section থাকবে, আর খুঁজলেও তাঁদের ওই section-এই পাওয়া যাবে। চেক-আউট করা বর্ডার পোর্টালে ঢুকতে পারবেন না। বকেয়া বা অগ্রিম বাকি থাকলে চেক-আউটের সময় সর্বশেষ মাসের হিসাব ধরে সতর্কতা আসবে।",
             "ভুল করে যোগ করা বর্ডার মুছে ফেলা যাবে — তবে মুছলে তাঁর হিসাব, আদায়ের রেকর্ড আর অভিযোগও সঙ্গে মুছে যাবে, তাই আসল বর্ডারের ক্ষেত্রে মোছার বদলে চেক-আউটই ব্যবহার করুন।",
           ],
@@ -6358,7 +6391,7 @@ function AdminGuideline() {
         {
           heading: "প্রত্যেক বর্ডারের হিসাব ঠিক করা",
           steps: [
-            "তালিকার প্রতিটি সারিতে ওই বর্ডারের মিল সংখ্যা বসান — ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে। বর্ডাররা পোর্টাল থেকে নিজে প্রতিদিনের মিল দিলে তা মিল সংখ্যায় নিজে থেকে যোগ হবে (নিচের ধাপ দেখুন), তখন হাতে বসাতে হবে না।",
+            "তালিকার প্রতিটি সারিতে ওই বর্ডারের মিল সংখ্যা বসান — ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে। বর্ডাররা পোর্টাল থেকে নিজে প্রতিদিনের মিল দিলে তা মিল সংখ্যায় নিজে থেকে যোগ হবে (পোর্টাল থেকে মিলের ধাপ দেখুন), তখন হাতে বসাতে হবে না।",
             "কারো ডাইনিং বা ওয়াইফাই বন্ধ থাকলে সেই সারি থেকেই বন্ধ করে দিন, তাহলে ওই খাতে টাকা যোগ হবে না।",
             "পূর্বের বকেয়া আগের মাসের হিসাব থেকে নিজে আসে — হাতে বদলানো যায় না। মাঝে মাস বাদ গেলেও বা পুরনো মাস পরে যোগ হলেও শৃঙ্খল নিজে মিলে যাবে। শুধু প্রথম মাসের শুরুর বকেয়া হাতে বসানো যাবে। মন্তব্য বদলানো যাবে।",
             "তলা বা ফ্ল্যাট অনুযায়ী ছেঁকে শুধু সেই অংশের হিসাবও দেখা যাবে।",
@@ -6540,7 +6573,7 @@ function AdminGuideline() {
             "সেটিংস থেকে বর্ডার পোর্টালের common PIN বসান — ৪ থেকে ৮ সংখ্যা। সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।",
             "PIN বসানো না থাকলে পোর্টাল চালু হবে না, বর্ডাররা ঢুকতে পারবেন না।",
             "PIN বদলালে আগের PIN আর চলবে না — নতুন PIN সব বর্ডারকে জানিয়ে দিন।",
-            "বর্ডারকে তাঁর username আর PIN জানিয়ে দিলেই তিনি পোর্টালে নিজের হিসাব, নোটিশ দেখতে আর অভিযোগ পাঠাতে পারবেন।",
+            "বর্ডারকে তাঁর username আর PIN জানিয়ে দিলেই তিনি পোর্টালে নিজের হিসাব ও নোটিশ দেখতে, মিল দিতে, Send Money Request ও অভিযোগ পাঠাতে পারবেন।",
           ],
         },
         {
@@ -6599,7 +6632,7 @@ function AdminGuideline() {
         {
           heading: "আসল তথ্য বসানো",
           steps: [
-            "নমুনা বর্ডারদের তথ্য edit করেই আসল তথ্য বসানো যাবে — বর্ডার তালিকা থেকে বর্ডার বেছে “সম্পাদনা”তে গিয়ে নাম, ফ্ল্যাট, রুম, ভাড়া, মোবাইলসহ সব আসল তথ্য বসিয়ে দিন।",
+            "নমুনা বর্ডারদের তথ্য edit করেই আসল তথ্য বসানো যাবে — বর্ডার তালিকা থেকে বর্ডার বেছে “তথ্য বদলান”-এ গিয়ে নাম, ফ্ল্যাট, রুম, ভাড়া, মোবাইলসহ সব আসল তথ্য বসিয়ে দিন।",
             "নাম, ফ্ল্যাট বা রুম বদলালে বর্ডারের username নিজে নিজে বদলে যাবে (নামের শেষ অংশ + ফ্ল্যাট + রুম) — নতুন username-টা বর্ডারকে জানিয়ে দিন, পোর্টালে ঢুকতে ওটাই লাগবে।",
             "আসল তথ্য বসানোর পর মাসিক হিসাব, আদায় আর বকেয়া মিলিয়ে দেখে নিন, যাতে নমুনা হিসাব আসল হিসাবে মিশে না থাকে।",
           ],
@@ -6747,7 +6780,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
               </p>
             </div>
           </div>
-          <button className="glass inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition hover:bg-white/25 active:scale-[0.97]" onClick={onLogout}>
+          <button className="glass inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition hover:bg-white/25 active:scale-[0.97]" onClick={() => { setUsername(""); setPin(""); onLogout(); }}>
             <LogOut size={16} /> লগআউট
           </button>
         </div>
@@ -6771,14 +6804,14 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
           <div className={cardCls}>
             <h2 className="mb-2 flex items-center gap-2.5 text-lg font-bold text-slate-900">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><CalendarDays size={18} /></span>
-              এই মাসের হিসাব{m ? ` — ${monthLabel(m.year, m.month)}` : ""}
+              {(m && (m.year !== new Date().getFullYear() || m.month !== new Date().getMonth() + 1) ? "সর্বশেষ মাসের হিসাব" : "এই মাসের হিসাব")}{m ? ` — ${monthLabel(m.year, m.month)}` : ""}
             </h2>
             {m?.dueDate && due > 0 && (
               <p className="mb-3 font-medium text-red-700">জমা দেওয়ার শেষ তারিখ: {fmtDate(m.dueDate)}</p>
             )}
             <dl className="space-y-1.5 text-[15px]">
               {[
-                ["পূর্বের বকেয়া", money(e.previousDue)],
+                [e.previousDue < 0 ? "পূর্বের অগ্রিম" : "পূর্বের বকেয়া", money(e.previousDue)],
                 ["রানিং মাসের ভাড়া", money(e.runningRent)],
                 ["ওয়াইফাই বিল", money(e.wifiBill)],
                 [`ডাইনিং চার্জ (${diningBreakdown(e, m?.mealRate || 0)})`, money(diningOf(e))],
@@ -6998,12 +7031,15 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
         )}
       </div>
 
-      {state.notices.length > 0 && (
+      {(
         <div className={cardCls}>
           <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow"><Bell size={18} /></span>
             নোটিশ
           </h2>
+          {state.notices.length === 0 ? (
+            <p className="text-slate-600">এখন কোনো নোটিশ নেই। অফিস থেকে ঘোষণা দিলে এখানে দেখা যাবে।</p>
+          ) : (
           <div className="space-y-3">
             {state.notices.map((n: any) => (
               <div key={n.id} className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 p-4 pl-5 ring-1 ring-amber-100">
@@ -7014,6 +7050,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
               </div>
             ))}
           </div>
+          )}
         </div>
       )}
 
