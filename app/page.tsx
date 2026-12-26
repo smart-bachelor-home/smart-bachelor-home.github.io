@@ -2139,7 +2139,7 @@ export default function Page() {
   const publicMenu: { view: View; label: string; icon: typeof Home }[] = [
     { view: "home", label: "প্রথম পেজ", icon: Home },
     { view: "portal", label: "বর্ডার পোর্টাল", icon: UserRound },
-    { view: "register", label: "রেজিস্ট্রেশন করুন", icon: ClipboardList },
+    { view: "register", label: "Bachelor Home-এ যোগদান", icon: ClipboardList },
     { view: "editor", label: "অ্যাডমিন লগইন", icon: KeyRound },
     { view: "guide", label: "গাইডলাইন বুক", icon: BookOpen },
   ];
@@ -2241,7 +2241,7 @@ export default function Page() {
                   <button type="button" onClick={() => goViewMobile("register")}
                     className={drawerItemCls(view === "register")}>
                     <ClipboardList size={19} className="shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">রেজিস্ট্রেশন করুন</span>
+                    <span className="min-w-0 flex-1 truncate">Bachelor Home-এ যোগদান</span>
                     <ChevronRight size={16} className="text-slate-300" />
                   </button>
                 </div>
@@ -2337,7 +2337,7 @@ export default function Page() {
                   <UserRound size={19} /> বর্ডার পোর্টাল <ArrowRight size={17} />
                 </button>
                 <button className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-teal-500 to-emerald-600 px-4 py-3 text-[16px] font-bold text-white shadow-xl shadow-emerald-700/35 transition hover:brightness-110 active:scale-[0.98] sm:px-7" onClick={() => { setRegDoneName(null); setView("register"); }}>
-                  <ClipboardList size={19} /> রেজিস্ট্রেশন করুন
+                  <ClipboardList size={19} /> Bachelor Home-এ যোগদান
                 </button>
                 <button className="glass inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl px-3 py-3 text-[15px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98] sm:min-h-[52px] sm:px-7 sm:text-[16px]" onClick={() => setView("editor")}>
                   <KeyRound size={19} /> অ্যাডমিন লগইন
@@ -2558,15 +2558,15 @@ export default function Page() {
           ) : (
             <>
               <div className="mb-4">
-                <PageTitle icon={ClipboardList} title="বর্ডার রেজিস্ট্রেশন" chip="from-teal-600 to-emerald-600"
-                  sub="নতুন বর্ডার হিসেবে নিজের তথ্য দিয়ে registration করুন। অফিস approve করলে WhatsApp-এ আপনার User ID ও login PIN পাঠানো হবে।" />
+                <PageTitle icon={ClipboardList} title="Bachelor Home-এ যোগদান" chip="from-teal-600 to-emerald-600"
+                  sub="নতুন বর্ডার হিসেবে নিজের তথ্য দিয়ে যোগদান করুন। অফিস approve করলে WhatsApp-এ আপনার User ID ও login PIN পাঠানো হবে।" />
               </div>
               <BoarderForm
                 initial={null}
                 state={{ ...initialState(), boarders: [] }}
                 inline
-                title="রেজিস্ট্রেশন করুন"
-                submitLabel="রেজিস্ট্রেশন করুন"
+                title="Bachelor Home-এ যোগদান"
+                submitLabel="Bachelor Home-এ যোগদান"
                 note="তথ্যগুলো শুধু অফিসের কাছেই যাবে। Approve হলে আপনার WhatsApp নম্বরে বর্ডার পোর্টালের User ID ও login PIN পাঠানো হবে — তাই WhatsApp নম্বরটা ঠিকমতো বসান।"
                 onClose={() => setView("home")}
                 onSave={submitRegistration}
@@ -7201,7 +7201,7 @@ function GuidelineBook({ onPortal, onEditor, onRegister }: { onPortal: () => voi
             "খালি সিট: কয়টা সিট খালি আছে তা প্রথম পেজে দেখা যাবে। সিট খালি না থাকলে তাও লেখা থাকবে।",
             "যোগাযোগ: ঠিকানা, ফোন নম্বর আর WhatsApp বাটন থাকলে সেখান থেকে সরাসরি কল বা মেসেজ করা যাবে।",
             "এই গাইডলাইন বুক login ছাড়াই পড়া যাবে, দরকার হলে ওপরের “Print করুন” বাটনে ছাপিয়েও রাখা যাবে।",
-            "Android/mobile-এ ওপরের ডানদিকের তিন দাগের (☰) বাটনে চাপ দিলে মেনু খুলবে — প্রথম পেজ, বর্ডার পোর্টাল, রেজিস্ট্রেশন, অ্যাডমিন লগইন আর গাইডলাইন বুক, সব ওখান থেকেই যাওয়া যাবে।",
+            "Android/mobile-এ ওপরের ডানদিকের তিন দাগের (☰) বাটনে চাপ দিলে মেনু খুলবে — প্রথম পেজ, বর্ডার পোর্টাল, “Bachelor Home-এ যোগদান”, অ্যাডমিন লগইন আর গাইডলাইন বুক, সব ওখান থেকেই যাওয়া যাবে।",
           ],
         },
       ],
@@ -7221,11 +7221,11 @@ function GuidelineBook({ onPortal, onEditor, onRegister }: { onPortal: () => voi
           ],
         },
         {
-          heading: "নতুন বর্ডার হলে আগে registration করুন",
+          heading: "নতুন বর্ডার হলে “Bachelor Home-এ যোগদান”",
           steps: [
-            "প্রথম পেজের “রেজিস্ট্রেশন করুন” বাটনে যান (বর্ডার পোর্টালের login page-এর নিচেও এই বাটন আছে)।",
+            "প্রথম পেজের “Bachelor Home-এ যোগদান” বাটনে যান (বর্ডার পোর্টালের login page-এর নিচেও এই বাটন আছে)।",
             "নিজের সব তথ্য পূরণ করুন — নাম, WhatsApp নম্বর, Facebook link, NID, ফ্ল্যাট, রুম, ভাড়া, যোগদানের তারিখ, জরুরি যোগাযোগ, জামানত আর মন্তব্য; চাইলে ছবিও দিতে পারবেন। কোনো তথ্য না থাকলে ওই ঘরে একটা চিহ্ন (- বা +) দিলেই চলবে, তবে WhatsApp নম্বরটা ঠিকমতো বসাবেন — ওই নম্বরেই login-এর তথ্য যাবে।",
-            "“রেজিস্ট্রেশন করুন” চাপলেই request অফিসের কাছে পৌঁছে যাবে।",
+            "“Bachelor Home-এ যোগদান” চাপলেই request অফিসের কাছে পৌঁছে যাবে।",
             "অফিস যাচাই করে approve করলে আপনার WhatsApp নম্বরে বর্ডার পোর্টালের User ID আর login PIN পাঠানো হবে — ওই User ID ও PIN দিয়েই পোর্টালে ঢুকবেন।",
             "একই NID বা WhatsApp নম্বরে দুইবার registration করা যাবে না। তথ্য ভুল দিয়ে থাকলে অফিসে যোগাযোগ করুন।",
           ],
@@ -7334,7 +7334,7 @@ function GuidelineBook({ onPortal, onEditor, onRegister }: { onPortal: () => voi
             <UserRound size={17} /> বর্ডার পোর্টাল
           </button>
           <button className={`${btnPrimary} flex-1`} onClick={onRegister}>
-            <ClipboardList size={17} /> রেজিস্ট্রেশন করুন
+            <ClipboardList size={17} /> Bachelor Home-এ যোগদান
           </button>
           <button className={`${btnPrimary} flex-1`} onClick={onEditor}>
             <KeyRound size={17} /> অ্যাডমিন লগইন
@@ -7592,7 +7592,7 @@ function AdminGuideline() {
         {
           heading: "Registration request approve করা",
           steps: [
-            "নতুন বর্ডার public page থেকে “রেজিস্ট্রেশন করুন” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, ছবিসহ) পাঠালে request “চিঠি বক্স” tab-এ আলাদা সবুজ কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে।",
+            "নতুন বর্ডার public page থেকে “Bachelor Home-এ যোগদান” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, ছবিসহ) পাঠালে request “চিঠি বক্স” tab-এ আলাদা সবুজ কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে।",
             "তথ্য যাচাই করে “Approve করুন” চাপুন — তিনি বর্ডার তালিকায় যোগ হবেন, তাঁর User ID তৈরি হবে আর চলতি খোলা মাসের হিসাবে তাঁর entry বসে যাবে।",
             "Approve-এর পরপরই “WhatsApp-এ User ID পাঠান” ধাপ আসবে — বর্ডার পোর্টালের common PIN বসিয়ে বাটন চাপলেই তাঁর WhatsApp chat খুলবে তৈরি messageসহ (স্বাগতম, User ID, login PIN, পোর্টালের link)। Phone-এ WhatsApp app খুলবে, message-টা পাঠিয়ে দিলেই হবে। PIN শুধু ওই message-এই যায় — website-এ কোথাও সংরক্ষণ বা log হয় না।",
             "তখন পাঠাতে না পারলে পরে চিঠি বক্স tab-এর অনুমোদিত কার্ড থেকেও “WhatsApp-এ User ID পাঠান” বাটনে আবার পাঠানো যাবে। WhatsApp নম্বর না থাকলে message copy করে অন্য উপায়ে পাঠান।",
@@ -7820,7 +7820,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             <p className="text-sm font-medium text-slate-600">নতুন বর্ডার? এখনো User ID নেই?</p>
             <button type="button" onClick={onRegister}
               className="mt-2 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 px-4 py-2.5 font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:brightness-110 active:scale-[0.98]">
-              <ClipboardList size={17} /> রেজিস্ট্রেশন করুন
+              <ClipboardList size={17} /> Bachelor Home-এ যোগদান
             </button>
             <p className="mt-2 text-[13px] leading-snug text-slate-500">
               Registration approve হলে WhatsApp-এ User ID ও login PIN পাঠানো হবে।
