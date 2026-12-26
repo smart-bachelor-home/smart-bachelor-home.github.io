@@ -779,9 +779,13 @@ $$;
 -- ফ্ল্যাট/রুম, ভাড়া, অভিভাবকের নাম ও মোবাইল যাচাই হয়)। Admin
 -- panel-এর "বর্ডার যোগ করুন" form-এ skip নিয়ম আগের মতোই, সেটা
 -- এই RPC-র আওতায় নয়। একই NID বা
--- WhatsApp নম্বরে বর্তমান বর্ডার থাকলে, কিংবা অপেক্ষমাণ/
--- অনুমোদিত request থাকলে duplicate আটকে যাবে (বাতিল request
--- আটকাবে না — ঠিক করে আবার পাঠানো যাবে)। অপব্যবহার ঠেকাতে
+-- WhatsApp নম্বরে সক্রিয় বর্ডার থাকলে, কিংবা অপেক্ষমাণ request
+-- থাকলে duplicate আটকে যাবে (বাতিল request আটকাবে না — ঠিক
+-- করে আবার পাঠানো যাবে)। চলে যাওয়া (বিদায়ী) বর্ডার আবার
+-- registration করতে পারবেন — তাঁর পুরনো অনুমোদিত request-ও
+-- আটকাবে না; অনুমোদিত request শুধু ওই বর্ডার এখনো সক্রিয়
+-- থাকলেই আটকায়। সংরক্ষিত নম্বর বাংলা সংখ্যায় লেখা থাকলেও
+-- ইংরেজিতে বদলে মেলানো হয়। অপব্যবহার ঠেকাতে
 -- অপেক্ষমাণ request-এর ঊর্ধ্বসীমা আছে। PIN এখানে কোথাও নেই।
 -- ফেরত: 'ok' | 'duplicate' | 'invalid'।
 create or replace function public.portal_submit_registration(p_data jsonb)
@@ -880,22 +884,41 @@ begin
   end if;
 
   -- একই NID/WhatsApp duplicate আটকানো হয় (ওপরে আসল নম্বর
-  -- যাচাই হয়ে গেছে, তাই সবসময় অর্থবহ সংখ্যা থাকবে)।
+  -- যাচাই হয়ে গেছে, তাই সবসময় অর্থবহ সংখ্যা থাকবে)। সংরক্ষিত
+  -- নম্বর বাংলা সংখ্যায় থাকলেও translate করে ইংরেজিতে বদলে
+  -- মেলানো হয়। বিদায়ী (left) বর্ডার আটকায় না — তিনি আবার
+  -- registration করতে পারবেন; অনুমোদিত পুরনো request-ও শুধু
+  -- ওই বর্ডার এখনো সক্রিয় থাকলেই আটকায়।
   if exists (
     select 1 from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
-    where (length(v_nid_digits) >= 6
-        and regexp_replace(coalesce(b ->> 'nid', ''), '\D', '', 'g') = v_nid_digits)
+    where coalesce(b ->> 'status', 'active') <> 'left'
+      and ((length(v_nid_digits) >= 6
+          and regexp_replace(
+                translate(coalesce(b ->> 'nid', ''), '০১২৩৪৫৬৭৮৯', '0123456789'),
+                '\D', '', 'g') = v_nid_digits)
        or (length(v_mobile_digits) >= 11
-        and right(regexp_replace(coalesce(b ->> 'mobile', ''), '\D', '', 'g'), 11)
-            = right(v_mobile_digits, 11))
+          and right(regexp_replace(
+                translate(coalesce(b ->> 'mobile', ''), '০১২৩৪৫৬৭৮৯', '0123456789'),
+                '\D', '', 'g'), 11)
+              = right(v_mobile_digits, 11)))
   ) or exists (
     select 1 from jsonb_array_elements(
         coalesce(state -> 'registrationRequests', '[]'::jsonb)) r
-    where coalesce(r ->> 'status', 'pending') <> 'rejected'
+    where (coalesce(r ->> 'status', 'pending') = 'pending'
+        or (r ->> 'status' = 'approved'
+            and exists (
+              select 1 from jsonb_array_elements(
+                  coalesce(state -> 'boarders', '[]'::jsonb)) ab
+              where ab ->> 'id' = r ->> 'boarderId'
+                and coalesce(ab ->> 'status', 'active') <> 'left')))
       and ((length(v_nid_digits) >= 6
-          and regexp_replace(coalesce(r ->> 'nid', ''), '\D', '', 'g') = v_nid_digits)
+          and regexp_replace(
+                translate(coalesce(r ->> 'nid', ''), '০১২৩৪৫৬৭৮৯', '0123456789'),
+                '\D', '', 'g') = v_nid_digits)
         or (length(v_mobile_digits) >= 11
-          and right(regexp_replace(coalesce(r ->> 'mobile', ''), '\D', '', 'g'), 11)
+          and right(regexp_replace(
+                translate(coalesce(r ->> 'mobile', ''), '০১২৩৪৫৬৭৮৯', '0123456789'),
+                '\D', '', 'g'), 11)
               = right(v_mobile_digits, 11)))
   ) then
     return 'duplicate';
@@ -973,7 +996,10 @@ begin
 end;
 $$;
 
--- নতুন Admin/Moderator নিয়োগ বা বিদ্যমানের নাম/ভূমিকা বদল। যোগ করলে সক্রিয় হয়।
+-- নতুন Admin/Moderator নিয়োগ বা বিদ্যমানের নাম/ভূমিকা বদল।
+-- নতুন যোগ করলে সক্রিয় হয়; কিন্তু বন্ধ (deactivate) করা
+-- সদস্যের নাম/ভূমিকা Save করলে তিনি নিজে থেকে আবার চালু হবেন
+-- না — চালু করতে set_editor_active আলাদা করে চালাতে হবে।
 create or replace function public.upsert_editor(p_email text, p_name text, p_role text)
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -982,6 +1008,7 @@ declare
   clean_email text := lower(trim(coalesce(p_email, '')));
   existing public.editors%rowtype;
   active_admins int;
+  v_active boolean;
 begin
   if not public.is_admin() then
     raise exception 'not_admin' using errcode = '42501';
@@ -1007,9 +1034,13 @@ begin
   insert into public.editors (email, name, role_label, is_active)
   values (clean_email, coalesce(trim(p_name), ''), p_role, true)
   on conflict (email) do update
-    set name = excluded.name, role_label = excluded.role_label, is_active = true;
+    -- বিদ্যমান সদস্যের চালু/বন্ধ অবস্থা আগেরটাই থাকবে
+    set name = excluded.name, role_label = excluded.role_label,
+        is_active = editors.is_active
+  returning is_active into v_active;
   return jsonb_build_object('email', clean_email,
-    'name', coalesce(trim(p_name), ''), 'role', p_role, 'is_active', true);
+    'name', coalesce(trim(p_name), ''), 'role', p_role,
+    'is_active', coalesce(v_active, true));
 end;
 $$;
 

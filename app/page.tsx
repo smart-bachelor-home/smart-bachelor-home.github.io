@@ -185,25 +185,40 @@ const REGISTRATION_STATUS: Record<RegistrationRequest["status"], string> = {
   pending: "অপেক্ষমাণ", approved: "অনুমোদিত", rejected: "বাতিল",
 };
 
+/** বাংলা সংখ্যা ইংরেজিতে বদলে শুধু সংখ্যাগুলো নেওয়া — সংরক্ষিত
+ *  নম্বর বাংলা সংখ্যায় লেখা থাকলেও duplicate যাচাইয়ে মিলবে। */
+const enDigits = (v: string): string =>
+  (v || "").replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)));
+const digitsOf = (v: string): string => enDigits(v).replace(/\D/g, "");
+
 /** Registration duplicate যাচাই: একই NID বা WhatsApp নম্বরে
- *  বর্তমান বর্ডার থাকলে, কিংবা অপেক্ষমাণ/অনুমোদিত registration
- *  request থাকলে duplicate (বাতিল request আটকায় না)। অর্থবহ
- *  সংখ্যা থাকলেই মেলানো হয় — skip-এর চিহ্নমাত্র (-/+) থাকলে
- *  duplicate ধরা হয় না। Database RPC-তেও একই নিয়ম। */
+ *  বর্তমান (সক্রিয়) বর্ডার থাকলে, কিংবা অপেক্ষমাণ registration
+ *  request থাকলে duplicate। চলে যাওয়া (বিদায়ী) বর্ডার আবার
+ *  registration করতে পারবেন — তাঁর পুরনো অনুমোদিত request-ও
+ *  আটকাবে না; অনুমোদিত request শুধু তখনই আটকায় যখন ওই বর্ডার
+ *  এখনো সক্রিয় আছেন। বাতিল request আটকায় না। অর্থবহ সংখ্যা
+ *  থাকলেই মেলানো হয় — skip-এর চিহ্নমাত্র (-/+) থাকলে duplicate
+ *  ধরা হয় না, আর বাংলা সংখ্যায় লেখা নম্বরও ইংরেজিতে বদলে
+ *  মেলানো হয়। Database RPC-তেও একই নিয়ম। */
 const registrationDuplicate = (
   st: AppState, nid: string, mobile: string, exceptRequestId?: string
 ): boolean => {
-  const nidDigits = (nid || "").replace(/\D/g, "");
-  const mobileDigits = (mobile || "").replace(/\D/g, "");
+  const nidDigits = digitsOf(nid);
+  const mobileDigits = digitsOf(mobile);
   const nidHit = (v: string) =>
-    nidDigits.length >= 6 && (v || "").replace(/\D/g, "") === nidDigits;
+    nidDigits.length >= 6 && digitsOf(v) === nidDigits;
   const mobileHit = (v: string) =>
     mobileDigits.length >= 11 &&
-    (v || "").replace(/\D/g, "").slice(-11) === mobileDigits.slice(-11);
-  if (st.boarders.some((b) => nidHit(b.nid) || mobileHit(b.mobile))) return true;
-  return (st.registrationRequests || []).some((r) =>
-    r.id !== exceptRequestId && r.status !== "rejected" &&
-    (nidHit(r.nid) || mobileHit(r.mobile)));
+    digitsOf(v).slice(-11) === mobileDigits.slice(-11);
+  if (st.boarders.some((b) =>
+    b.status !== "left" && (nidHit(b.nid) || mobileHit(b.mobile)))) return true;
+  return (st.registrationRequests || []).some((r) => {
+    if (r.id === exceptRequestId) return false;
+    const blocks = !r.status || r.status === "pending" ||
+      (r.status === "approved" && st.boarders.some((b) =>
+        b.id === r.boarderId && b.status !== "left"));
+    return blocks && (nidHit(r.nid) || mobileHit(r.mobile));
+  });
 };
 
 /** Dining is never a fixed charge: always show the multiplication behind it
@@ -3749,8 +3764,10 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
           ].map(([k, v, sub]) => (
             <span key={k} className="min-w-0">
               <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-400">{k}</span>
-              <span className="block truncate text-[13px] font-bold text-slate-800">{v}</span>
-              {sub ? <span className="block truncate text-[10px] font-semibold text-slate-500">{sub}</span> : null}
+              {/* টাকার পুরো অঙ্ক দেখা যাবে — truncate নয়, দরকারে
+                  পরের লাইনে ভেঙে যাবে। */}
+              <span className="block break-words text-[13px] font-bold leading-tight text-slate-800">{v}</span>
+              {sub ? <span className="block break-words text-[10px] font-semibold leading-tight text-slate-500">{sub}</span> : null}
             </span>
           ))}
         </span>
@@ -4158,7 +4175,15 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
 
       {kpiList === "vacant" && (
         <Modal title="খালি সিট" onClose={() => setKpiList(null)}>
-          {totalSeats <= 0 ? (
+          {!selHasEntries && state.boarders.length > 0 ? (
+            // খালি মাসে কার্ডে ০ আর "হিসাব নেই" দেখায় — modal-এও
+            // একই কথা, বর্তমানের আসল সংখ্যা ওই মাসের বলে নয়।
+            <p className="rounded-2xl bg-sky-50 p-4 font-bold text-sky-900">
+              {selMonthLabel}-এ কোনো হিসাব নেই — তাই খালি সিটের সংখ্যা
+              ওই মাসের হিসাবে দেখানো যাচ্ছে না। অন্য মাস বেছে নিন, অথবা
+              “মাসিক হিসাব” page থেকে ওই মাসের হিসাব শুরু করুন।
+            </p>
+          ) : totalSeats <= 0 ? (
             <>
               <p className="rounded-2xl bg-violet-50 p-4 font-bold text-violet-900">
                 মোট সিট সংখ্যা এখনো বসানো হয়নি — তাই খালি সিট কয়টা, তা জানা যাচ্ছে না।
@@ -5199,7 +5224,7 @@ function WelcomeWhatsAppModal({ boarder, username, knownPin, showToast, onClose,
           </div>
         </Field>
         <Field label="Login password (common PIN) — বসিয়ে পাঠান">
-          <input className={inputClsCompact} value={pin} inputMode="numeric"
+          <input className={inputClsCompact} type="password" value={pin} inputMode="numeric"
             autoComplete="off" placeholder="বর্ডার পোর্টালের PIN বসান"
             onChange={(e) => setPin(e.target.value)} />
           <span className="mt-1 block text-sm text-slate-500">
@@ -5306,65 +5331,63 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
           name, mobile, facebook, nid, flatNumber, roomName,
           rent, joinDate, emergency, deposit, remarks,
         };
-        const missing = Object.entries(values).filter(([, v]) => v === "");
-        if (missing.length > 0) {
-          setErrors(Object.fromEntries(
-            missing.map(([k]) => [k, "এই ঘরটি পূরণ করুন"])));
-          setTimeout(() => document.getElementById("boarder-form-errors")
-            ?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
-          return;
+        // খালি ঘর আর (registration-এ) আসল-তথ্য যাচাই একসঙ্গেই
+        // চলবে — এক submit-এই খালি ঘর ও "-" দেওয়া ঘর সব লাল
+        // flag হবে, দুইবার submit করে আলাদা আলাদা জানতে হবে না।
+        const errs: Record<string, string> = {};
+        for (const [k, v] of Object.entries(values)) {
+          if (v === "") errs[k] = "এই ঘরটি পূরণ করুন";
         }
         if (strictRegistration) {
           // Registration-এ skip নেই: প্রতিটা ঘরে আসল তথ্য যাচাই।
           // বাংলা সংখ্যাও চলবে, যাচাইয়ের আগে ইংরেজি সংখ্যায় বদলে নেওয়া হয়।
-          const enDigits = (v: string) =>
-            v.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)));
-          const digitsOf = (v: string) => enDigits(v).replace(/\D/g, "");
+          // খালি ঘরের "পূরণ করুন" বার্তাটাই থাকবে, বাকিগুলোতে
+          // কোন তথ্যটা লাগবে তা বলা হবে।
           const lettersOf = (v: string) => (v.match(/\p{L}/gu) || []).length;
           const bdMobile = /^(880|00880)?01[3-9]\d{8}$/;
           const fb = fbLink(facebook);
           const fbPath = fb.replace(/^https?:\/\/(www\.|m\.)?(facebook|fb)\.com\//i, "");
-          const errs: Record<string, string> = {};
+          const flag = (k: string, msg: string) => { if (!errs[k]) errs[k] = msg; };
           if (name.trim().length < 3 || lettersOf(name) < 2)
-            errs.name = "আসল পুরো নাম লিখুন";
+            flag("name", "আসল পুরো নাম লিখুন");
           if (!bdMobile.test(digitsOf(mobile)))
-            errs.mobile = "আসল WhatsApp নম্বর দিন (01 দিয়ে শুরু 11 সংখ্যা)";
+            flag("mobile", "আসল WhatsApp নম্বর দিন (01 দিয়ে শুরু 11 সংখ্যা)");
           if (!fb || (fbPath.replace(/[^A-Za-z0-9]/g, "").length < 3 &&
               !/^profile\.php\?id=\d+/i.test(fbPath)))
-            errs.facebook = "আসল Facebook link বা username দিন";
+            flag("facebook", "আসল Facebook link বা username দিন");
           if (![10, 13, 17].includes(digitsOf(nid).length))
-            errs.nid = "আসল NID নম্বর দিন (10, 13 বা 17 সংখ্যা)";
+            flag("nid", "আসল NID নম্বর দিন (10, 13 বা 17 সংখ্যা)");
           if (!/^[0-9]+([/-][A-Za-z0-9]+)?$/.test(enDigits(flatNumber.trim())) ||
               floorOf(enDigits(flatNumber)) <= 0)
-            errs.flatNumber = "আসল ফ্ল্যাট নম্বর দিন (যেমন 603)";
+            flag("flatNumber", "আসল ফ্ল্যাট নম্বর দিন (যেমন 603)");
           if (!/^[A-Z0-9]{1,3}$/.test(normalizeRoomName(roomName)))
-            errs.roomName = "রুম বেছে নিন (A/B/C/D)";
+            flag("roomName", "রুম বেছে নিন (A/B/C/D)");
           if (!(Number(rent) > 0))
-            errs.rent = "আসল মাসিক ভাড়া বসান";
+            flag("rent", "আসল মাসিক ভাড়া বসান");
           if (!/^\d{4}-\d{2}-\d{2}$/.test(joinDate) ||
               Number.isNaN(Date.parse(joinDate)))
-            errs.joinDate = "যোগদানের আসল তারিখ বেছে নিন";
+            flag("joinDate", "যোগদানের আসল তারিখ বেছে নিন");
           if (lettersOf(emergency) < 2 ||
               !/(880|00880)?01[3-9]\d{8}/.test(digitsOf(emergency)))
-            errs.emergency = "অভিভাবকের নাম ও মোবাইল নম্বর দিন";
-          if (!(Number(deposit) >= 0))
-            errs.deposit = "জামানতের পরিমাণ বসান (না থাকলে ০)";
+            flag("emergency", "অভিভাবকের নাম ও মোবাইল নম্বর দিন");
+          if (deposit.trim() === "" || !(Number(deposit) >= 0))
+            flag("deposit", "জামানতের পরিমাণ বসান (না থাকলে ০)");
           if (remarks.trim().length < 3 || lettersOf(remarks) < 2)
-            errs.remarks = "মন্তব্য লিখুন (কিছু না থাকলে তা-ই লিখুন)";
-          if (Object.keys(errs).length > 0) {
-            setErrors(errs);
-            setTimeout(() => document.getElementById("boarder-form-errors")
-              ?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
-            return;
-          }
+            flag("remarks", "মন্তব্য লিখুন (কিছু না থাকলে তা-ই লিখুন)");
+        }
+        if (Object.keys(errs).length > 0) {
+          setErrors(errs);
+          setTimeout(() => document.getElementById("boarder-form-errors")
+            ?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+          return;
         }
         setErrors({});
-        const mobileDigits = mobile.replace(/\D/g, "");
+        const mobileDigits = digitsOf(mobile);
         if (!strictRegistration && mobileDigits && !/^(880)?01\d{9}$/.test(mobileDigits) &&
             !confirm("WhatsApp নম্বরটি ঠিক মনে হচ্ছে না (11 সংখ্যার 01 দিয়ে শুরু হওয়ার কথা)। তবু সংরক্ষণ করবেন?")) return;
         const dup = mobileDigits.length >= 11 && state.boarders.some((x: Boarder) =>
           x.id !== initial?.id && x.status === "active" &&
-          x.mobile.replace(/\D/g, "").endsWith(mobileDigits.slice(-11)));
+          digitsOf(x.mobile).endsWith(mobileDigits.slice(-11)));
         if (dup && !confirm("এই WhatsApp নম্বরে আরেকজন বর্তমান বর্ডার আছেন। তবু যোগ করবেন?")) return;
         setSaving(true);
         try {
@@ -7492,7 +7515,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
             "নিজের সব তথ্য পূরণ করুন — নাম, WhatsApp নম্বর, Facebook link, NID, ফ্ল্যাট, রুম, ভাড়া, যোগদানের তারিখ, জরুরি যোগাযোগ (অভিভাবকের নাম ও মোবাইল নম্বর), জামানত আর মন্তব্য। সব ঘরে আসল তথ্য দিতে হবে — কোনো ঘর skip করা যাবে না, - বা + দিলে চলবে না। শুধু ছবি ঐচ্ছিক, চাইলে দিতে পারবেন, না দিলেও চলবে। WhatsApp নম্বরটা ঠিকমতো বসাবেন — ওই নম্বরেই login-এর তথ্য যাবে।",
             "“স্মার্ট হোমে যোগ দিন” চাপলেই request অফিসের কাছে পৌঁছে যাবে।",
             "অফিস যাচাই করে approve করলে আপনার WhatsApp নম্বরে বর্ডার পোর্টালের User ID আর login PIN পাঠানো হবে — ওই User ID ও PIN দিয়েই পোর্টালে ঢুকবেন।",
-            "একই NID বা WhatsApp নম্বরে দুইবার registration করা যাবে না। তথ্য ভুল দিয়ে থাকলে অফিসে যোগাযোগ করুন।",
+            "একই NID বা WhatsApp নম্বরে দুইবার registration করা যাবে না। তথ্য ভুল দিয়ে থাকলে অফিসে যোগাযোগ করুন। তবে আগে বর্ডার থেকে চলে গিয়ে থাকলে (বিদায়ী) আবার নতুন করে registration করা যাবে।",
           ],
         },
         {
@@ -7547,7 +7570,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
             "পোর্টালে ঢুকে “আজকের মিল” অংশে যান।",
             "আজ কয়টা মিল খাবেন বেছে নিন — ০, ১, ২ বা ৩ মিল — তারপর “মিল জমা দিন” চাপুন।",
             "ভুল হলে আজকের মধ্যেই আবার বেছে “মিল বদলে দিন” চাপলেই ঠিক হয়ে যাবে। পরের দিন আগের দিনের মিল বদলানো যাবে না — ভুল থাকলে অফিসে জানান।",
-            "মিল মাসের হিসাবে নিজে থেকে যোগ হবে — ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট। ওই অংশেই চলতি মাসে মোট কয় মিল দিয়েছেন আর দিন অনুযায়ী তালিকা দেখা যাবে।",
+            "মিল মাসের হিসাবে নিজে থেকে যোগ হবে — ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট। ওই অংশেই চলতি মাসে হিসাবে মোট কয় মিল আর পোর্টাল থেকে কয় মিল দিয়েছেন, দুটোই দেখা যাবে, সঙ্গে দিন অনুযায়ী তালিকা। হিসাবের মোট অফিস থেকে হাতে ঠিক করা থাকলে পোর্টালের মোটের সঙ্গে অমিল হতে পারে — চার্জ হিসাবের মোট দিয়েই হবে, অমিল থাকলে অফিসে জানান।",
             "ডাইনিং বন্ধ থাকলে বা মাসের হিসাব লক হয়ে গেলে মিল দেওয়া যাবে না — তখন অফিসে যোগাযোগ করুন।",
           ],
         },
@@ -7855,18 +7878,18 @@ function AdminGuideline() {
         {
           heading: "Registration request approve করা",
           steps: [
-            "নতুন বর্ডার বর্ডার পোর্টালের ভিতর থেকে “স্মার্ট হোমে যোগ দিন” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, যোগদানের তারিখ, জরুরি যোগাযোগ, জামানত, মন্তব্য) পাঠালে request “চিঠি বক্স” tab-এ আলাদা সবুজ কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে। Registration-এ কোনো ঘর skip করা যায় না — শুধু ছবি ঐচ্ছিক, বাকি সব ঘরে আসল তথ্য দিয়েই পাঠাতে হয়। (Admin panel-এর “বর্ডার যোগ করুন” form-এ skip-এর চিহ্ন দেওয়ার নিয়ম আগের মতোই আছে।)",
+            "নতুন বর্ডার বর্ডার পোর্টালের ভিতর থেকে “স্মার্ট হোমে যোগ দিন” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, যোগদানের তারিখ, জরুরি যোগাযোগ, জামানত, মন্তব্য) পাঠালে request “চিঠি বক্স” tab-এ সবার ওপরে আলাদা টিল (সবুজাভ নীল) রঙের কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে। Registration-এ কোনো ঘর skip করা যায় না — শুধু ছবি ঐচ্ছিক, বাকি সব ঘরে আসল তথ্য দিয়েই পাঠাতে হয়। (Admin panel-এর “বর্ডার যোগ করুন” form-এ skip-এর চিহ্ন দেওয়ার নিয়ম আগের মতোই আছে।)",
             "তথ্য যাচাই করে “Approve করুন” চাপুন — তিনি বর্ডার তালিকায় যোগ হবেন, তাঁর User ID তৈরি হবে আর চলতি খোলা মাসের হিসাবে তাঁর entry বসে যাবে।",
             "Approve-এর পরপরই “WhatsApp-এ User ID পাঠান” ধাপ আসবে — বর্ডার পোর্টালের common PIN বসিয়ে বাটন চাপলেই তাঁর WhatsApp chat খুলবে তৈরি messageসহ (স্বাগতম, User ID, login PIN, পোর্টালের link)। Phone-এ WhatsApp app খুলবে, message-টা পাঠিয়ে দিলেই হবে। PIN শুধু ওই message-এই যায় — website-এ কোথাও সংরক্ষণ বা log হয় না।",
             "তখন পাঠাতে না পারলে পরে চিঠি বক্স tab-এর অনুমোদিত কার্ড থেকেও “WhatsApp-এ User ID পাঠান” বাটনে আবার পাঠানো যাবে। WhatsApp নম্বর না থাকলে message copy করে অন্য উপায়ে পাঠান।",
             "তথ্য ঠিক না হলে “বাতিল করুন” — তিনি বর্ডার তালিকায় যোগ হবেন না, পরে ঠিক তথ্য দিয়ে আবার registration করা যাবে।",
-            "একই NID বা WhatsApp নম্বরে আগেই বর্ডার বা অপেক্ষমাণ/অনুমোদিত request থাকলে duplicate registration আটকে যাবে, কার্ডেও সতর্কতা দেখা যাবে।",
+            "একই NID বা WhatsApp নম্বরে আগেই সক্রিয় বর্ডার বা অপেক্ষমাণ request থাকলে duplicate registration আটকে যাবে, কার্ডেও সতর্কতা দেখা যাবে। চলে যাওয়া (বিদায়ী) বর্ডার আবার registration করতে পারবেন — তাঁর পুরনো অনুমোদিত request ফিরে আসা আটকাবে না।",
           ],
         },
         {
           heading: "Send Money Request approve করা",
           steps: [
-            "বর্ডার বিকাশ/নগদে টাকা পাঠিয়ে পোর্টাল থেকে Send Money Request পাঠালে তা “চিঠি বক্স” tab-এর ওপরে আলাদা সবুজ কার্ডে আসবে — বর্ডারের নাম, username, ফ্ল্যাট/রুম, পরিমাণ, মাধ্যম, transaction ID, পাঠানো নম্বর আর সময়সহ। অপেক্ষমাণ request সবার আগে থাকবে।",
+            "বর্ডার বিকাশ/নগদে টাকা পাঠিয়ে পোর্টাল থেকে Send Money Request পাঠালে তা “চিঠি বক্স” tab-এ আলাদা সবুজ কার্ডে আসবে — registration কার্ডগুলোর পরে, অভিযোগের কার্ডগুলোর আগে। কার্ডে বর্ডারের নাম, username, ফ্ল্যাট/রুম, পরিমাণ, মাধ্যম, transaction ID, পাঠানো নম্বর আর সময় থাকবে। অপেক্ষমাণ request সবার আগে থাকবে।",
             "প্রথমে নিজের বিকাশ/নগদে transaction ID-টা মিলিয়ে নিন — কার্ডে ID-র পাশের copy বাটনে ID copy করা যাবে। পরিমাণ আর পাঠানো নম্বরও মিলিয়ে দেখুন।",
             "সব ঠিক থাকলে “Approve করুন” চাপুন — টাকাটা সর্বশেষ খোলা মাসের হিসাবে ওই বর্ডারের আদায় হিসেবে যোগ হবে, মাধ্যম ও transaction IDসহ রশিদ তৈরি হবে, আর কে approve করলেন তা Admin Log-এ নামসহ যাবে। বর্ডার পোর্টালে “অনুমোদিত” ও রশিদ নম্বর দেখতে পাবেন।",
             "টাকা না এসে থাকলে বা ID মিল না হলে “বাতিল করুন” — হিসাবে কোনো টাকা যোগ হবে না, বর্ডার পোর্টালে “বাতিল” দেখতে পাবেন। বাতিলের পর ঠিক ID দিয়ে আবার request পাঠানো যাবে।",
@@ -7952,14 +7975,14 @@ function AdminGuideline() {
             "সেটিংস → অ্যাডমিন ব্যবস্থাপনা → “Admin যোগ করুন” box-এ যান।",
             "Name, Email, Login Password আর Role (Admin বা Moderator) বসিয়ে “Add” চাপুন। Password কমপক্ষে ৬ অক্ষর, আপনিই বসিয়ে দেবেন।",
             "তারপর email আর password তাঁকে বুঝিয়ে দিন — তিনি শুধু login করবেন, নিজে account খুলতে হবে না।",
-            "ওই email-এ আগেই account থাকলে password বদলাবে না, শুধু ভূমিকা যোগ হবে — screen-এ তা জানিয়ে দেওয়া হবে।",
+            "ওই email-এ আগেই account থাকলে নিরাপত্তার জন্য নিয়োগ থেমে যাবে — ভূমিকাও যোগ হবে না, password-ও বদলাবে না, screen-এ তা জানিয়ে দেওয়া হবে। তখন account-টা সত্যিই তাঁর নিজের কিনা নিশ্চিত হয়ে, তিনি login page-এ “Password ভুলে গেছেন?” দিয়ে নিজের password বসানোর পর আবার নিয়োগের চেষ্টা করুন।",
           ],
         },
         {
           heading: "ভূমিকা বদল ও বন্ধ করা",
           steps: [
             "অ্যাডমিন ব্যবস্থাপনার তালিকা থেকে কারো Role বদলানো যাবে — Moderator থেকে Admin বা উল্টোটা।",
-            "কাউকে বন্ধ (Deactivate) করলে তিনি আর login করে হিসাব দেখতে পারবেন না; দরকার হলে আবার চালু (Activate) করা যাবে।",
+            "কাউকে বন্ধ (Deactivate) করলে তিনি আর login করে হিসাব দেখতে পারবেন না; দরকার হলে আবার চালু (Activate) করা যাবে। বন্ধ থাকা অবস্থায় তাঁর নাম বা ভূমিকা বদলে Save করলেও তিনি নিজে থেকে চালু হবেন না — চালু করতে আলাদা করে Activate চাপতে হবে।",
             "দায়িত্ব হস্তান্তরের সময় নতুন দায়িত্বপ্রাপ্তকে Admin করে email ও password বুঝিয়ে দিন; তিনি চাইলে আগের Admin-কে বন্ধ করে দিতে পারবেন।",
             "শেষ সক্রিয় Admin-কে বন্ধ বা Moderator করা যাবে না।",
           ],
@@ -8127,6 +8150,15 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
     (m: BillingMonth) => m.year === todayY && m.month === todayM);
   const mealLocked = Boolean(mealMonth?.locked);
   const chosenMeal = mealChoice ?? (todayMeal ? todayMeal.count : null);
+  // হিসাবে মোট মিল (entry-র mealCount — হাতে বসানো/ঠিক করাসহ):
+  // ডাইনিং চার্জ এই সংখ্যা দিয়েই হয়, তাই কার্ডে পোর্টালের
+  // মোটের পাশাপাশি এটাও দেখাতে হবে, নইলে হিসাবে ২৪ মিলের
+  // চার্জ আর কার্ডে ০ মিল দেখে অসঙ্গতি মনে হবে।
+  const mealEntry = mealMonth
+    ? state.entries.find((e: BillingEntry) =>
+        e.monthId === mealMonth.id && e.boarderId === me.id)
+    : undefined;
+  const accountMealTotal = mealEntry ? mealEntry.mealCount : null;
 
   return (
     <div className="animate-rise space-y-3.5 sm:space-y-5">
@@ -8147,7 +8179,16 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
               </p>
             </div>
           </div>
-          <button className="glass inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition hover:bg-white/25 active:scale-[0.97]" onClick={() => { setUsername(""); setPin(""); onLogout(); }}>
+          <button className="glass inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition hover:bg-white/25 active:scale-[0.97]" onClick={() => {
+            // Logout-এ সব form-এর লেখা মুছে যাবে — পরের জন login
+            // করে আগের জনের টাকার তথ্য/অভিযোগ/মিল পছন্দ দেখবেন না।
+            setUsername(""); setPin("");
+            setCategory("রক্ষণাবেক্ষণ"); setDescription("");
+            setMrAmount(""); setMrMethod("bkash"); setMrTrxId("");
+            setMrSender(""); setMrNote(""); setMrBusy(false);
+            setMealChoice(null); setMealBusy(false);
+            onLogout();
+          }}>
             <LogOut size={16} /> লগআউট
           </button>
         </div>
@@ -8223,7 +8264,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
         ) : mealLocked ? (
           <p className="text-[15px] leading-relaxed text-slate-600">
             {monthLabel(todayY, todayM)} মাসের হিসাব লক করা আছে, তাই এখন মিল দেওয়া যাবে না।
-            এই মাসে মোট <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b> দিয়েছেন।
+            পোর্টাল থেকে এই মাসে মোট <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b> দিয়েছেন।
           </p>
         ) : (
           <>
@@ -8261,11 +8302,33 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             )}
           </>
         )}
-        <p className="mt-4 border-t border-dashed border-slate-200 pt-3 text-[15px] text-slate-700">
-          {monthLabel(todayY, todayM)} মাসে মোট মিল:{" "}
-          <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b>
-          {mealMonth && thisMonthMealTotal > 0 &&
-            <> · ডাইনিং চার্জ প্রায় <b className="text-slate-900">{money(thisMonthMealTotal * mealMonth.mealRate)}</b> ({bnNum(thisMonthMealTotal)} মিল × {money(mealMonth.mealRate)})</>}
+        <p className="mt-4 border-t border-dashed border-slate-200 pt-3 text-[15px] leading-relaxed text-slate-700">
+          {accountMealTotal !== null ? (
+            <>
+              {monthLabel(todayY, todayM)} মাসে হিসাবে মোট{" "}
+              <b className="text-slate-900">{bnNum(accountMealTotal)} মিল</b>
+              {" "}· পোর্টাল থেকে <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b>
+              {mealMonth && (mealEntry?.diningEnabled === false
+                ? <> · ডাইনিং বন্ধ, তাই ডাইনিং চার্জ নেই</>
+                : <> · ডাইনিং চার্জ <b className="text-slate-900">{money(accountMealTotal * mealMonth.mealRate)}</b> ({bnNum(accountMealTotal)} মিল × {money(mealMonth.mealRate)})</>)}
+              {accountMealTotal !== thisMonthMealTotal &&
+                <span className="block text-sm text-slate-500">
+                  হিসাবে মিল সংখ্যাটা অফিস থেকে হাতে বসানো/ঠিক করা থাকতে পারে —
+                  ডাইনিং চার্জ হিসাবের মোট মিল দিয়েই হয়। অমিল থাকলে অফিসে জানান।
+                </span>}
+            </>
+          ) : (
+            <>
+              {monthLabel(todayY, todayM)} মাসে পোর্টাল থেকে মোট{" "}
+              <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b>
+              {mealMonth && thisMonthMealTotal > 0 &&
+                <> · ডাইনিং চার্জ প্রায় <b className="text-slate-900">{money(thisMonthMealTotal * mealMonth.mealRate)}</b> ({bnNum(thisMonthMealTotal)} মিল × {money(mealMonth.mealRate)})</>}
+              <span className="block text-sm text-slate-500">
+                এই মাসের হিসাবে মিল এখনো বসেনি — হিসাব শুরু হলে
+                পোর্টালের মোট মিল হিসাবেই বসে যাবে।
+              </span>
+            </>
+          )}
         </p>
         {thisMonthMeals.length > 0 && (
           <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
