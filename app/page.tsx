@@ -11,13 +11,13 @@ import {
 } from "lucide-react";
 import type {
   Actor, AppState, AuditEntry, BillingEntry, BillingMonth, Boarder,
-  Expense, MealEntry, MoneyRequest, Payment, Ticket,
+  Expense, MealEntry, MoneyRequest, Payment, RegistrationRequest, Ticket,
 } from "@/lib/types";
 import {
   CLOUD_MODE, createEditorAccount, fetchCloudState, fetchEditorProfile,
   fetchPublicSettings, listEditors, portalLogin, portalSubmitMeal,
   portalSubmitMoneyRequest,
-  portalSubmitTicket,
+  portalSubmitTicket, submitRegistrationRequest,
   saveCloudState, setEditorActive, setPortalPin, stateForCloud, supabase,
   upsertEditor,
   type EditorProfile, type EditorRecord,
@@ -181,6 +181,31 @@ const MONEY_REQUEST_STATUS: Record<MoneyRequest["status"], string> = {
   pending: "অপেক্ষমাণ", approved: "অনুমোদিত", rejected: "বাতিল",
 };
 
+const REGISTRATION_STATUS: Record<RegistrationRequest["status"], string> = {
+  pending: "অপেক্ষমাণ", approved: "অনুমোদিত", rejected: "বাতিল",
+};
+
+/** Registration duplicate যাচাই: একই NID বা WhatsApp নম্বরে
+ *  বর্তমান বর্ডার থাকলে, কিংবা অপেক্ষমাণ/অনুমোদিত registration
+ *  request থাকলে duplicate (বাতিল request আটকায় না)। অর্থবহ
+ *  সংখ্যা থাকলেই মেলানো হয় — skip-এর চিহ্নমাত্র (-/+) থাকলে
+ *  duplicate ধরা হয় না। Database RPC-তেও একই নিয়ম। */
+const registrationDuplicate = (
+  st: AppState, nid: string, mobile: string, exceptRequestId?: string
+): boolean => {
+  const nidDigits = (nid || "").replace(/\D/g, "");
+  const mobileDigits = (mobile || "").replace(/\D/g, "");
+  const nidHit = (v: string) =>
+    nidDigits.length >= 6 && (v || "").replace(/\D/g, "") === nidDigits;
+  const mobileHit = (v: string) =>
+    mobileDigits.length >= 11 &&
+    (v || "").replace(/\D/g, "").slice(-11) === mobileDigits.slice(-11);
+  if (st.boarders.some((b) => nidHit(b.nid) || mobileHit(b.mobile))) return true;
+  return (st.registrationRequests || []).some((r) =>
+    r.id !== exceptRequestId && r.status !== "rejected" &&
+    (nidHit(r.nid) || mobileHit(r.mobile)));
+};
+
 /** Dining is never a fixed charge: always show the multiplication behind it
  *  (মিল সংখ্যা × মিল রেট) wherever the charge appears, so a figure like
  *  ৳১,০০০ never looks like a preset amount. Both numbers are Admin/Moderator-entered:
@@ -212,7 +237,7 @@ function initialState(): AppState {
       // (মালিকের নির্দেশ 2026-12-25; চলমান হিসাবের মান বদলায় না)।
       mealRate: SAMPLE_MEAL_RATE, wifiAmount: SAMPLE_WIFI, dueDate: "", locked: false,
     }],
-    entries: [], payments: [], notices: [], tickets: [], expenses: [], moneyRequests: [], mealEntries: [], audit: [],
+    entries: [], payments: [], notices: [], tickets: [], expenses: [], moneyRequests: [], mealEntries: [], registrationRequests: [], audit: [],
     boarderCounter: 0, receiptCounter: 0,
   };
 }
@@ -295,6 +320,27 @@ function migrateState(raw: unknown): AppState | null {
       count: Math.min(3, Math.max(0, Math.round(Number(x.count) || 0))),
       createdAt: x.createdAt || "", updatedAt: x.updatedAt || x.createdAt || "",
     }));
+  // Registration request পরে যোগ হয়েছে (2026-12-26) — পুরনো
+  // তথ্য/backup-এ না থাকলে খালি তালিকা ধরা হয়।
+  const registrationRequests: RegistrationRequest[] =
+    (Array.isArray(p.registrationRequests) ? p.registrationRequests : [])
+      .filter((x: any) => x && typeof x === "object")
+      .map((x: any) => ({
+        id: x.id || uid(), name: x.name || "", mobile: x.mobile || "",
+        facebook: x.facebook || "", nid: x.nid || "",
+        photo: typeof x.photo === "string" &&
+          x.photo.startsWith("data:image/jpeg;base64,") && x.photo.length <= 60000
+          ? x.photo : "",
+        emergency: x.emergency || "", joinDate: x.joinDate || "",
+        flatNumber: x.flatNumber || "", roomName: x.roomName || "",
+        rent: Number(x.rent) || 0, wifi: !!x.wifi, dining: !!x.dining,
+        deposit: Number(x.deposit) || 0, remarks: x.remarks || "",
+        status: (x.status === "approved" || x.status === "rejected"
+          ? x.status : "pending") as RegistrationRequest["status"],
+        createdAt: x.createdAt || "", updatedAt: x.updatedAt || x.createdAt || "",
+        reviewedBy: roleLabel(x.reviewedBy || ""), reviewedAt: x.reviewedAt || "",
+        boarderId: x.boarderId || "",
+      }));
   // Facebook link ও NID পরে যোগ হয়েছে (2026-12-25) — পুরনো
   // তথ্য/backup-এ না থাকলে খালি ধরা হয়, পুরনো হিসাব ভাঙে না।
   const normBoarders = (list: any[]) => (list || []).map((b: any) => ({
@@ -306,7 +352,7 @@ function migrateState(raw: unknown): AppState | null {
       b.photo.startsWith("data:image/jpeg;base64,") && b.photo.length <= 60000
       ? b.photo : "",
   }));
-  if (p.version === 2) return { ...relabel(p), settings, expenses, moneyRequests, mealEntries, boarders: normBoarders(p.boarders) } as AppState;
+  if (p.version === 2) return { ...relabel(p), settings, expenses, moneyRequests, mealEntries, registrationRequests, boarders: normBoarders(p.boarders) } as AppState;
   if (p.version !== 1 || !Array.isArray(p.rooms) || !Array.isArray(p.seats)) return null;
   const roomNum = (id: string | null) => p.rooms.find((r: any) => r.id === id)?.number || "";
   const seatLabel = (id: string | null) => p.seats.find((x: any) => x.id === id)?.label || "";
@@ -327,7 +373,7 @@ function migrateState(raw: unknown): AppState | null {
     payments: relabel(p).payments, notices: relabel(p).notices,
     tickets: dropOrphanTickets(p.tickets, p.boarders)
       .map((t: any) => ({ ...t, locationSnapshot: t.roomNumber || "" })),
-    audit: relabel(p).audit, expenses, moneyRequests, mealEntries,
+    audit: relabel(p).audit, expenses, moneyRequests, mealEntries, registrationRequests,
     boarderCounter: p.boarderCounter || 0, receiptCounter: p.receiptCounter || 0,
   };
 }
@@ -449,6 +495,7 @@ function mergeStates(
     expenses: mergeList(base.expenses || [], local.expenses || [], remote.expenses || []),
     moneyRequests: mergeList(base.moneyRequests || [], local.moneyRequests || [], remote.moneyRequests || []),
     mealEntries: mergeList(base.mealEntries || [], local.mealEntries || [], remote.mealEntries || []),
+    registrationRequests: mergeList(base.registrationRequests || [], local.registrationRequests || [], remote.registrationRequests || []),
     audit: mergeList(base.audit, local.audit, remote.audit)
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
       .slice(0, 1000),
@@ -459,7 +506,7 @@ function mergeStates(
   return { merged, bothChanged };
 }
 
-type View = "home" | "editor" | "portal" | "guide";
+type View = "home" | "editor" | "portal" | "register" | "guide";
 type Tab = "overview" | "flats" | "ledger" | "meals" | "expenses" | "notices" | "tickets" | "audit" | "settings" | "guide";
 
 const inputCls =
@@ -821,6 +868,7 @@ export default function Page() {
   // Android/mobile three-bar menu (মালিকের নির্দেশ 2026-12-26):
   // phone-এ tab bar-এর বদলে drawer + নিচে bottom navigation।
   const [menuOpen, setMenuOpen] = useState(false);
+  const [regDoneName, setRegDoneName] = useState<string | null>(null);
   useEffect(() => {
     if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1740,6 +1788,110 @@ export default function Page() {
     showToast("Request বাতিল করা হয়েছে — হিসাবে কোনো টাকা যোগ হয়নি।");
   };
 
+  // ---------- Registration request approve / বাতিল (2026-12-26) ----------
+  // নতুন বর্ডার নিজে registration করে request পাঠান, তা অভিযোগ
+  // box-এ আসে। Approve করলে বর্ডার তালিকায় যোগ হয় (username
+  // তৈরি হয়) আর WhatsApp-এ User ID + common PIN পাঠানোর ধাপ
+  // আসে — PIN Admin নিজে বসিয়ে পাঠান, কোথাও সংরক্ষণ/log হয় না।
+  const [welcomeTarget, setWelcomeTarget] =
+    useState<{ boarder: Boarder; username: string } | null>(null);
+
+  const approveRegistration = (req: RegistrationRequest) => {
+    if (req.status !== "pending") { showToast("এই request-এর সিদ্ধান্ত আগেই হয়ে গেছে।"); return; }
+    if (registrationDuplicate(state, req.nid, req.mobile, req.id)) {
+      showToast("একই NID বা WhatsApp নম্বরে আগেই বর্ডার/request আছে — duplicate approve করা যাবে না। যাচাই করে এই request বাতিল করুন।");
+      return;
+    }
+    if (!confirm(
+      `${req.name}-এর registration approve করবেন?\n\n` +
+      `ফ্ল্যাট ${req.flatNumber} · রুম ${req.roomName} · ভাড়া ${money(req.rent)}\n` +
+      `WhatsApp: ${req.mobile}\n\n` +
+      `Approve হলে তিনি বর্ডার তালিকায় যোগ হবেন, তাঁর User ID তৈরি হবে, ` +
+      `তারপর WhatsApp-এ User ID ও login PIN পাঠানোর ধাপ আসবে।`
+    )) return;
+    const boarder: Boarder = {
+      id: uid(),
+      code: `SBH-${String(state.boarderCounter + 1).padStart(4, "0")}`,
+      name: req.name, mobile: req.mobile, facebook: req.facebook,
+      nid: req.nid, photo: req.photo, emergency: req.emergency,
+      joinDate: req.joinDate, leaveDate: "",
+      flatNumber: req.flatNumber, roomName: req.roomName,
+      rent: req.rent, wifi: req.wifi, dining: req.dining,
+      deposit: req.deposit, status: "active", remarks: req.remarks,
+    };
+    const latestOpenMonth = [...state.months]
+      .filter((m) => !m.locked)
+      .sort((a, b2) => monthOrderOf(b2) - monthOrderOf(a))[0];
+    let approved = false;
+    commit((st) => {
+      const cur = (st.registrationRequests || []).find((r) => r.id === req.id);
+      if (!cur || cur.status !== "pending" ||
+          registrationDuplicate(st, req.nid, req.mobile, req.id)) return st;
+      st.boarderCounter += 1;
+      boarder.code = `SBH-${String(st.boarderCounter).padStart(4, "0")}`;
+      st.boarders.push(boarder);
+      if (latestOpenMonth) {
+        st = ensureEntries(st, latestOpenMonth);
+        st.entries = st.entries.map((e) =>
+          e.monthId === latestOpenMonth.id && e.boarderId === boarder.id
+            ? { ...e, runningRent: boarder.rent,
+                wifiBill: boarder.wifi ? latestOpenMonth.wifiAmount : 0,
+                diningEnabled: boarder.dining,
+                flatSnapshot: boarder.flatNumber, roomSnapshot: boarder.roomName }
+            : e);
+      }
+      const now = new Date().toISOString();
+      st.registrationRequests = (st.registrationRequests || []).map((r) =>
+        r.id === req.id
+          ? { ...r, status: "approved" as const, reviewedBy: actorName,
+              reviewedAt: now, updatedAt: now, boarderId: boarder.id }
+          : r);
+      approved = true;
+      return st;
+    }, {
+      summary: `Registration অনুমোদন: ${req.name} (ফ্ল্যাট ${req.flatNumber} · রুম ${req.roomName}) — বর্ডার তালিকায় যোগ`,
+    });
+    if (!approved) {
+      showToast("Approve করা যায়নি — request-টি এর মধ্যে বদলে গেছে কিনা দেখুন।");
+      return;
+    }
+    const username =
+      boarderUsernames([...state.boarders, boarder]).get(boarder.id) || "";
+    showToast(`${req.name} বর্ডার তালিকায় যোগ হয়েছেন — এখন WhatsApp-এ User ID ও PIN পাঠান।`);
+    setWelcomeTarget({ boarder, username });
+  };
+
+  const rejectRegistration = (req: RegistrationRequest) => {
+    if (req.status !== "pending") { showToast("এই request-এর সিদ্ধান্ত আগেই হয়ে গেছে।"); return; }
+    if (!confirm(
+      `${req.name}-এর registration request বাতিল করবেন?\n\n` +
+      `বাতিল করলে তিনি বর্ডার তালিকায় যোগ হবেন না। পরে ঠিক তথ্য দিয়ে আবার registration করা যাবে।`
+    )) return;
+    const now = new Date().toISOString();
+    commit((st) => {
+      st.registrationRequests = (st.registrationRequests || []).map((r) =>
+        r.id === req.id && r.status === "pending"
+          ? { ...r, status: "rejected" as const, reviewedBy: actorName,
+              reviewedAt: now, updatedAt: now }
+          : r);
+      return st;
+    }, {
+      summary: `Registration বাতিল: ${req.name} (ফ্ল্যাট ${req.flatNumber} · রুম ${req.roomName})`,
+    });
+    showToast("Registration request বাতিল করা হয়েছে — বর্ডার তালিকায় যোগ হয়নি।");
+  };
+
+  /** Approved বর্ডারকে আবার User ID পাঠানোর ধাপ (অভিযোগ box-এর
+   *  অনুমোদিত কার্ড থেকে) — username বর্তমান তালিকা থেকে হিসাব হয়। */
+  const resendWelcome = (req: RegistrationRequest) => {
+    const b = boarderById(req.boarderId);
+    if (!b) { showToast("এই বর্ডারকে তালিকায় পাওয়া যাচ্ছে না।"); return; }
+    setWelcomeTarget({
+      boarder: b,
+      username: boarderUsernames(state.boarders).get(b.id) || "",
+    });
+  };
+
   // ---------- নমুনা তথ্য (সব category বোঝার জন্য) ----------
   // মালিকের নির্দেশে (2026-12-25) Settings-এর নমুনা যোগ/মোছার UI আপাতত
   // সরানো — নমুনা বর্ডার edit করেই আসল তথ্য বসানো হবে। Code রাখা আছে,
@@ -1956,7 +2108,8 @@ export default function Page() {
   ];
   const tabBadge = (id: Tab): number => id === "tickets"
     ? state.tickets.filter((x) => x.status === "pending").length +
-      (state.moneyRequests || []).filter((x) => x.status === "pending").length
+      (state.moneyRequests || []).filter((x) => x.status === "pending").length +
+      (state.registrationRequests || []).filter((x) => x.status === "pending").length
     : id === "overview" ? activeBoarders.length : 0;
   const saveStatus = !CLOUD_MODE ? null : {
     label: cloudStatus === "saving" ? "অনলাইনে সংরক্ষণ হচ্ছে…"
@@ -1986,6 +2139,7 @@ export default function Page() {
   const publicMenu: { view: View; label: string; icon: typeof Home }[] = [
     { view: "home", label: "প্রথম পেজ", icon: Home },
     { view: "portal", label: "বর্ডার পোর্টাল", icon: UserRound },
+    { view: "register", label: "রেজিস্ট্রেশন করুন", icon: ClipboardList },
     { view: "editor", label: "অ্যাডমিন লগইন", icon: KeyRound },
     { view: "guide", label: "গাইডলাইন বুক", icon: BookOpen },
   ];
@@ -2084,6 +2238,12 @@ export default function Page() {
                     <span className="min-w-0 flex-1 truncate">বর্ডার পোর্টাল</span>
                     <ChevronRight size={16} className="text-slate-300" />
                   </button>
+                  <button type="button" onClick={() => goViewMobile("register")}
+                    className={drawerItemCls(view === "register")}>
+                    <ClipboardList size={19} className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">রেজিস্ট্রেশন করুন</span>
+                    <ChevronRight size={16} className="text-slate-300" />
+                  </button>
                 </div>
               </>
             ) : (
@@ -2173,8 +2333,11 @@ export default function Page() {
                 থাকা, ডাইনিং আর ওয়াইফাই — সব এক ঠিকানায়। নিজের হিসাব দেখুন পোর্টালেই, যেকোনো সময়, যেকোনো জায়গা থেকে।
               </p>
               <div className="mt-5 grid grid-cols-2 gap-2.5 sm:mt-8 sm:flex sm:flex-wrap sm:justify-center sm:gap-3">
-                <button className="col-span-2 inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-3 text-[16px] font-bold text-white shadow-xl shadow-orange-600/35 transition hover:brightness-110 active:scale-[0.98] sm:col-span-1 sm:px-7" onClick={() => setView("portal")}>
+                <button className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-3 text-[16px] font-bold text-white shadow-xl shadow-orange-600/35 transition hover:brightness-110 active:scale-[0.98] sm:px-7" onClick={() => setView("portal")}>
                   <UserRound size={19} /> বর্ডার পোর্টাল <ArrowRight size={17} />
+                </button>
+                <button className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-teal-500 to-emerald-600 px-4 py-3 text-[16px] font-bold text-white shadow-xl shadow-emerald-700/35 transition hover:brightness-110 active:scale-[0.98] sm:px-7" onClick={() => { setRegDoneName(null); setView("register"); }}>
+                  <ClipboardList size={19} /> রেজিস্ট্রেশন করুন
                 </button>
                 <button className="glass inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl px-3 py-3 text-[15px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98] sm:min-h-[52px] sm:px-7 sm:text-[16px]" onClick={() => setView("editor")}>
                   <KeyRound size={19} /> অ্যাডমিন লগইন
@@ -2315,6 +2478,113 @@ export default function Page() {
     );
   }
 
+  // ---------- বর্ডার registration (public, login ছাড়া) ----------
+  if (view === "register") {
+    const submitRegistration = async (b: Boarder): Promise<boolean> => {
+      const payload = {
+        name: b.name, mobile: b.mobile, facebook: b.facebook, nid: b.nid,
+        photo: b.photo, emergency: b.emergency, joinDate: b.joinDate,
+        flatNumber: b.flatNumber, roomName: b.roomName, rent: b.rent,
+        wifi: b.wifi, dining: b.dining, deposit: b.deposit,
+        remarks: b.remarks,
+      };
+      if (CLOUD_MODE) {
+        try {
+          const res = await submitRegistrationRequest(payload);
+          if (res === "duplicate") {
+            showToast("এই NID বা WhatsApp নম্বরে আগেই বর্ডার/registration আছে — আবার registration করা যাবে না। তথ্য ভুল হলে অফিসে যোগাযোগ করুন।");
+            return false;
+          }
+          if (res !== "ok") {
+            showToast("Registration পাঠানো যায়নি — সব ঘর ঠিকমতো পূরণ করে আবার চেষ্টা করুন।");
+            return false;
+          }
+        } catch {
+          showToast("সার্ভারে যোগাযোগ করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।");
+          return false;
+        }
+        setRegDoneName(b.name);
+        return true;
+      }
+      if (registrationDuplicate(state, b.nid, b.mobile)) {
+        showToast("এই NID বা WhatsApp নম্বরে আগেই বর্ডার/registration আছে — আবার registration করা যাবে না। তথ্য ভুল হলে অফিসে যোগাযোগ করুন।");
+        return false;
+      }
+      const now = new Date().toISOString();
+      const req: RegistrationRequest = {
+        id: uid(), ...payload, status: "pending",
+        createdAt: now, updatedAt: now,
+        reviewedBy: "", reviewedAt: "", boarderId: "",
+      };
+      commit((st) => {
+        st.registrationRequests = [req, ...(st.registrationRequests || [])];
+        return st;
+      }, {
+        summary: `নতুন registration request: ${b.name} (ফ্ল্যাট ${b.flatNumber} · রুম ${b.roomName})`,
+        actorName: b.name,
+      });
+      setRegDoneName(b.name);
+      return true;
+    };
+    return (
+      <div className="min-h-screen">
+        {header}{storageBanner}
+        <main className="mx-auto max-w-3xl px-3 py-4 pb-10 sm:px-4 sm:py-6 sm:pb-16">
+          <button className="no-print mb-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 active:scale-[0.98]" onClick={() => setView("home")}>
+            <ArrowLeft size={17} /> প্রথম পেজে ফিরুন
+          </button>
+          {regDoneName ? (
+            <div className={`${cardCls} animate-rise py-8 text-center sm:py-12`}>
+              <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-[18px] bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow-xl shadow-emerald-600/30 sm:h-[72px] sm:w-[72px] sm:rounded-[22px]">
+                <CheckCircle2 size={34} />
+              </span>
+              <h1 className="mt-3 text-lg font-bold text-slate-900 sm:mt-4 sm:text-xl">
+                ধন্যবাদ, {regDoneName} — registration request পৌঁছেছে
+              </h1>
+              <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">
+                অফিস থেকে যাচাই করে approve করা হলে আপনার WhatsApp নম্বরে
+                বর্ডার পোর্টালের <b>User ID</b> আর <b>login PIN</b> পাঠানো হবে।
+                ততক্ষণ অপেক্ষা করুন — একই তথ্য দিয়ে আবার registration করবেন না।
+              </p>
+              <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                <button className={btnAccent} onClick={() => setView("portal")}>
+                  <UserRound size={17} /> বর্ডার পোর্টাল
+                </button>
+                <button className={btnGhost} onClick={() => setView("home")}>
+                  <Home size={17} /> প্রথম পেজ
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="mb-4">
+                <PageTitle icon={ClipboardList} title="বর্ডার রেজিস্ট্রেশন" chip="from-teal-600 to-emerald-600"
+                  sub="নতুন বর্ডার হিসেবে নিজের তথ্য দিয়ে registration করুন। অফিস approve করলে WhatsApp-এ আপনার User ID ও login PIN পাঠানো হবে।" />
+              </div>
+              <BoarderForm
+                initial={null}
+                state={{ ...initialState(), boarders: [] }}
+                inline
+                title="রেজিস্ট্রেশন করুন"
+                submitLabel="রেজিস্ট্রেশন করুন"
+                note="তথ্যগুলো শুধু অফিসের কাছেই যাবে। Approve হলে আপনার WhatsApp নম্বরে বর্ডার পোর্টালের User ID ও login PIN পাঠানো হবে — তাই WhatsApp নম্বরটা ঠিকমতো বসান।"
+                onClose={() => setView("home")}
+                onSave={submitRegistration}
+              />
+              <p className="mt-4 text-center text-[15px] text-slate-600">
+                আগেই বর্ডার হয়ে থাকলে{" "}
+                <button type="button" className="font-bold text-teal-800 underline" onClick={() => setView("portal")}>
+                  বর্ডার পোর্টালে login করুন
+                </button>
+              </p>
+            </>
+          )}
+        </main>
+        {toastEl}
+      </div>
+    );
+  }
+
   // ---------- Guideline book (before login) ----------
   if (view === "guide") {
     return (
@@ -2324,7 +2594,7 @@ export default function Page() {
           <button className="no-print mb-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 active:scale-[0.98]" onClick={() => setView("home")}>
             <ArrowLeft size={17} /> প্রথম পেজে ফিরুন
           </button>
-          <GuidelineBook onPortal={() => setView("portal")} onEditor={() => setView("editor")} />
+          <GuidelineBook onPortal={() => setView("portal")} onEditor={() => setView("editor")} onRegister={() => { setRegDoneName(null); setView("register"); }} />
         </main>
         {toastEl}
       </div>
@@ -2523,6 +2793,7 @@ export default function Page() {
               return true;
             }}
             showToast={showToast}
+            onRegister={() => { setRegDoneName(null); setView("register"); }}
           />
         </main>
         {toastEl}
@@ -2959,6 +3230,8 @@ export default function Page() {
         {tab === "tickets" && (
           <TicketsView state={state} boarderById={boarderById} showToast={showToast}
             onApproveMoney={approveMoneyRequest} onRejectMoney={rejectMoneyRequest}
+            onApproveRegistration={approveRegistration} onRejectRegistration={rejectRegistration}
+            onResendWelcome={resendWelcome}
             onUpdate={(t: Ticket, status: Ticket["status"], note: string) => {
               commit((s) => {
                 s.tickets = s.tickets.map((x) => x.id === t.id
@@ -3105,6 +3378,18 @@ export default function Page() {
           state={state}
           onClose={() => setBoarderModal(null)}
           onSave={saveBoarder}
+        />
+      )}
+      {welcomeTarget && (
+        <WelcomeWhatsAppModal
+          boarder={welcomeTarget.boarder} username={welcomeTarget.username}
+          knownPin={CLOUD_MODE ? "" : state.settings.pin}
+          showToast={showToast}
+          onClose={() => setWelcomeTarget(null)}
+          onSent={() => commit((s) => s, {
+            // PIN কখনো log-এ যাবে না — শুধু পাঠানোর কথাটা থাকবে।
+            summary: `WhatsApp-এ User ID পাঠানো: ${welcomeTarget.boarder.name} (${welcomeTarget.username})`,
+          })}
         />
       )}
       {paymentFor && month && (
@@ -4665,10 +4950,111 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
   );
 }
 
-function BoarderForm({ initial, state, onClose, onSave }: {
+/** Registration approve-এর পরের ধাপ (মালিকের নির্দেশ 2026-12-26):
+ *  বর্ডারের WhatsApp-এ User ID আর login password (common PIN)
+ *  পাঠানো। PIN Admin নিজে বসান (cloud-এ PIN database-এর বাইরে
+ *  জানা থাকে না) — PIN শুধু এই modal-এর ঘরে আর পাঠানো
+ *  message-এই থাকে, state/log/backup কোথাও সংরক্ষণ হয় না। */
+function WelcomeWhatsAppModal({ boarder, username, knownPin, showToast, onClose, onSent }: any) {
+  const [pin, setPin] = useState(knownPin || "");
+  const portalLink = typeof window !== "undefined"
+    ? window.location.origin + window.location.pathname : "";
+  const message =
+    `আসসালামু আলাইকুম ${boarder.name}, স্মার্ট ব্যাচেলর হোমে স্বাগতম!\n\n` +
+    `আপনার registration অনুমোদন হয়েছে (ফ্ল্যাট ${boarder.flatNumber} · রুম ${boarder.roomName})।\n` +
+    `বর্ডার পোর্টালে login-এর তথ্য:\n` +
+    `User ID: ${username}\n` +
+    `Login password (PIN): ${pin.trim()}\n` +
+    `পোর্টালের link: ${portalLink}\n\n` +
+    `Link খুলে "বর্ডার পোর্টাল"-এ User ID ও PIN দিয়ে নিজের হিসাব, মিল আর নোটিশ দেখতে পারবেন। PIN কারো সঙ্গে ভাগ করবেন না। ধন্যবাদ।`;
+  const hasNumber = Boolean((boarder.mobile || "").replace(/\D/g, ""));
+  const pinReady = Boolean(pin.trim());
+  return (
+    <Modal title="WhatsApp-এ User ID পাঠান" onClose={onClose}>
+      <div className="space-y-3">
+        <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 ring-1 ring-emerald-100">
+          <Avatar name={boarder.name} photo={boarder.photo} />
+          <div className="min-w-0">
+            <p className="truncate font-bold text-slate-900">{boarder.name}</p>
+            <p className="text-sm text-slate-600">
+              ফ্ল্যাট {boarder.flatNumber} · রুম {boarder.roomName}
+              {boarder.mobile ? ` · WhatsApp ${boarder.mobile}` : ""}
+            </p>
+          </div>
+        </div>
+        <Field label="User ID">
+          <div className="flex gap-2">
+            <input className={`${inputClsCompact} font-mono font-bold`} value={username} readOnly />
+            <button type="button" className={btnGhost}
+              onClick={async () => {
+                try { await navigator.clipboard.writeText(username); showToast("User ID copy হয়েছে।"); }
+                catch { showToast("Copy করা যায়নি — User ID-টা হাতে লিখে নিন।"); }
+              }}>
+              <Copy size={16} /> Copy
+            </button>
+          </div>
+        </Field>
+        <Field label="Login password (common PIN) — বসিয়ে পাঠান">
+          <input className={inputClsCompact} value={pin} inputMode="numeric"
+            autoComplete="off" placeholder="বর্ডার পোর্টালের PIN বসান"
+            onChange={(e) => setPin(e.target.value)} />
+          <span className="mt-1 block text-sm text-slate-500">
+            PIN শুধু এই message-এই যাবে — website-এ কোথাও সংরক্ষণ বা log হবে না।
+          </span>
+        </Field>
+        <Field label="WhatsApp message">
+          <textarea className={inputClsCompact} rows={7} value={message} readOnly />
+        </Field>
+        <div className="flex flex-wrap gap-2.5">
+          {hasNumber ? (
+            <a href={pinReady ? `${waLink(boarder.mobile)}?text=${encodeURIComponent(message)}` : undefined}
+              target="_blank" rel="noreferrer"
+              aria-disabled={!pinReady}
+              onClick={(e) => {
+                if (!pinReady) {
+                  e.preventDefault();
+                  showToast("আগে login PIN বসান — PIN ছাড়া বর্ডার পোর্টালে ঢুকতে পারবেন না।");
+                  return;
+                }
+                onSent();
+                showToast(`${boarder.name}-এর WhatsApp chat খুলেছে — message-টা পাঠিয়ে দিন।`);
+                onClose();
+              }}
+              className={`inline-flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 px-5 py-2.5 text-[16px] font-bold text-white shadow-lg shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.98] ${pinReady ? "" : "opacity-60"}`}>
+              <WhatsAppIcon size={19} /> WhatsApp-এ User ID পাঠান
+            </a>
+          ) : (
+            <p className="flex items-start gap-2 rounded-2xl bg-amber-50 px-4 py-3 font-medium text-amber-950 ring-1 ring-amber-200">
+              <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber-600" />
+              এই বর্ডারের WhatsApp নম্বর নেই — নিচের Copy বাটনে message copy করে অন্য উপায়ে পাঠিয়ে দিন।
+            </p>
+          )}
+          <button type="button" className={btnGhost}
+            onClick={async () => {
+              if (!pinReady) { showToast("আগে login PIN বসান।"); return; }
+              try {
+                await navigator.clipboard.writeText(message);
+                onSent();
+                showToast("Message copy হয়েছে — WhatsApp-এ paste করে পাঠিয়ে দিন।");
+              } catch { showToast("Copy করা যায়নি — message-টা হাতে লিখে পাঠান।"); }
+            }}>
+            <Copy size={16} /> Message copy
+          </button>
+          <button type="button" className={btnGhost} onClick={onClose}>পরে পাঠাব</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inline, note }: {
   initial: Boarder | null; state: AppState;
-  onClose: () => void; onSave: (b: Boarder) => void;
+  onClose: () => void;
+  // Registration-এ onSave async হতে পারে; false ফেরত এলে form খোলা থাকে।
+  onSave: (b: Boarder) => void | boolean | Promise<boolean>;
+  title?: string; submitLabel?: string; inline?: boolean; note?: string;
 }) {
+  const [saving, setSaving] = useState(false);
   const [name, setName] = useState(initial?.name || "");
   const [mobile, setMobile] = useState(initial?.mobile || "");
   const [facebook, setFacebook] = useState(initial?.facebook || "");
@@ -4704,9 +5090,8 @@ function BoarderForm({ initial, state, onClose, onSave }: {
     b.flatNumber === flatNumber.trim() &&
     b.roomName === normalizeRoomName(roomName));
 
-  return (
-    <Modal title={initial ? "বর্ডারের তথ্য বদলান" : "বর্ডার যোগ করুন"} onClose={onClose} wide>
-      <form className="space-y-3" noValidate onSubmit={(e) => {
+  const form = (
+      <form className="space-y-3" noValidate onSubmit={async (e) => {
         e.preventDefault();
         const values: Record<string, string> = {
           name, mobile, facebook, nid, flatNumber, roomName,
@@ -4728,7 +5113,9 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           x.id !== initial?.id && x.status === "active" &&
           x.mobile.replace(/\D/g, "").endsWith(mobileDigits.slice(-11)));
         if (dup && !confirm("এই WhatsApp নম্বরে আরেকজন বর্তমান বর্ডার আছেন। তবু যোগ করবেন?")) return;
-        onSave({
+        setSaving(true);
+        try {
+          await onSave({
           id: initial?.id || uid(), code: initial?.code || "",
           name: name.trim() || name,
           mobile, facebook, nid, photo, emergency, joinDate,
@@ -4738,8 +5125,17 @@ function BoarderForm({ initial, state, onClose, onSave }: {
           rent: Math.max(0, Number(rent) || 0), wifi, dining,
           deposit: Math.max(0, Number(deposit) || 0),
           status: initial?.status || "active", remarks,
-        });
+          });
+        } finally {
+          setSaving(false);
+        }
       }}>
+        {note && (
+          <p className="flex items-start gap-2 rounded-2xl bg-teal-50 px-4 py-3 text-sm font-semibold text-teal-950 ring-1 ring-teal-100">
+            <ShieldCheck size={17} className="mt-0.5 shrink-0 text-teal-700" />
+            <span>{note}</span>
+          </p>
+        )}
         <p className="flex items-start gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950 ring-1 ring-amber-200">
           <AlertTriangle size={17} className="mt-0.5 shrink-0 text-amber-600" />
           <span>সব ঘর পূরণ করা বাধ্যতামূলক (<span className="text-red-600">*</span>) — খালি ঘর লাল দেখাবে, save হবে না। কোনো তথ্য না থাকলে ওই ঘরে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে।</span>
@@ -4899,12 +5295,17 @@ function BoarderForm({ initial, state, onClose, onSave }: {
             onChange={(e) => { setRemarks(e.target.value); clearErr("remarks"); }} />
         </Field>
         <div className="flex gap-2.5">
-          <button type="submit" disabled={photoBusy} className={`${btnAccent} min-h-[52px] flex-1 text-[16px] disabled:opacity-60`}>
-            <CheckCircle2 size={19} /> {photoBusy ? "ছবি তৈরি হচ্ছে…" : "সংরক্ষণ করুন"}
+          <button type="submit" disabled={photoBusy || saving} className={`${btnAccent} min-h-[52px] flex-1 text-[16px] disabled:opacity-60`}>
+            <CheckCircle2 size={19} /> {photoBusy ? "ছবি তৈরি হচ্ছে…" : saving ? "পাঠানো হচ্ছে…" : (submitLabel || "সংরক্ষণ করুন")}
           </button>
           <button type="button" className={btnGhost} onClick={onClose}>বাতিল</button>
         </div>
       </form>
+  );
+  if (inline) return <div className={cardCls}>{form}</div>;
+  return (
+    <Modal title={title || (initial ? "বর্ডারের তথ্য বদলান" : "বর্ডার যোগ করুন")} onClose={onClose} wide>
+      {form}
     </Modal>
   );
 }
@@ -5816,7 +6217,7 @@ const TICKET_STATUS: Record<Ticket["status"], string> = {
   pending: "অপেক্ষমাণ", ongoing: "চলমান", resolved: "সমাধান হয়েছে",
 };
 
-function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMoney, showToast }: any) {
+function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMoney, onApproveRegistration, onRejectRegistration, onResendWelcome, showToast }: any) {
   // মাস ছাঁকনি: default সব মাস (অপেক্ষমাণ অভিযোগ যেন আড়ালে না
   // পড়ে); মাস বাছলে শুধু ওই মাসে আসা অভিযোগ (screen ও PDF)।
   const [monthFilter, setMonthFilter] = useState("all");
@@ -5830,19 +6231,37 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
     .sort((a, b) =>
       (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) ||
       b.createdAt.localeCompare(a.createdAt));
+  // Registration request-ও এই box-এই আসে (মালিকের নির্দেশ
+  // 2026-12-26) — অপেক্ষমাণগুলো সবার আগে।
+  const registrationRequests = ((state.registrationRequests || []) as RegistrationRequest[])
+    .filter((r) => monthFilter === "all" || calMonthKey(r.createdAt) === monthFilter)
+    .sort((a, b) =>
+      (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) ||
+      b.createdAt.localeCompare(a.createdAt));
   const usernames = boarderUsernames(state.boarders);
   const downloadTicketsPdf = async () => {
     try {
       await downloadSheetPdf(`অভিযোগ-তালিকা-${monthFilter === "all" ? todayISO().slice(0, 7) : monthFilter}.pdf`, {
         title: "অভিযোগ ও অনুরোধ",
-        subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · অভিযোগ ${bnNum(tickets.length)}টি · Send Money Request ${bnNum(moneyRequests.length)}টি · ${fmtDate(todayISO())}`,
+        subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · অভিযোগ ${bnNum(tickets.length)}টি · Send Money Request ${bnNum(moneyRequests.length)}টি · Registration ${bnNum(registrationRequests.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
           { header: "নাম", width: 2.4 },
           { header: "ফ্ল্যাট/রুম", width: 1.8 },
           { header: "অভিযোগ", width: 5.2 },
           { header: "অবস্থা", width: 1.6 },
         ],
-        rows: [...moneyRequests.map((r: MoneyRequest) => {
+        rows: [...registrationRequests.map((r: RegistrationRequest) => [
+            { text: r.name, sub: fmtDate(r.createdAt.slice(0, 10)), tone: "strong" as const },
+            { text: `ফ্ল্যাট ${r.flatNumber} · রুম ${r.roomName}` },
+            // PDF-এ NID বসানো হয় না — সংবেদনশীল তথ্য screen-এই থাকবে।
+            { text: `Registration request — ভাড়া ${money(r.rent)}, WhatsApp ${r.mobile}`,
+              sub: r.reviewedBy ? `${REGISTRATION_STATUS[r.status]}: ${r.reviewedBy}` : undefined },
+            r.status === "approved"
+              ? { text: REGISTRATION_STATUS[r.status], tone: "ok" as const }
+              : r.status === "pending"
+                ? { text: REGISTRATION_STATUS[r.status], tone: "due" as const }
+                : { text: REGISTRATION_STATUS[r.status] },
+          ]), ...moneyRequests.map((r: MoneyRequest) => {
           const b = boarderById(r.boarderId);
           return [
             { text: b?.name || "—", sub: `${usernames.get(r.boarderId) || ""} · ${fmtDate(r.createdAt.slice(0, 10))}`, tone: "strong" as const },
@@ -5869,7 +6288,7 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
                 : { text: TICKET_STATUS[t.status] },
           ];
         })],
-        emptyText: monthFilter === "all" ? "এখনো কোনো অভিযোগ, অনুরোধ বা Send Money Request আসেনি।" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ বা Send Money Request আসেনি।`,
+        emptyText: monthFilter === "all" ? "এখনো কোনো অভিযোগ, অনুরোধ, Send Money Request বা registration আসেনি।" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ, অনুরোধ বা registration আসেনি।`,
       });
       showToast("অভিযোগের PDF ডাউনলোড হয়েছে।");
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
@@ -5878,23 +6297,32 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
     <div className="animate-rise space-y-3.5 sm:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
-          sub="বর্ডারদের অভিযোগ আর Send Money Request এখানে আসবে। মাস বেছে বিগত মাসেরগুলোও দেখা যাবে।" />
+          sub="বর্ডারদের অভিযোগ, Send Money Request আর নতুন registration request এখানে আসবে। মাস বেছে বিগত মাসেরগুলোও দেখা যাবে।" />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={monthFilter} onChange={setMonthFilter}
-            options={calendarMonthOptions([...state.tickets.map((t: Ticket) => t.createdAt), ...(state.moneyRequests || []).map((r: MoneyRequest) => r.createdAt)])} />
+            options={calendarMonthOptions([...state.tickets.map((t: Ticket) => t.createdAt), ...(state.moneyRequests || []).map((r: MoneyRequest) => r.createdAt), ...(state.registrationRequests || []).map((r: RegistrationRequest) => r.createdAt)])} />
           <button className={btnGhost} onClick={downloadTicketsPdf}>
             <FileText size={17} /> PDF ডাউনলোড
           </button>
         </div>
       </div>
-      {tickets.length === 0 && moneyRequests.length === 0 ? (
+      {tickets.length === 0 && moneyRequests.length === 0 && registrationRequests.length === 0 ? (
         <EmptyState icon={Wrench}
           title={monthFilter === "all" ? "এখনো কোনো অভিযোগ বা অনুরোধ আসেনি" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ আসেনি`}
           text={monthFilter === "all"
-            ? "বর্ডার পোর্টাল থেকে কেউ পাঠালে এখানে দেখা যাবে।"
+            ? "বর্ডার পোর্টাল থেকে কেউ পাঠালে, বা নতুন কেউ registration করলে এখানে দেখা যাবে।"
             : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে সব অভিযোগ দেখুন।"} />
       ) : (
         <div className="stagger space-y-3">
+          {registrationRequests.map((r: RegistrationRequest) => (
+            <RegistrationRequestCard key={r.id} request={r}
+              boarder={r.boarderId ? boarderById(r.boarderId) : undefined}
+              username={r.boarderId ? usernames.get(r.boarderId) || "" : ""}
+              duplicate={r.status === "pending" &&
+                registrationDuplicate(state, r.nid, r.mobile, r.id)}
+              onApprove={onApproveRegistration} onReject={onRejectRegistration}
+              onResendWelcome={onResendWelcome} />
+          ))}
           {moneyRequests.map((r: MoneyRequest) => (
             <MoneyRequestCard key={r.id} request={r} boarder={boarderById(r.boarderId)}
               username={usernames.get(r.boarderId) || ""}
@@ -5904,6 +6332,103 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
           {tickets.map((t: Ticket) => (
             <TicketCard key={t.id} ticket={t} boarder={boarderById(t.boarderId)} onUpdate={onUpdate} />
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+/** Registration request কার্ড (অভিযোগ box-এ): নতুন বর্ডারের সব
+ *  তথ্য ছবিসহ — approve করলে বর্ডার তালিকায় যোগ হবেন ও
+ *  WhatsApp-এ User ID + PIN পাঠানোর ধাপ আসবে; বাতিল করলে
+ *  যোগ হবেন না। একই NID/WhatsApp duplicate হলে সতর্কতা ও
+ *  approve বন্ধ থাকবে। */
+function RegistrationRequestCard({ request: r, boarder, username, duplicate, onApprove, onReject, onResendWelcome }: any) {
+  const rows: [string, string][] = [
+    ["WhatsApp", r.mobile],
+    ["Facebook", r.facebook],
+    ["NID", r.nid],
+    ["ফ্ল্যাট / রুম", `ফ্ল্যাট ${r.flatNumber} · রুম ${r.roomName}${floorOf(r.flatNumber) > 0 ? ` · ${floorLabel(floorOf(r.flatNumber))}` : ""}`],
+    ["মাসিক ভাড়া", money(r.rent)],
+    ["যোগদানের তারিখ", r.joinDate ? fmtDate(r.joinDate) : "—"],
+    ["জরুরি যোগাযোগ", r.emergency],
+    ["জামানত / অগ্রিম", money(r.deposit)],
+    ["ওয়াইফাই / ডাইনিং", `${r.wifi ? "ওয়াইফাই চালু" : "ওয়াইফাই বন্ধ"} · ${r.dining ? "ডাইনিং চালু" : "ডাইনিং বন্ধ"}`],
+    ["মন্তব্য", r.remarks],
+  ];
+  return (
+    <div className="card-lift relative overflow-hidden rounded-3xl border border-teal-200/80 bg-gradient-to-br from-teal-50/90 to-white p-5 pl-6 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-teal-900/[0.04] sm:p-6 sm:pl-7">
+      <span aria-hidden className={`absolute inset-y-0 left-0 w-1.5 ${
+        r.status === "approved" ? "bg-gradient-to-b from-emerald-400 to-green-600"
+        : r.status === "rejected" ? "bg-gradient-to-b from-slate-300 to-slate-500"
+        : "bg-gradient-to-b from-teal-400 to-emerald-600"}`} />
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <Avatar name={r.name} photo={r.photo} />
+          <div>
+            <b className="text-slate-900">{r.name}{" "}
+              <span className="font-medium text-slate-500">
+                ফ্ল্যাট {r.flatNumber} · রুম {r.roomName}
+                {username && ` · User ID ${username}`}
+              </span>
+            </b>
+            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm font-medium text-slate-500">
+              <span className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-1.5 py-0.5 font-bold text-white">
+                <ClipboardList size={13} /> Registration request
+              </span>
+              <span>{fmtDateTime(r.createdAt)}</span>
+              <WhatsAppButton num={r.mobile} name={r.name} small showEmpty />
+              <FacebookButton link={r.facebook} name={r.name} small showEmpty />
+            </p>
+          </div>
+        </div>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+          r.status === "approved" ? "bg-emerald-100 text-emerald-800"
+          : r.status === "rejected" ? "bg-slate-200 text-slate-700"
+          : "bg-amber-100 text-amber-800"}`}>
+          {REGISTRATION_STATUS[r.status as RegistrationRequest["status"]]}
+        </span>
+      </div>
+      <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-[15px] sm:grid-cols-2">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3 border-b border-dashed border-slate-200 pb-1">
+            <dt className="shrink-0 text-slate-500">{k}</dt>
+            <dd className="min-w-0 break-words text-right font-semibold text-slate-900">{v || "—"}</dd>
+          </div>
+        ))}
+      </dl>
+      {duplicate && (
+        <p className="mt-3 flex items-start gap-2 rounded-2xl bg-red-50 px-3.5 py-2.5 font-medium text-red-800 ring-1 ring-red-200">
+          <AlertTriangle size={17} className="mt-0.5 shrink-0" />
+          সতর্কতা: একই NID বা WhatsApp নম্বরে আগেই বর্ডার/request আছে — duplicate approve করা যাবে না। যাচাই করে এই request বাতিল করুন।
+        </p>
+      )}
+      {r.status === "pending" ? (
+        <div className="mt-4 flex flex-wrap gap-2.5">
+          <button className={btnPrimary} disabled={duplicate} onClick={() => onApprove(r)}>
+            <Check size={17} /> Approve করুন
+          </button>
+          <button className={btnGhost} onClick={() => onReject(r)}>
+            <X size={17} /> বাতিল করুন
+          </button>
+          <span className="self-center text-sm text-slate-500">
+            Approve হলে বর্ডার তালিকায় যোগ হবেন, তারপর WhatsApp-এ User ID ও PIN পাঠানোর ধাপ আসবে।
+          </span>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2.5">
+          <p className="text-sm font-medium text-slate-500">
+            {REGISTRATION_STATUS[r.status as RegistrationRequest["status"]]} করেছেন {r.reviewedBy || "—"}
+            {r.reviewedAt && ` · ${fmtDateTime(r.reviewedAt)}`}
+            {r.status === "approved" && boarder && ` · ${boarder.code}`}
+          </p>
+          {r.status === "approved" && boarder && (
+            <button type="button" onClick={() => onResendWelcome(r)}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 px-4 py-2 font-bold text-white shadow-md shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.97]">
+              <WhatsAppIcon size={16} /> WhatsApp-এ User ID পাঠান
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -6663,7 +7188,7 @@ function GuideBookView({ title, subtitle, categories, footer }: {
 }
 
 /** Public guideline book: shown before login. Boarder usage only. */
-function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor: () => void }) {
+function GuidelineBook({ onPortal, onEditor, onRegister }: { onPortal: () => void; onEditor: () => void; onRegister: () => void }) {
   const categories: GuideCategory[] = [
     {
       icon: Home, title: "পরিচিতি", tile: "from-teal-500 to-emerald-600",
@@ -6676,7 +7201,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
             "খালি সিট: কয়টা সিট খালি আছে তা প্রথম পেজে দেখা যাবে। সিট খালি না থাকলে তাও লেখা থাকবে।",
             "যোগাযোগ: ঠিকানা, ফোন নম্বর আর WhatsApp বাটন থাকলে সেখান থেকে সরাসরি কল বা মেসেজ করা যাবে।",
             "এই গাইডলাইন বুক login ছাড়াই পড়া যাবে, দরকার হলে ওপরের “Print করুন” বাটনে ছাপিয়েও রাখা যাবে।",
-            "Android/mobile-এ ওপরের ডানদিকের তিন দাগের (☰) বাটনে চাপ দিলে মেনু খুলবে — প্রথম পেজ, বর্ডার পোর্টাল, অ্যাডমিন লগইন আর গাইডলাইন বুক, সব ওখান থেকেই যাওয়া যাবে।",
+            "Android/mobile-এ ওপরের ডানদিকের তিন দাগের (☰) বাটনে চাপ দিলে মেনু খুলবে — প্রথম পেজ, বর্ডার পোর্টাল, রেজিস্ট্রেশন, অ্যাডমিন লগইন আর গাইডলাইন বুক, সব ওখান থেকেই যাওয়া যাবে।",
           ],
         },
       ],
@@ -6693,6 +7218,16 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
             "ইংরেজি নামেও একই নিয়ম — Rahim Uddin হলে Uddin603B। নামের শেষ অংশ সংখ্যা হলে username-ও সংখ্যা দিয়েই শুরু হতে পারে।",
             "একই username দুজনের হয়ে গেলে পরের জনের username-এর শেষে ২, ৩ এভাবে সংখ্যা বসে। নিজের username ঠিক কোনটা, তা অফিস থেকে জেনে নিন।",
             "লেখার সময় বড়-ছোট হাতের অক্ষর, মাঝখানের ফাঁকা জায়গা আর বাংলা সংখ্যা নিয়ে চিন্তা নেই — যেভাবেই লিখুন, মিলিয়ে নেওয়া হবে।",
+          ],
+        },
+        {
+          heading: "নতুন বর্ডার হলে আগে registration করুন",
+          steps: [
+            "প্রথম পেজের “রেজিস্ট্রেশন করুন” বাটনে যান (বর্ডার পোর্টালের login page-এর নিচেও এই বাটন আছে)।",
+            "নিজের সব তথ্য পূরণ করুন — নাম, WhatsApp নম্বর, Facebook link, NID, ফ্ল্যাট, রুম, ভাড়া, যোগদানের তারিখ, জরুরি যোগাযোগ, জামানত আর মন্তব্য; চাইলে ছবিও দিতে পারবেন। কোনো তথ্য না থাকলে ওই ঘরে একটা চিহ্ন (- বা +) দিলেই চলবে, তবে WhatsApp নম্বরটা ঠিকমতো বসাবেন — ওই নম্বরেই login-এর তথ্য যাবে।",
+            "“রেজিস্ট্রেশন করুন” চাপলেই request অফিসের কাছে পৌঁছে যাবে।",
+            "অফিস যাচাই করে approve করলে আপনার WhatsApp নম্বরে বর্ডার পোর্টালের User ID আর login PIN পাঠানো হবে — ওই User ID ও PIN দিয়েই পোর্টালে ঢুকবেন।",
+            "একই NID বা WhatsApp নম্বরে দুইবার registration করা যাবে না। তথ্য ভুল দিয়ে থাকলে অফিসে যোগাযোগ করুন।",
           ],
         },
         {
@@ -6797,6 +7332,9 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
         <div className="no-print flex flex-wrap gap-3">
           <button className={`${btnAccent} flex-1`} onClick={onPortal}>
             <UserRound size={17} /> বর্ডার পোর্টাল
+          </button>
+          <button className={`${btnPrimary} flex-1`} onClick={onRegister}>
+            <ClipboardList size={17} /> রেজিস্ট্রেশন করুন
           </button>
           <button className={`${btnPrimary} flex-1`} onClick={onEditor}>
             <KeyRound size={17} /> অ্যাডমিন লগইন
@@ -7046,9 +7584,20 @@ function AdminGuideline() {
         {
           heading: "অভিযোগের জবাব দেওয়া",
           steps: [
-            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “অভিযোগ” tab-এ আসবে; অপেক্ষমাণ অভিযোগ আর Send Money Request মিলিয়ে সংখ্যা tab-এর পাশে badge-এ দেখা যাবে।",
+            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “অভিযোগ” tab-এ আসবে; অপেক্ষমাণ অভিযোগ, Send Money Request আর registration request মিলিয়ে সংখ্যা tab-এর পাশে badge-এ দেখা যাবে।",
             "অভিযোগ খুলে অবস্থা বদলান — অপেক্ষমাণ, চলমান বা সমাধান হয়েছে।",
             "অফিসের মন্তব্য লিখে দিলে বর্ডার পোর্টালে তা দেখতে পাবেন।",
+          ],
+        },
+        {
+          heading: "Registration request approve করা",
+          steps: [
+            "নতুন বর্ডার public page থেকে “রেজিস্ট্রেশন করুন” দিয়ে নিজের সব তথ্য (নাম, WhatsApp, Facebook, NID, ফ্ল্যাট, রুম, ভাড়া, ছবিসহ) পাঠালে request “অভিযোগ” tab-এ আলাদা সবুজ কার্ডে আসবে, অপেক্ষমাণগুলো সবার আগে থাকবে।",
+            "তথ্য যাচাই করে “Approve করুন” চাপুন — তিনি বর্ডার তালিকায় যোগ হবেন, তাঁর User ID তৈরি হবে আর চলতি খোলা মাসের হিসাবে তাঁর entry বসে যাবে।",
+            "Approve-এর পরপরই “WhatsApp-এ User ID পাঠান” ধাপ আসবে — বর্ডার পোর্টালের common PIN বসিয়ে বাটন চাপলেই তাঁর WhatsApp chat খুলবে তৈরি messageসহ (স্বাগতম, User ID, login PIN, পোর্টালের link)। Phone-এ WhatsApp app খুলবে, message-টা পাঠিয়ে দিলেই হবে। PIN শুধু ওই message-এই যায় — website-এ কোথাও সংরক্ষণ বা log হয় না।",
+            "তখন পাঠাতে না পারলে পরে অভিযোগ tab-এর অনুমোদিত কার্ড থেকেও “WhatsApp-এ User ID পাঠান” বাটনে আবার পাঠানো যাবে। WhatsApp নম্বর না থাকলে message copy করে অন্য উপায়ে পাঠান।",
+            "তথ্য ঠিক না হলে “বাতিল করুন” — তিনি বর্ডার তালিকায় যোগ হবেন না, পরে ঠিক তথ্য দিয়ে আবার registration করা যাবে।",
+            "একই NID বা WhatsApp নম্বরে আগেই বর্ডার বা অপেক্ষমাণ/অনুমোদিত request থাকলে duplicate registration আটকে যাবে, কার্ডেও সতর্কতা দেখা যাবে।",
           ],
         },
         {
@@ -7194,7 +7743,7 @@ function AdminGuideline() {
   );
 }
 
-function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, onMoneyRequest, onMeal, showToast, cloudMode, pinSet, onCloudLogin }: any) {
+function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, onMoneyRequest, onMeal, showToast, cloudMode, pinSet, onCloudLogin, onRegister }: any) {
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
   const [category, setCategory] = useState("রক্ষণাবেক্ষণ");
@@ -7267,6 +7816,16 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
               Username না জানলে Admin-এর কাছ থেকে জেনে নিন।
             </p>
           </form>
+          <div className="mt-4 border-t border-dashed border-slate-200 pt-4 text-center">
+            <p className="text-sm font-medium text-slate-600">নতুন বর্ডার? এখনো User ID নেই?</p>
+            <button type="button" onClick={onRegister}
+              className="mt-2 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 px-4 py-2.5 font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:brightness-110 active:scale-[0.98]">
+              <ClipboardList size={17} /> রেজিস্ট্রেশন করুন
+            </button>
+            <p className="mt-2 text-[13px] leading-snug text-slate-500">
+              Registration approve হলে WhatsApp-এ User ID ও login PIN পাঠানো হবে।
+            </p>
+          </div>
         </div>
       </div>
     );

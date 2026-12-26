@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Actor, AppState } from "@/lib/types";
+import type { Actor, AppState, RegistrationRequest } from "@/lib/types";
 
 /**
  * Supabase client (browser only).
@@ -196,6 +196,23 @@ export async function portalSubmitMeal(
     p_date: date,
     p_count: count,
   });
+  if (error) throw error;
+  return String(data || "");
+}
+
+/** Public registration: নতুন বর্ডার নিজের তথ্য দিয়ে request পাঠান।
+ *  Login লাগে না; database RPC যাচাই করে (সব ঘর, ছবির আকার,
+ *  একই NID/WhatsApp দিয়ে duplicate) request online হিসাবের
+ *  registrationRequests তালিকায় জমা করে — Admin panel-এর
+ *  অভিযোগ box-এ approve-এর জন্য আসে।
+ *  ফেরত: "ok" | "duplicate" | "invalid"। */
+export async function submitRegistrationRequest(
+  req: Omit<RegistrationRequest,
+    "id" | "status" | "createdAt" | "updatedAt" |
+    "reviewedBy" | "reviewedAt" | "boarderId">
+): Promise<string> {
+  const { data, error } = await supabase().rpc(
+    "portal_submit_registration", { p_data: req });
   if (error) throw error;
   return String(data || "");
 }

@@ -768,6 +768,146 @@ begin
 end;
 $$;
 
+
+-- বর্ডার registration request (মালিকের নির্দেশ 2026-12-26): নতুন
+-- বর্ডার login ছাড়াই public page থেকে admin-এর "বর্ডার যোগ করুন"
+-- form-এর সব ঘর পূরণ করে request পাঠান; request online হিসাবের
+-- registrationRequests তালিকায় জমা হয় (অভিযোগ box-এ approve-এর
+-- জন্য আসে)। সব ঘর mandatory (skip-এর চিহ্ন -/+ চলবে, একদম
+-- খালি চলবে না), ছবি শুধু ছোট JPEG data URL। একই NID বা
+-- WhatsApp নম্বরে বর্তমান বর্ডার থাকলে, কিংবা অপেক্ষমাণ/
+-- অনুমোদিত request থাকলে duplicate আটকে যাবে (বাতিল request
+-- আটকাবে না — ঠিক করে আবার পাঠানো যাবে)। অপব্যবহার ঠেকাতে
+-- অপেক্ষমাণ request-এর ঊর্ধ্বসীমা আছে। PIN এখানে কোথাও নেই।
+-- ফেরত: 'ok' | 'duplicate' | 'invalid'।
+create or replace function public.portal_submit_registration(p_data jsonb)
+returns text
+language plpgsql security definer set search_path = public
+as $$
+declare
+  state jsonb;
+  request jsonb;
+  audit_entry jsonb;
+  v_name text := coalesce(p_data ->> 'name', '');
+  v_mobile text := coalesce(p_data ->> 'mobile', '');
+  v_nid text := coalesce(p_data ->> 'nid', '');
+  v_photo text := coalesce(p_data ->> 'photo', '');
+  v_mobile_digits text := regexp_replace(v_mobile, '\D', '', 'g');
+  v_nid_digits text := regexp_replace(v_nid, '\D', '', 'g');
+  v_now text := to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+  k text;
+begin
+  if p_data is null or jsonb_typeof(p_data) <> 'object' then
+    return 'invalid';
+  end if;
+  -- সব ঘর mandatory: একদম খালি (শূন্য দৈর্ঘ্য) হলে চলবে না,
+  -- skip-এর একটা চিহ্ন (-, +, অক্ষর, space) থাকলেই চলবে।
+  foreach k in array array['name','mobile','facebook','nid','emergency',
+      'joinDate','flatNumber','roomName','remarks'] loop
+    if coalesce(p_data ->> k, '') = '' or length(p_data ->> k) > 500 then
+      return 'invalid';
+    end if;
+  end loop;
+  if coalesce(p_data ->> 'rent', '') !~ '^[0-9]+(\.[0-9]+)?$'
+     or coalesce(p_data ->> 'deposit', '') !~ '^[0-9]+(\.[0-9]+)?$'
+     or coalesce(p_data ->> 'wifi', 'false') not in ('true', 'false')
+     or coalesce(p_data ->> 'dining', 'false') not in ('true', 'false') then
+    return 'invalid';
+  end if;
+  if length(v_name) > 200
+     or coalesce(p_data ->> 'joinDate', '') !~ '^\d{4}-\d{2}-\d{2}$'
+     or coalesce((p_data ->> 'rent')::numeric, -1) < 0
+     or coalesce((p_data ->> 'rent')::numeric, 0) > 10000000
+     or coalesce((p_data ->> 'deposit')::numeric, -1) < 0
+     or coalesce((p_data ->> 'deposit')::numeric, 0) > 100000000
+     or (v_photo <> '' and (v_photo not like 'data:image/jpeg;base64,%'
+         or length(v_photo) > 60000)) then
+    return 'invalid';
+  end if;
+
+  select data into state from public.app_state where id = 1 for update;
+  if state is null then
+    return 'invalid';
+  end if;
+
+  -- অপেক্ষমাণ request অনেক জমে গেলে নতুন request থামবে
+  -- (public form-এর অপব্যবহারে হিসাব ভারী হওয়া ঠেকাতে)।
+  if (select count(*) from jsonb_array_elements(
+        coalesce(state -> 'registrationRequests', '[]'::jsonb)) r
+      where coalesce(r ->> 'status', 'pending') = 'pending') >= 200 then
+    return 'invalid';
+  end if;
+
+  -- একই NID/WhatsApp duplicate: অর্থবহ সংখ্যা থাকলেই মেলানো হয়
+  -- (skip-এর চিহ্নমাত্র থাকলে duplicate ধরা হয় না)।
+  if exists (
+    select 1 from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
+    where (length(v_nid_digits) >= 6
+        and regexp_replace(coalesce(b ->> 'nid', ''), '\D', '', 'g') = v_nid_digits)
+       or (length(v_mobile_digits) >= 11
+        and right(regexp_replace(coalesce(b ->> 'mobile', ''), '\D', '', 'g'), 11)
+            = right(v_mobile_digits, 11))
+  ) or exists (
+    select 1 from jsonb_array_elements(
+        coalesce(state -> 'registrationRequests', '[]'::jsonb)) r
+    where coalesce(r ->> 'status', 'pending') <> 'rejected'
+      and ((length(v_nid_digits) >= 6
+          and regexp_replace(coalesce(r ->> 'nid', ''), '\D', '', 'g') = v_nid_digits)
+        or (length(v_mobile_digits) >= 11
+          and right(regexp_replace(coalesce(r ->> 'mobile', ''), '\D', '', 'g'), 11)
+              = right(v_mobile_digits, 11)))
+  ) then
+    return 'duplicate';
+  end if;
+
+  request := jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'name', v_name,
+    'mobile', v_mobile,
+    'facebook', coalesce(p_data ->> 'facebook', ''),
+    'nid', v_nid,
+    'photo', v_photo,
+    'emergency', coalesce(p_data ->> 'emergency', ''),
+    'joinDate', coalesce(p_data ->> 'joinDate', ''),
+    'flatNumber', coalesce(p_data ->> 'flatNumber', ''),
+    'roomName', coalesce(p_data ->> 'roomName', ''),
+    'rent', coalesce((p_data ->> 'rent')::numeric, 0),
+    'wifi', coalesce((p_data ->> 'wifi')::boolean, false),
+    'dining', coalesce((p_data ->> 'dining')::boolean, false),
+    'deposit', coalesce((p_data ->> 'deposit')::numeric, 0),
+    'remarks', coalesce(p_data ->> 'remarks', ''),
+    'status', 'pending',
+    'createdAt', v_now,
+    'updatedAt', v_now,
+    'reviewedBy', '',
+    'reviewedAt', '',
+    'boarderId', ''
+  );
+  audit_entry := jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'at', v_now,
+    'actor', v_name,
+    'summary', 'নতুন registration request: ' || v_name
+      || ' (ফ্ল্যাট ' || coalesce(p_data ->> 'flatNumber', '')
+      || ' · রুম ' || coalesce(p_data ->> 'roomName', '') || ')',
+    'oldValue', '',
+    'newValue', ''
+  );
+
+  state := jsonb_set(state, '{registrationRequests}',
+    jsonb_build_array(request)
+      || coalesce(state -> 'registrationRequests', '[]'::jsonb));
+  state := jsonb_set(state, '{audit}',
+    (jsonb_build_array(audit_entry) || coalesce(state -> 'audit', '[]'::jsonb)));
+
+  update public.app_state
+     set data = state, version = version + 1, updated_at = now(),
+         updated_by = 'Registration request'
+   where id = 1;
+  return 'ok';
+end;
+$$;
+
 -- ---------------------------------------------------------------------
 -- অ্যাডমিন ব্যবস্থাপনা (শুধু Admin, website-এর সেটিংস থেকে)
 -- Admin/Moderator সংখ্যা নির্দিষ্ট নয়। শেষ সক্রিয় Admin-কে বন্ধ করা
@@ -899,6 +1039,7 @@ grant execute on function public.portal_login(text, text) to anon, authenticated
 grant execute on function public.portal_submit_ticket(text, text, text, text) to anon, authenticated;
 grant execute on function public.portal_submit_money_request(text, text, numeric, text, text, text, text) to anon, authenticated;
 grant execute on function public.portal_submit_meal(text, text, date, int) to anon, authenticated;
+grant execute on function public.portal_submit_registration(jsonb) to anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- প্রথম Admin বসানোর উদাহরণ (আসল email দিয়ে বদলে চালান; পরে বাকি

@@ -161,6 +161,36 @@ export interface MealEntry {
   updatedAt: string;
 }
 
+/** বর্ডার registration request (মালিকের নির্দেশ 2026-12-26): নতুন
+ *  বর্ডার নিজে public page থেকে admin-এর "বর্ডার যোগ করুন"
+ *  form-এর সব ঘর পূরণ করে request পাঠান; request অভিযোগ
+ *  box-এ আসে। Admin/Moderator approve করলে বর্ডার তালিকায়
+ *  যোগ হয় ও WhatsApp-এ তাঁর User ID + common PIN পাঠানোর
+ *  ধাপ আসে (PIN কোথাও সংরক্ষণ হয় না), বাতিল করলে যোগ হয় না। */
+export interface RegistrationRequest {
+  id: string;
+  name: string;
+  mobile: string; // WhatsApp নম্বর
+  facebook: string;
+  nid: string;
+  photo: string;
+  emergency: string;
+  joinDate: string;
+  flatNumber: string;
+  roomName: string;
+  rent: number;
+  wifi: boolean;
+  dining: boolean;
+  deposit: number;
+  remarks: string;
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+  updatedAt: string;
+  reviewedBy: string;
+  reviewedAt: string;
+  boarderId: string; // approve হলে তৈরি বর্ডারের id
+}
+
 export interface AuditEntry {
   id: string;
   at: string;
@@ -182,6 +212,7 @@ export interface AppState {
   expenses: Expense[];
   moneyRequests: MoneyRequest[];
   mealEntries: MealEntry[];
+  registrationRequests: RegistrationRequest[];
   audit: AuditEntry[];
   boarderCounter: number;
   receiptCounter: number;
