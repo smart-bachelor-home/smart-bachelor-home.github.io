@@ -142,6 +142,21 @@ export interface MoneyRequest {
   monthId: string; // approve হলে কোন মাসের হিসাবে যোগ হলো
 }
 
+/** পোর্টাল থেকে দেওয়া প্রতিদিনের মিল (মালিকের নির্দেশ 2026-12-26):
+ *  বর্ডার নিজে পোর্টালে আজকের মিল সংখ্যা (০–৩) দেন, একই দিনে
+ *  বদলানো যায়। জমা/বদলের পরিমাণটুকু (delta) ওই মাসের হিসাবের
+ *  মিল সংখ্যায় auto যোগ/বিয়োগ হয় — Admin হাতে মিল সংখ্যা ঠিক
+ *  করে দিলেও পরের মিলে তা মুছে যায় না। মাসের হিসাব তখনো শুরু
+ *  না হলে মিল জমা থাকে, হিসাব শুরু হলে মোটটা বসে যায়। */
+export interface MealEntry {
+  id: string;
+  boarderId: string;
+  date: string; // YYYY-MM-DD
+  count: number; // 0-3
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuditEntry {
   id: string;
   at: string;
@@ -162,6 +177,7 @@ export interface AppState {
   tickets: Ticket[];
   expenses: Expense[];
   moneyRequests: MoneyRequest[];
+  mealEntries: MealEntry[];
   audit: AuditEntry[];
   boarderCounter: number;
   receiptCounter: number;

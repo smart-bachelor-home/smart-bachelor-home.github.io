@@ -182,6 +182,24 @@ export async function portalSubmitMoneyRequest(
   return String(data || "");
 }
 
+/** Portal থেকে আজকের মিল: বর্ডার নিজে ০–৩ মিল বেছে জমা দেন,
+ *  একই দিনে বদলানো যায়। PIN database-এ যাচাই হয়, মিল সরাসরি
+ *  online হিসাবের mealEntries তালিকায় জমা হয় আর বদলের
+ *  পরিমাণটুকু (delta) ওই মাসের মিল সংখ্যায় যোগ/বিয়োগ হয়।
+ *  ফেরত: "ok" | "locked" (মাস লক) | "dining_off" | "invalid" | "auth"। */
+export async function portalSubmitMeal(
+  username: string, pin: string, date: string, count: number
+): Promise<string> {
+  const { data, error } = await supabase().rpc("portal_submit_meal", {
+    p_username: username,
+    p_pin: pin,
+    p_date: date,
+    p_count: count,
+  });
+  if (error) throw error;
+  return String(data || "");
+}
+
 /** Any active Admin/Moderator (enforced in the database). PIN is bcrypt-hashed there. */
 export async function setPortalPin(pin: string): Promise<void> {
   const { error } = await supabase().rpc("set_portal_pin", { p_pin: pin });

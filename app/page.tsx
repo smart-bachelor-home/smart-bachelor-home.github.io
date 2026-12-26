@@ -11,11 +11,12 @@ import {
 } from "lucide-react";
 import type {
   Actor, AppState, AuditEntry, BillingEntry, BillingMonth, Boarder,
-  Expense, MoneyRequest, Payment, Ticket,
+  Expense, MealEntry, MoneyRequest, Payment, Ticket,
 } from "@/lib/types";
 import {
   CLOUD_MODE, createEditorAccount, fetchCloudState, fetchEditorProfile,
-  fetchPublicSettings, listEditors, portalLogin, portalSubmitMoneyRequest,
+  fetchPublicSettings, listEditors, portalLogin, portalSubmitMeal,
+  portalSubmitMoneyRequest,
   portalSubmitTicket,
   saveCloudState, setEditorActive, setPortalPin, stateForCloud, supabase,
   upsertEditor,
@@ -189,6 +190,16 @@ const diningBreakdown = (e: BillingEntry, mealRate: number): string =>
     ? "ডাইনিং বন্ধ"
     : `${bnNum(e.mealCount)} মিল × ${money(mealRate)}`;
 
+/** পোর্টাল থেকে দেওয়া মিলের মাসিক মোট (মালিকের নির্দেশ 2026-12-26)।
+ *  মাসের হিসাব শুরু হওয়ার আগেই মিল জমা পড়লে, হিসাব তৈরির সময়
+ *  এই মোটটাই মিল সংখ্যায় বসে। */
+const portalMealTotal = (
+  st: AppState, boarderId: string, year: number, month: number
+): number => (st.mealEntries || [])
+  .filter((x) => x.boarderId === boarderId &&
+    x.date.startsWith(`${year}-${String(month).padStart(2, "0")}-`))
+  .reduce((sum, x) => sum + x.count, 0);
+
 function initialState(): AppState {
   const now = new Date();
   return {
@@ -201,7 +212,7 @@ function initialState(): AppState {
       // (মালিকের নির্দেশ 2026-12-25; চলমান হিসাবের মান বদলায় না)।
       mealRate: SAMPLE_MEAL_RATE, wifiAmount: SAMPLE_WIFI, dueDate: "", locked: false,
     }],
-    entries: [], payments: [], notices: [], tickets: [], expenses: [], moneyRequests: [], audit: [],
+    entries: [], payments: [], notices: [], tickets: [], expenses: [], moneyRequests: [], mealEntries: [], audit: [],
     boarderCounter: 0, receiptCounter: 0,
   };
 }
@@ -272,13 +283,25 @@ function migrateState(raw: unknown): AppState | null {
       reviewedBy: roleLabel(x.reviewedBy || ""), reviewedAt: x.reviewedAt || "",
       receiptNo: x.receiptNo || "", monthId: x.monthId || "",
     }));
+  // পোর্টালের মিল পরে যোগ হয়েছে (2026-12-26) — পুরনো
+  // তথ্য/backup-এ mealEntries না থাকলে খালি তালিকা ধরা হয়।
+  // বর্ডার মুছে গেলে তাঁর মিলও থাকবে না (অভিযোগের মতোই)।
+  const mealEntries: MealEntry[] = (Array.isArray(p.mealEntries) ? p.mealEntries : [])
+    .filter((x: any) => x && typeof x === "object" &&
+      (p.boarders || []).some((b: any) => b.id === x.boarderId) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(x.date || ""))
+    .map((x: any) => ({
+      id: x.id || uid(), boarderId: x.boarderId, date: x.date,
+      count: Math.min(3, Math.max(0, Math.round(Number(x.count) || 0))),
+      createdAt: x.createdAt || "", updatedAt: x.updatedAt || x.createdAt || "",
+    }));
   // Facebook link ও NID পরে যোগ হয়েছে (2026-12-25) — পুরনো
   // তথ্য/backup-এ না থাকলে খালি ধরা হয়, পুরনো হিসাব ভাঙে না।
   const normBoarders = (list: any[]) => (list || []).map((b: any) => ({
     ...b, mobile: b.mobile || "", facebook: b.facebook || "",
     nid: b.nid || "", emergency: b.emergency || "", remarks: b.remarks || "",
   }));
-  if (p.version === 2) return { ...relabel(p), settings, expenses, moneyRequests, boarders: normBoarders(p.boarders) } as AppState;
+  if (p.version === 2) return { ...relabel(p), settings, expenses, moneyRequests, mealEntries, boarders: normBoarders(p.boarders) } as AppState;
   if (p.version !== 1 || !Array.isArray(p.rooms) || !Array.isArray(p.seats)) return null;
   const roomNum = (id: string | null) => p.rooms.find((r: any) => r.id === id)?.number || "";
   const seatLabel = (id: string | null) => p.seats.find((x: any) => x.id === id)?.label || "";
@@ -299,7 +322,7 @@ function migrateState(raw: unknown): AppState | null {
     payments: relabel(p).payments, notices: relabel(p).notices,
     tickets: dropOrphanTickets(p.tickets, p.boarders)
       .map((t: any) => ({ ...t, locationSnapshot: t.roomNumber || "" })),
-    audit: relabel(p).audit, expenses, moneyRequests,
+    audit: relabel(p).audit, expenses, moneyRequests, mealEntries,
     boarderCounter: p.boarderCounter || 0, receiptCounter: p.receiptCounter || 0,
   };
 }
@@ -420,6 +443,7 @@ function mergeStates(
     tickets: mergeList(base.tickets, local.tickets, remote.tickets),
     expenses: mergeList(base.expenses || [], local.expenses || [], remote.expenses || []),
     moneyRequests: mergeList(base.moneyRequests || [], local.moneyRequests || [], remote.moneyRequests || []),
+    mealEntries: mergeList(base.mealEntries || [], local.mealEntries || [], remote.mealEntries || []),
     audit: mergeList(base.audit, local.audit, remote.audit)
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
       .slice(0, 1000),
@@ -1182,7 +1206,10 @@ export default function Page() {
         id: uid(), monthId: m.id, boarderId: b.id,
         flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
         previousDue, runningRent: b.rent,
-        wifiBill: b.wifi ? m.wifiAmount : 0, mealCount: 0, diningEnabled: b.dining,
+        wifiBill: b.wifi ? m.wifiAmount : 0,
+        // মাস শুরুর আগেই পোর্টালে মিল জমা পড়ে থাকলে মোটটা বসবে
+        mealCount: portalMealTotal(s, b.id, m.year, m.month),
+        diningEnabled: b.dining,
         remarks: "",
         signature: "", signerRole: "", signedAt: "",
       });
@@ -1265,10 +1292,12 @@ export default function Page() {
     const payCount = state.payments.filter((p) => p.boarderId === b.id).length;
     const ticketCount = state.tickets.filter((t) => t.boarderId === b.id).length;
     const moneyCount = (state.moneyRequests || []).filter((r) => r.boarderId === b.id).length;
+    const mealCount = (state.mealEntries || []).filter((x) => x.boarderId === b.id).length;
     const extra = [
       payCount ? `${bnNum(payCount)}টি আদায়ের রেকর্ড` : "",
       ticketCount ? `${bnNum(ticketCount)}টি অভিযোগ` : "",
       moneyCount ? `${bnNum(moneyCount)}টি Send Money Request` : "",
+      mealCount ? `${bnNum(mealCount)} দিনের মিলের রেকর্ড` : "",
     ].filter(Boolean).join(" ও ");
     if (!confirm(`${b.name}-এর সব তথ্য মুছে ফেলবেন?${extra ? ` তাঁর ${extra}ও মুছে যাবে — এটা ফেরানো যাবে না।` : ""}`)) return;
     commit((s) => {
@@ -1278,6 +1307,7 @@ export default function Page() {
       // অভিযোগও সঙ্গে মুছবে — মালিকহীন (orphan) অভিযোগ থাকবে না।
       s.tickets = s.tickets.filter((t) => t.boarderId !== b.id);
       s.moneyRequests = (s.moneyRequests || []).filter((r) => r.boarderId !== b.id);
+      s.mealEntries = (s.mealEntries || []).filter((x) => x.boarderId !== b.id);
       return s;
     }, {
       summary: `বর্ডার ${b.name} মুছে ফেলা হয়েছে${ticketCount ? ` (অভিযোগ ${bnNum(ticketCount)}টিসহ)` : ""}`,
@@ -1578,7 +1608,8 @@ export default function Page() {
           flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
           previousDue: prevEntry ? entryDueInState(st, prevEntry) : 0,
           runningRent: b.rent, wifiBill: b.wifi ? m.wifiAmount : 0,
-          mealCount: 0, diningEnabled: b.dining,
+          mealCount: portalMealTotal(st, b.id, m.year, m.month),
+          diningEnabled: b.dining,
           remarks: "", signature: "", signerRole: "", signedAt: "",
         });
       }
@@ -2182,6 +2213,74 @@ export default function Page() {
                 actorName: b.name,
               });
               showToast("Send Money Request পাঠানো হয়েছে — Admin যাচাই করে approve করলেই হিসাবে যোগ হবে।");
+              return true;
+            }}
+            onMeal={async (date: string, count: number) => {
+              if (CLOUD_MODE) {
+                const creds = portalCredsRef.current;
+                if (!creds) return false;
+                try {
+                  const res = await portalSubmitMeal(creds.username, creds.pin, date, count);
+                  if (res === "locked") {
+                    showToast("এই মাসের হিসাব লক করা আছে — মিল দেওয়া যাবে না। দরকার হলে অফিসে জানান।");
+                    return false;
+                  }
+                  if (res === "dining_off") {
+                    showToast("আপনার ডাইনিং বন্ধ আছে — মিল দেওয়া যাবে না। অফিসে যোগাযোগ করুন।");
+                    return false;
+                  }
+                  if (res !== "ok") {
+                    showToast("মিল জমা দেওয়া যায়নি — আবার চেষ্টা করুন।");
+                    return false;
+                  }
+                  showToast(`আজকের মিল জমা হয়েছে — ${bnNum(count)} মিল। একই দিনে বদলাতে চাইলে আবার বেছে জমা দিন।`);
+                  await cloudPortalLogin(creds.username, creds.pin);
+                  return true;
+                } catch {
+                  showToast("সার্ভারে যোগাযোগ করা যায়নি। আবার চেষ্টা করুন।");
+                  return false;
+                }
+              }
+              const b = boarderById(portalBoarderId);
+              if (!b) return false;
+              if (!b.dining) {
+                showToast("আপনার ডাইনিং বন্ধ আছে — মিল দেওয়া যাবে না। অফিসে যোগাযোগ করুন।");
+                return false;
+              }
+              const [y, mo] = date.split("-").map(Number);
+              const targetMonth = state.months.find((m) => m.year === y && m.month === mo);
+              if (targetMonth?.locked) {
+                showToast("এই মাসের হিসাব লক করা আছে — মিল দেওয়া যাবে না। দরকার হলে অফিসে জানান।");
+                return false;
+              }
+              const now = new Date().toISOString();
+              commit((st) => {
+                const existing = (st.mealEntries || []).find(
+                  (x) => x.boarderId === b.id && x.date === date);
+                const delta = count - (existing ? existing.count : 0);
+                if (existing) {
+                  st.mealEntries = st.mealEntries.map((x) =>
+                    x.id === existing.id ? { ...x, count, updatedAt: now } : x);
+                } else {
+                  st.mealEntries = [{
+                    id: uid(), boarderId: b.id, date, count,
+                    createdAt: now, updatedAt: now,
+                  }, ...(st.mealEntries || [])];
+                }
+                // বদলের পরিমাণটুকুই (delta) মাসের মিল সংখ্যায়
+                // যোগ/বিয়োগ — Admin হাতে ঠিক করে দিলেও তা থাকবে।
+                if (targetMonth && delta !== 0) {
+                  st.entries = st.entries.map((e) =>
+                    e.monthId === targetMonth.id && e.boarderId === b.id
+                      ? { ...e, mealCount: Math.max(0, e.mealCount + delta) }
+                      : e);
+                }
+                return st;
+              }, {
+                summary: `পোর্টাল থেকে মিল: ${b.name} — ${fmtDate(date)} ${bnNum(count)} মিল`,
+                actorName: b.name,
+              });
+              showToast(`আজকের মিল জমা হয়েছে — ${bnNum(count)} মিল। একই দিনে বদলাতে চাইলে আবার বেছে জমা দিন।`);
               return true;
             }}
             showToast={showToast}
@@ -3883,6 +3982,11 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
     setPendingSettings(null);
     onSaveSettings(patch, true);
   };
+  /** পোর্টাল থেকে এই মাসে কয় মিল এসেছে — মিল সংখ্যার নিচে ছোট
+   *  করে দেখানো হয়, যাতে Admin বুঝতে পারেন অঙ্কটা কোথা থেকে এলো।
+   *  মিল সংখ্যা হাতে বদলানোও যাবে আগের মতোই। */
+  const portalMealsOf = (e: BillingEntry): number =>
+    portalMealTotal(state, e.boarderId, month.year, month.month);
   /** Badge shown when Wi-Fi/dining is off for this boarder, so a ৳০
    *  charge explains itself; one tap turns the service on. */
   const serviceBadges = (e: BillingEntry) => {
@@ -4120,7 +4224,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                   <Field label="মিল সংখ্যা">{numCell(e, "mealCount")}</Field>
                 </div>
                 <p className="mt-3 flex flex-wrap gap-2 text-[15px]">
-                  <span className="rounded-xl bg-orange-50 px-3 py-1.5 font-semibold text-orange-900 ring-1 ring-orange-100">ডাইনিং চার্জ <b>{money(diningOf(e))}</b> <span className="font-medium text-orange-700">({diningBreakdown(e, month.mealRate)})</span></span>
+                  <span className="rounded-xl bg-orange-50 px-3 py-1.5 font-semibold text-orange-900 ring-1 ring-orange-100">ডাইনিং চার্জ <b>{money(diningOf(e))}</b> <span className="font-medium text-orange-700">({diningBreakdown(e, month.mealRate)}{portalMealsOf(e) > 0 ? ` · পোর্টাল থেকে ${bnNum(portalMealsOf(e))} মিল` : ""})</span></span>
                   <span className="rounded-xl bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-900 ring-1 ring-emerald-100">আদায় <b>{money(paidOf(e))}</b></span>
                 </p>
                 {pays.map((pay: Payment) => (
@@ -4192,7 +4296,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                     <td className="px-3 py-2.5">{numCell(e, "runningRent")}</td>
                     <td className="px-3 py-2.5">{numCell(e, "wifiBill")}</td>
                     <td className="px-3 py-2.5">{numCell(e, "mealCount")}</td>
-                    <td className="px-3 py-2.5 font-medium">{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, month.mealRate)}</span></td>
+                    <td className="px-3 py-2.5 font-medium">{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, month.mealRate)}{portalMealsOf(e) > 0 && <span className="block text-teal-700">পোর্টাল থেকে {bnNum(portalMealsOf(e))} মিল</span>}</span></td>
                     <td className="px-3 py-2.5">
                       <b className="text-slate-900">{money(paidOf(e))}</b>
                       {pays.map((p: Payment) => (
@@ -5987,6 +6091,16 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
           ],
         },
         {
+          heading: "আজকের মিল দেওয়া",
+          steps: [
+            "পোর্টালে ঢুকে “আজকের মিল” অংশে যান।",
+            "আজ কয়টা মিল খাবেন বেছে নিন — ০, ১, ২ বা ৩ মিল — তারপর “মিল জমা দিন” চাপুন।",
+            "ভুল হলে আজকের মধ্যেই আবার বেছে “মিল বদলে দিন” চাপলেই ঠিক হয়ে যাবে। পরের দিন আগের দিনের মিল বদলানো যাবে না — ভুল থাকলে অফিসে জানান।",
+            "মিল মাসের হিসাবে নিজে থেকে যোগ হবে — ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট। ওই অংশেই চলতি মাসে মোট কয় মিল দিয়েছেন আর দিন অনুযায়ী তালিকা দেখা যাবে।",
+            "ডাইনিং বন্ধ থাকলে বা মাসের হিসাব লক হয়ে গেলে মিল দেওয়া যাবে না — তখন অফিসে যোগাযোগ করুন।",
+          ],
+        },
+        {
           heading: "Send Money Request — বিকাশ/নগদে টাকা পাঠানো",
           steps: [
             "আগে অফিসের বিকাশ/নগদ নম্বরে টাকা পাঠান, তারপর পোর্টালে ঢুকে “Send Money Request” অংশে যান।",
@@ -6128,6 +6242,17 @@ function AdminGuideline() {
           ],
         },
         {
+          heading: "পোর্টাল থেকে মিল (বর্ডার নিজে দেন)",
+          steps: [
+            "বর্ডার পোর্টালে ঢুকে “আজকের মিল” অংশে ০–৩ মিল বেছে জমা দেন। একই দিনে বদলানো যায়, পরের দিন আগের দিনের মিল বদলানো যায় না।",
+            "জমা/বদলের পরিমাণটুকু ওই মাসের হিসাবের মিল সংখ্যায় নিজে থেকে যোগ/বিয়োগ হয় — approve লাগে না। ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট আগের মতোই।",
+            "মাসিক হিসাবের ডাইনিং চার্জের নিচে “পোর্টাল থেকে X মিল” লেখা থাকবে, যাতে বোঝা যায় কয় মিল পোর্টাল থেকে এসেছে। Admin Log-এও প্রতিটি মিল বর্ডারের নামসহ যাবে।",
+            "মিল সংখ্যা হাতে বদলানোও যাবে আগের মতোই — হাতে ঠিক করে দিলে পরের দিনের মিলে শুধু ওই দিনের বদলটুকু যোগ/বিয়োগ হবে, হাতে বসানো অঙ্ক মুছে যাবে না।",
+            "মাসের হিসাব শুরু হওয়ার আগেই মিল জমা পড়লে মিল জমা থাকবে — নতুন মাস শুরু করলেই মোটটা মিল সংখ্যায় বসে যাবে।",
+            "মাস লক থাকলে বা বর্ডারের ডাইনিং বন্ধ থাকলে পোর্টাল থেকে মিল দেওয়া যাবে না। কেউ মিল দিতে ভুলে গেলে বা ভুল দিলে মিল সংখ্যা হাতে ঠিক করে দিন।",
+          ],
+        },
+        {
           heading: "বিগত মাসের হিসাব দেখা (মাস সিলেক্টর)",
           steps: [
             "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বিগত ১২ মাস, চলতি মাস আর সামনের ২৪ মাস (২০২৭, ২০২৮ পর্যন্ত) সবসময় থাকে — চলতি মাসটা সবার আগে। যে মাসে হিসাব নেই, সেটা বাছলে “অমুক মাসের কোনো হিসাব নেই” বার্তা আসবে আর ওপরের সংখ্যাগুলো (মোট বর্ডার, ফ্ল্যাট, বকেয়া, আদায়) ০ দেখাবে; ওই মাসের হিসাব শুরু করতে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
@@ -6140,7 +6265,7 @@ function AdminGuideline() {
         {
           heading: "প্রত্যেক বর্ডারের হিসাব ঠিক করা",
           steps: [
-            "তালিকার প্রতিটি সারিতে ওই বর্ডারের মিল সংখ্যা বসান — ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে।",
+            "তালিকার প্রতিটি সারিতে ওই বর্ডারের মিল সংখ্যা বসান — ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে। বর্ডাররা পোর্টাল থেকে নিজে প্রতিদিনের মিল দিলে তা মিল সংখ্যায় নিজে থেকে যোগ হবে (নিচের ধাপ দেখুন), তখন হাতে বসাতে হবে না।",
             "কারো ডাইনিং বা ওয়াইফাই বন্ধ থাকলে সেই সারি থেকেই বন্ধ করে দিন, তাহলে ওই খাতে টাকা যোগ হবে না।",
             "পূর্বের বকেয়া আগের মাসের হিসাব থেকে নিজে আসে — হাতে বদলানো যায় না। মাঝে মাস বাদ গেলেও বা পুরনো মাস পরে যোগ হলেও শৃঙ্খল নিজে মিলে যাবে। শুধু প্রথম মাসের শুরুর বকেয়া হাতে বসানো যাবে। মন্তব্য বদলানো যাবে।",
             "তলা বা ফ্ল্যাট অনুযায়ী ছেঁকে শুধু সেই অংশের হিসাবও দেখা যাবে।",
@@ -6398,7 +6523,7 @@ function AdminGuideline() {
   );
 }
 
-function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, onMoneyRequest, showToast, cloudMode, pinSet, onCloudLogin }: any) {
+function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, onMoneyRequest, onMeal, showToast, cloudMode, pinSet, onCloudLogin }: any) {
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
   const [category, setCategory] = useState("রক্ষণাবেক্ষণ");
@@ -6409,6 +6534,8 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const [mrSender, setMrSender] = useState("");
   const [mrNote, setMrNote] = useState("");
   const [mrBusy, setMrBusy] = useState(false);
+  const [mealChoice, setMealChoice] = useState<number | null>(null);
+  const [mealBusy, setMealBusy] = useState(false);
   const me: Boarder | undefined = state.boarders.find((b: Boarder) => b.id === boarderId);
 
   if (cloudMode ? !pinSet && !me : !state.settings.pin) {
@@ -6491,6 +6618,22 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const myMoneyRequests = ((state.moneyRequests || []) as MoneyRequest[])
     .filter((r) => r.boarderId === me.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // পোর্টাল থেকে মিল (মালিকের নির্দেশ 2026-12-26): আজকের মিল
+  // ০–৩ বাটনে বেছে জমা, একই দিনে বদলানো যায়। চলতি মাসের মোট
+  // আর দিন অনুযায়ী তালিকা এখানেই দেখা যাবে।
+  const today = todayISO();
+  const [todayY, todayM] = today.split("-").map(Number);
+  const myMeals = ((state.mealEntries || []) as MealEntry[])
+    .filter((x) => x.boarderId === me.id)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const todayMeal = myMeals.find((x) => x.date === today);
+  const thisMonthMeals = myMeals.filter((x) =>
+    x.date.startsWith(`${todayY}-${String(todayM).padStart(2, "0")}-`));
+  const thisMonthMealTotal = thisMonthMeals.reduce((sum, x) => sum + x.count, 0);
+  const mealMonth = state.months.find(
+    (m: BillingMonth) => m.year === todayY && m.month === todayM);
+  const mealLocked = Boolean(mealMonth?.locked);
+  const chosenMeal = mealChoice ?? (todayMeal ? todayMeal.count : null);
 
   return (
     <div className="animate-rise space-y-5">
@@ -6574,6 +6717,74 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
           </div>
         );
       })()}
+
+      <div className={cardCls}>
+        <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-600 text-white shadow"><UtensilsCrossed size={18} /></span>
+          আজকের মিল
+        </h2>
+        {!me.dining ? (
+          <p className="text-[15px] leading-relaxed text-slate-600">
+            আপনার ডাইনিং বন্ধ আছে, তাই মিল দেওয়া যাবে না। ডাইনিং চালু করতে অফিসে যোগাযোগ করুন।
+          </p>
+        ) : mealLocked ? (
+          <p className="text-[15px] leading-relaxed text-slate-600">
+            {monthLabel(todayY, todayM)} মাসের হিসাব লক করা আছে, তাই এখন মিল দেওয়া যাবে না।
+            এই মাসে মোট <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b> দিয়েছেন।
+          </p>
+        ) : (
+          <>
+            <p className="mb-4 text-[15px] leading-relaxed text-slate-600">
+              আজ ({fmtDate(today)}) কয়টা মিল খাবেন বেছে জমা দিন। ভুল হলে আজকের মধ্যেই
+              আবার বেছে বদলে দিতে পারবেন। মিল মাসের হিসাবে নিজে থেকে যোগ হবে
+              {mealMonth ? <> — ডাইনিং চার্জ = মিল × {money(mealMonth.mealRate)}</> : ""}।
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {[0, 1, 2, 3].map((n) => (
+                <button key={n} type="button" disabled={mealBusy}
+                  onClick={() => setMealChoice(n)}
+                  className={`min-h-[52px] min-w-[64px] rounded-2xl px-4 py-2.5 text-lg font-bold transition active:scale-[0.97] disabled:opacity-50 ${
+                    chosenMeal === n
+                      ? "bg-gradient-to-r from-orange-500 to-amber-600 text-white shadow-lg shadow-orange-500/30"
+                      : "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-orange-300 hover:text-orange-800"}`}>
+                  {bnNum(n)} মিল
+                </button>
+              ))}
+              <button type="button" className={btnPrimary} disabled={mealBusy || chosenMeal === null}
+                onClick={async () => {
+                  if (chosenMeal === null) return;
+                  setMealBusy(true);
+                  const ok = await onMeal(today, chosenMeal);
+                  setMealBusy(false);
+                  if (ok) setMealChoice(null);
+                }}>
+                {mealBusy ? "জমা হচ্ছে…" : todayMeal ? "মিল বদলে দিন" : "মিল জমা দিন"}
+              </button>
+            </div>
+            {todayMeal && (
+              <p className="mt-3 text-[15px] font-medium text-emerald-800">
+                আজকের মিল জমা আছে — {bnNum(todayMeal.count)} মিল।
+              </p>
+            )}
+          </>
+        )}
+        <p className="mt-4 border-t border-dashed border-slate-200 pt-3 text-[15px] text-slate-700">
+          {monthLabel(todayY, todayM)} মাসে মোট মিল:{" "}
+          <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b>
+          {mealMonth && thisMonthMealTotal > 0 &&
+            <> · ডাইনিং চার্জ প্রায় <b className="text-slate-900">{money(thisMonthMealTotal * mealMonth.mealRate)}</b> ({bnNum(thisMonthMealTotal)} মিল × {money(mealMonth.mealRate)})</>}
+        </p>
+        {thisMonthMeals.length > 0 && (
+          <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
+            {thisMonthMeals.map((x) => (
+              <li key={x.id} className="flex items-center justify-between rounded-xl bg-orange-50/80 px-3.5 py-2 text-[15px] ring-1 ring-orange-100">
+                <span className="text-slate-700">{fmtDate(x.date)}{x.date === today ? " (আজ)" : ""}</span>
+                <b className="text-orange-900">{bnNum(x.count)} মিল</b>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <div className={cardCls}>
         <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">

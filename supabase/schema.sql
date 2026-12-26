@@ -18,7 +18,8 @@
 --     যাচাই database-এর ভিতরে (RPC),
 --     শুধু ওই বর্ডারের হিসাবই ফেরত আসে। PIN bcrypt hash-এ থাকে।
 --   * anon (login ছাড়া) শুধু public_settings / portal_login /
---     portal_submit_ticket / portal_submit_money_request RPC
+--     portal_submit_ticket / portal_submit_money_request /
+--     portal_submit_meal RPC
 --     চালাতে পারে — কোনো table
 --     সরাসরি পড়তে পারে না।
 -- =====================================================================
@@ -434,6 +435,10 @@ begin
       select jsonb_agg(r) from jsonb_array_elements(coalesce(state -> 'moneyRequests', '[]'::jsonb)) r
       where r ->> 'boarderId' = v_boarder_id
     ), '[]'::jsonb),
+    'mealEntries', coalesce((
+      select jsonb_agg(x) from jsonb_array_elements(coalesce(state -> 'mealEntries', '[]'::jsonb)) x
+      where x ->> 'boarderId' = v_boarder_id
+    ), '[]'::jsonb),
     'audit', '[]'::jsonb,
     'boarderCounter', 0,
     'receiptCounter', 0
@@ -629,6 +634,130 @@ begin
 end;
 $$;
 
+
+-- Portal থেকে আজকের মিল (মালিকের নির্দেশ 2026-12-26): বর্ডার নিজে
+-- পোর্টালে আজকের মিল সংখ্যা (০–৩) দেন, একই দিনে বদলানো যায়।
+-- PIN যাচাইসহ মিল online হিসাবের mealEntries তালিকায় জমা হয়
+-- (version বাড়ে) আর বদলের পরিমাণটুকু (delta) ওই মাসের হিসাবের
+-- মিল সংখ্যায় যোগ/বিয়োগ হয় — Admin হাতে মিল সংখ্যা ঠিক করে
+-- দিলেও পরের মিলে তা মুছে যায় না। মাসের হিসাব তখনো শুরু না হলে
+-- মিল জমা থাকে, হিসাব তৈরির সময় website মোটটা বসিয়ে দেয়।
+-- মাস লক থাকলে বা ডাইনিং বন্ধ থাকলে মিল দেওয়া যাবে না।
+-- ফেরত: 'ok' | 'locked' | 'dining_off' | 'invalid' | 'auth'।
+create or replace function public.portal_submit_meal(
+  p_username text, p_pin text, p_date date, p_count int
+)
+returns text
+language plpgsql security definer set search_path = public
+as $$
+declare
+  state jsonb;
+  me jsonb;
+  v_month jsonb;
+  v_existing jsonb;
+  audit_entry jsonb;
+  v_boarder_id text := public.portal_boarder_id(p_username);
+  v_delta int;
+  v_now text := to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+begin
+  if p_count is null or p_count < 0 or p_count > 3
+     or p_date is null
+     or p_date <> (now() at time zone 'Asia/Dhaka')::date then
+    return 'invalid';
+  end if;
+  if v_boarder_id is null then
+    perform public.verify_portal_pin(
+      'username:' || public.portal_normalize_username(p_username), p_pin);
+    return 'auth';
+  end if;
+  if not public.verify_portal_pin(v_boarder_id, p_pin) then
+    return 'auth';
+  end if;
+
+  select data into state from public.app_state where id = 1 for update;
+  if state is null then
+    return 'invalid';
+  end if;
+  select b into me
+  from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
+  where b ->> 'id' = v_boarder_id
+  limit 1;
+  if me is null then
+    return 'auth';
+  end if;
+  if not coalesce((me ->> 'dining')::boolean, false) then
+    return 'dining_off';
+  end if;
+
+  select m into v_month
+  from jsonb_array_elements(coalesce(state -> 'months', '[]'::jsonb)) m
+  where (m ->> 'year')::int = extract(year from p_date)::int
+    and (m ->> 'month')::int = extract(month from p_date)::int
+  limit 1;
+  if v_month is not null and coalesce((v_month ->> 'locked')::boolean, false) then
+    return 'locked';
+  end if;
+
+  select x into v_existing
+  from jsonb_array_elements(coalesce(state -> 'mealEntries', '[]'::jsonb)) x
+  where x ->> 'boarderId' = v_boarder_id
+    and x ->> 'date' = to_char(p_date, 'YYYY-MM-DD')
+  limit 1;
+  v_delta := p_count - coalesce((v_existing ->> 'count')::int, 0);
+
+  if v_existing is null then
+    state := jsonb_set(state, '{mealEntries}',
+      jsonb_build_array(jsonb_build_object(
+        'id', gen_random_uuid()::text,
+        'boarderId', v_boarder_id,
+        'date', to_char(p_date, 'YYYY-MM-DD'),
+        'count', p_count,
+        'createdAt', v_now,
+        'updatedAt', v_now
+      )) || coalesce(state -> 'mealEntries', '[]'::jsonb));
+  else
+    state := jsonb_set(state, '{mealEntries}', coalesce((
+      select jsonb_agg(
+        case when x ->> 'id' = v_existing ->> 'id'
+          then x || jsonb_build_object('count', p_count, 'updatedAt', v_now)
+          else x end)
+      from jsonb_array_elements(state -> 'mealEntries') x
+    ), '[]'::jsonb));
+  end if;
+
+  -- বদলের পরিমাণটুকুই (delta) ওই মাসের মিল সংখ্যায় যোগ/বিয়োগ
+  if v_month is not null and v_delta <> 0 then
+    state := jsonb_set(state, '{entries}', coalesce((
+      select jsonb_agg(
+        case when e ->> 'monthId' = v_month ->> 'id'
+              and e ->> 'boarderId' = v_boarder_id
+          then jsonb_set(e, '{mealCount}',
+            to_jsonb(greatest(0, coalesce((e ->> 'mealCount')::int, 0) + v_delta)))
+          else e end)
+      from jsonb_array_elements(coalesce(state -> 'entries', '[]'::jsonb)) e
+    ), '[]'::jsonb));
+  end if;
+
+  audit_entry := jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'at', v_now,
+    'actor', coalesce(me ->> 'name', 'বর্ডার'),
+    'summary', 'পোর্টাল থেকে মিল: ' || coalesce(me ->> 'name', '')
+      || ' — ' || to_char(p_date, 'DD/MM/YYYY') || ' ' || p_count || ' মিল',
+    'oldValue', '',
+    'newValue', ''
+  );
+  state := jsonb_set(state, '{audit}',
+    (jsonb_build_array(audit_entry) || coalesce(state -> 'audit', '[]'::jsonb)));
+
+  update public.app_state
+     set data = state, version = version + 1, updated_at = now(),
+         updated_by = 'বর্ডার পোর্টাল'
+   where id = 1;
+  return 'ok';
+end;
+$$;
+
 -- ---------------------------------------------------------------------
 -- অ্যাডমিন ব্যবস্থাপনা (শুধু Admin, website-এর সেটিংস থেকে)
 -- Admin/Moderator সংখ্যা নির্দিষ্ট নয়। শেষ সক্রিয় Admin-কে বন্ধ করা
@@ -759,6 +888,7 @@ grant execute on function public.public_settings() to anon, authenticated;
 grant execute on function public.portal_login(text, text) to anon, authenticated;
 grant execute on function public.portal_submit_ticket(text, text, text, text) to anon, authenticated;
 grant execute on function public.portal_submit_money_request(text, text, numeric, text, text, text, text) to anon, authenticated;
+grant execute on function public.portal_submit_meal(text, text, date, int) to anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- প্রথম Admin বসানোর উদাহরণ (আসল email দিয়ে বদলে চালান; পরে বাকি
