@@ -52,6 +52,14 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
   from { opacity: 0; transform: translate(-50%, 16px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
+@keyframes drawer-in {
+  from { opacity: 0.6; transform: translateX(100%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 @keyframes float-slow {
   0%, 100% { transform: translateY(0) rotate(0deg); }
   50% { transform: translateY(-10px) rotate(2deg); }
@@ -60,6 +68,8 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 .animate-pop { animation: pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .animate-toast { animation: toast-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .animate-float { animation: float-slow 7s ease-in-out infinite; }
+.animate-drawer { animation: drawer-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-fade { animation: fade-in 0.2s ease both; }
 .stagger > * { animation: rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .stagger > *:nth-child(2) { animation-delay: 0.07s; }
 .stagger > *:nth-child(3) { animation-delay: 0.14s; }
@@ -68,7 +78,8 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 .stagger > *:nth-child(6) { animation-delay: 0.35s; }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-rise, .animate-pop, .animate-toast, .animate-float, .stagger > * {
+  .animate-rise, .animate-pop, .animate-toast, .animate-float,
+  .animate-drawer, .animate-fade, .stagger > * {
     animation: none;
   }
   html { scroll-behavior: auto; }
