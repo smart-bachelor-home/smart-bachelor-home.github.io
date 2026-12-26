@@ -29,6 +29,7 @@ import {
   money, MONTHS_BN, monthLabel, normalizeRoomName, normalizeUsername, todayISO, uid,
 } from "@/lib/utils";
 import { receiptPngBlob } from "@/lib/receipt-png";
+import { dueCardPngBlob } from "@/lib/due-card-png";
 import { downloadSheetPdf, shareSheetPdf, type SheetData } from "@/lib/sheet-pdf";
 import {
   SAMPLE_MEAL_RATE, SAMPLE_WIFI, addSampleData, hasSampleData, removeSampleData,
@@ -124,6 +125,30 @@ const FacebookButton = ({ link, name, small, showEmpty }: { link?: string; name?
       className={`inline-flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-blue-700 text-white shadow-md shadow-blue-600/30 transition hover:brightness-110 active:scale-95 ${small ? "h-8 w-8" : "h-10 w-10"}`}>
       <FacebookIcon size={small ? 16 : 20} />
     </a>
+  );
+};
+
+/** "তাগাদা পাঠান" বাটন — বকেয়া থাকলেই শুধু দেখায়। click করলে
+ *  সুন্দর photo card তৈরি হয়ে WhatsApp-এ যাবে (মালিকের নির্দেশ
+ *  2026-12-26)। কার্ড/সারিতে বসালে click যেন info না খোলে, তাই
+ *  stopPropagation করা। */
+const DueReminderButton = ({ onSend, small }: {
+  onSend: () => Promise<void>; small?: boolean;
+}) => {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button type="button" disabled={busy}
+      onClick={async (e) => {
+        e.stopPropagation();
+        if (busy) return;
+        setBusy(true);
+        try { await onSend(); } finally { setBusy(false); }
+      }}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 font-bold text-white shadow-md shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.97] disabled:opacity-60 ${
+        small ? "min-h-[40px] px-3.5 py-1.5 text-sm" : "min-h-[46px] px-5 py-2.5"}`}>
+      <WhatsAppIcon size={small ? 16 : 18} />
+      {busy ? "কার্ড তৈরি হচ্ছে…" : "তাগাদা পাঠান"}
+    </button>
   );
 };
 
@@ -1259,6 +1284,93 @@ export default function Page() {
     });
   };
 
+  /** বকেয়া তাগাদা (মালিকের নির্দেশ 2026-12-26): সুন্দর photo card
+   *  (PNG) তৈরি করে WhatsApp-এ পাঠানো। ফোনে share sheet দিয়ে
+   *  সরাসরি ছবি যাবে; share না চললে ছবি download হয়ে বর্ডারের
+   *  WhatsApp chat খুলবে তৈরি messageসহ, ছবিটা attach করে
+   *  পাঠাতে হবে। পাঠানো হলে Admin Log-এ entry যাবে। */
+  const sendDueReminder = async (b: Boarder, entry: BillingEntry) => {
+    const m = state.months.find((x) => x.id === entry.monthId);
+    const due = dueOf(entry);
+    if (!m || due <= 0) { showToast("এই বর্ডারের এখন বকেয়া নেই।"); return; }
+    const mLabel = monthLabel(m.year, m.month);
+    const contact = state.settings.whatsapp || state.settings.phone;
+    const message =
+      `আসসালামু আলাইকুম ${b.name}, স্মার্ট ব্যাচেলর হোম থেকে জানাচ্ছি — ` +
+      `${mLabel} মাসের হিসাবে আপনার বর্তমান বকেয়া ${money(due)}। ` +
+      `অনুগ্রহ করে সুবিধামতো সময়ে পরিশোধ করে দিলে উপকৃত হবো। ধন্যবাদ।` +
+      (contact ? `\nযোগাযোগ: ${contact}` : "");
+    const fileName =
+      `বকেয়া-তাগাদা-${b.code || b.name}-${m.year}-${String(m.month).padStart(2, "0")}.png`;
+    // Share চলবে কিনা আগেই বোঝা — না চললে WhatsApp chat-এর
+    // window-টা click-এর সঙ্গে সঙ্গেই খুলতে হয়, নইলে browser
+    // popup আটকে দেয়। ছবি তৈরি হওয়ার পর ওই window-তেই chat যাবে।
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+    const canShareFile = Boolean(typeof nav.share === "function" && nav.canShare &&
+      nav.canShare({ files: [new File([""], "card.png", { type: "image/png" })] }));
+    const hasNumber = Boolean(b.mobile.replace(/\D/g, ""));
+    const chatWindow = !canShareFile && hasNumber
+      ? window.open("", "_blank") : null;
+    try {
+      const blob = await dueCardPngBlob({
+        name: b.name,
+        flatRoom: `ফ্ল্যাট ${entry.flatSnapshot || b.flatNumber} · রুম ${entry.roomSnapshot || b.roomName}` +
+          (floorOf(b.flatNumber) > 0 ? ` · ${floorLabel(floorOf(b.flatNumber))}` : ""),
+        monthLabel: mLabel,
+        dueText: money(due),
+        rows: [
+          ["পূর্বের বকেয়া", entry.previousDue < 0
+            ? `অগ্রিম ${money(entry.previousDue)}` : money(entry.previousDue)],
+          ["রানিং মাস (ভাড়া)", money(entry.runningRent)],
+          ["ওয়াইফাই বিল", money(entry.wifiBill)],
+          [`ডাইনিং (${diningBreakdown(entry, m.mealRate)})`, money(diningOf(entry))],
+          ["আদায় করেছেন", money(paidOf(entry))],
+        ],
+        requestText:
+          "আসসালামু আলাইকুম, অনুগ্রহ করে বকেয়া টাকাটা সুবিধামতো সময়ে " +
+          "পরিশোধ করে দিলে উপকৃত হবো। কোনো প্রশ্ন থাকলে জানাবেন। ধন্যবাদ।",
+        contact: contact || undefined,
+        address: state.settings.address || undefined,
+        dateText: fmtDate(todayISO()),
+      });
+      const file = new File([blob], fileName, { type: "image/png" });
+      let sent = false;
+      if (canShareFile && nav.canShare!({ files: [file] })) {
+        await nav.share({ title: "বকেয়া পরিশোধের অনুরোধ", text: message, files: [file] });
+        sent = true;
+        showToast(`${b.name}-কে তাগাদার কার্ড শেয়ার হয়েছে।`);
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        if (hasNumber) {
+          const chatUrl = `${waLink(b.mobile)}?text=${encodeURIComponent(message)}`;
+          if (chatWindow) chatWindow.location.href = chatUrl;
+          else window.open(chatUrl, "_blank");
+          sent = true;
+          showToast("তাগাদার কার্ড download হয়েছে, WhatsApp chat খুলেছে — ছবিটা attach করে পাঠিয়ে দিন।");
+        } else {
+          showToast("তাগাদার কার্ড download হয়েছে। এই বর্ডারের WhatsApp নম্বর নেই — তথ্য বদলান থেকে নম্বর যোগ করলে সরাসরি তাঁর chat খুলবে।");
+        }
+      }
+      if (sent) {
+        commit((s) => s, {
+          summary: `বকেয়া তাগাদা পাঠানো: ${b.name} (ফ্ল্যাট ${b.flatNumber} · রুম ${b.roomName}) — ${mLabel} মাসের বকেয়া ${money(due)}`,
+        });
+      }
+    } catch (err) {
+      chatWindow?.close();
+      if ((err as Error).name === "AbortError") {
+        showToast("তাগাদা পাঠানো বাতিল হয়েছে।");
+      } else {
+        showToast("তাগাদার কার্ড তৈরি করা যায়নি। আবার চেষ্টা করুন।");
+      }
+    }
+  };
+
   // ---------- Billing actions ----------
   const [ledgerFloor, setLedgerFloor] = useState<string>("all");
   const [ledgerFlat, setLedgerFlat] = useState<string>("all");
@@ -2370,6 +2482,7 @@ export default function Page() {
             lastBackupAt={lastBackupAt}
             onAddBoarder={() => setBoarderModal("new")}
             onOpenBoarder={(b: Boarder) => setDetailBoarderId(b.id)}
+            onDueReminder={sendDueReminder}
             goTab={(t: Tab) => setTab(t)} showToast={showToast}
           />
         )}
@@ -2583,6 +2696,7 @@ export default function Page() {
           onCheckout={(b: Boarder) => { checkoutBoarder(b); setDetailBoarderId(null); }}
           onDelete={(b: Boarder) => { deleteBoarder(b); setDetailBoarderId(null); }}
           onPayment={(e: BillingEntry) => { setDetailBoarderId(null); setPaymentFor(e); }}
+          onDueReminder={sendDueReminder}
           onReceipt={(p: Payment) => setReceipt(p)}
           showToast={showToast}
         />
@@ -2639,7 +2753,7 @@ export default function Page() {
 
 /** Admin main page: serial boarder list — flat number → room (A/B/C) → name,
  *  with ক্রমিক নং and this month's account summary. Click a boarder for detail. */
-function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, dueOf, lastBackupAt, onAddBoarder, onOpenBoarder, goTab, showToast }: any) {
+function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, dueOf, lastBackupAt, onAddBoarder, onOpenBoarder, onDueReminder, goTab, showToast }: any) {
   // মাস সিলেক্টর: default সর্বশেষ মাস; বিগত মাস বাছলে আদায়/বকেয়া
   // ওই মাসের হিসাব অনুযায়ী দেখাবে (screen ও PDF দুটোতেই)।
   // মাসিক হিসাব page-এর মাস থেকে আলাদা — এখানে মাস বদলালে
@@ -2898,6 +3012,11 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
             </span>
           ))}
         </span>
+        {e && dueOf(e) > 0 && (
+          <span className="mt-3 flex">
+            <DueReminderButton onSend={() => onDueReminder(b, e)} />
+          </span>
+        )}
       </div>
     );
   };
@@ -2960,7 +3079,14 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                 <td className="px-3 py-3">{e ? money(e.wifiBill) : "—"}</td>
                 <td className="px-3 py-3">{e ? <>{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, eMonth?.mealRate || 0)}</span></> : "—"}</td>
                 <td className="px-3 py-3">{e ? money(paidOf(e)) : "—"}</td>
-                <td className="px-3 py-3">{dueBadge(e)}</td>
+                <td className="px-3 py-3">
+                  {dueBadge(e)}
+                  {e && dueOf(e) > 0 && (
+                    <span className="mt-2 flex">
+                      <DueReminderButton small onSend={() => onDueReminder(b, e)} />
+                    </span>
+                  )}
+                </td>
               </tr>
             );
           })}
@@ -3289,7 +3415,7 @@ function MonthlyEntries({ entries, state, paidOf, diningOf, dueOf, showFlat }: a
 
 /** Boarder detail: info, every month's full account, payment history with
  *  receipts, and actions (আদায় / বদলান / চেক-আউট / মুছুন). */
-function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, onClose, onEdit, onCheckout, onDelete, onPayment, onReceipt, showToast }: any) {
+function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, onClose, onEdit, onCheckout, onDelete, onPayment, onDueReminder, onReceipt, showToast }: any) {
   const b: Boarder = boarder;
   const myEntries = state.entries
     .filter((e: BillingEntry) => e.boarderId === b.id)
@@ -3385,6 +3511,9 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
             <button className={btnPrimary} onClick={() => onPayment(currentEntry)}>
               + আদায় নিন
             </button>
+          )}
+          {myEntries.length > 0 && currentDue > 0 && (
+            <DueReminderButton onSend={() => onDueReminder(b, myEntries[0])} />
           )}
           <button className={btnGhost} onClick={() => onEdit(b)}>
             <Pencil size={16} /> তথ্য বদলান
@@ -6039,6 +6168,16 @@ function AdminGuideline() {
             "“শেয়ার করুন” চাপলে ওই ছবিটাই WhatsApp ইত্যাদিতে পাঠানো যাবে। যেখানে ছবি share চলে না, সেখানে ছবি download হয়ে যাবে।",
             "আগের রশিদ আবার লাগলে বর্ডারের বিস্তারিত page-এর আদায়ের ইতিহাস থেকে খুলুন।",
             "দরকার হলে মাসিক হিসাবের সারিতে স্বাক্ষর বসানো যাবে — নাম টাইপ করলেই স্বাক্ষর হিসেবে থাকবে, রশিদ/হিসাবেও দেখাবে।",
+          ],
+        },
+        {
+          heading: "বকেয়া তাগাদা (WhatsApp photo card)",
+          steps: [
+            "যাঁর বকেয়া আছে, বর্ডার তালিকার কার্ডে, table-এ আর তাঁর বিস্তারিত page-এ সবুজ “তাগাদা পাঠান” বাটন থাকবে। বকেয়া না থাকলে বাটন দেখাবে না। তালিকায় মাস বদলে বিগত মাস বাছলে তাগাদা ওই মাসের হিসাব ধরেই যাবে; বিদায়ী বর্ডারের ক্ষেত্রে সর্বশেষ মাসের বকেয়া ধরে যাবে।",
+            "বাটনে চাপ দিলেই সুন্দর photo card তৈরি হবে — স্মার্ট ব্যাচেলর হোমের নাম, বর্ডারের নাম, ফ্ল্যাট/রুম, মাস, বড় করে বকেয়ার পরিমাণ, ভাড়া/ওয়াইফাই/ডাইনিং/আদায়ের ছোট হিসাব, ভদ্র ভাষায় পরিশোধের অনুরোধ, আর সেটিংসে থাকলে যোগাযোগের নম্বর ও ঠিকানা।",
+            "ফোনে share sheet খুলবে — WhatsApp বেছে নিলেই কার্ডের ছবি সরাসরি যাবে, সঙ্গে তৈরি message-ও থাকবে। যেখানে ছবি share চলে না (যেমন laptop), সেখানে কার্ডের ছবি download হবে আর বর্ডারের WhatsApp chat খুলবে তৈরি messageসহ — download হওয়া ছবিটা attach করে পাঠিয়ে দিন।",
+            "বর্ডারের WhatsApp নম্বর দেওয়া না থাকলে শুধু কার্ডের ছবি download হবে — তথ্য বদলান থেকে নম্বর যোগ করলে সরাসরি তাঁর chat খুলবে।",
+            "তাগাদা পাঠালে Admin Log-এ entry যাবে — কে পাঠালেন, কোন বর্ডারকে, কোন মাসের কত বকেয়া। শেয়ার বাতিল করলে কোনো entry যাবে না।",
           ],
         },
       ],
