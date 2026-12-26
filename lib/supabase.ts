@@ -158,6 +158,30 @@ export async function portalSubmitTicket(
   return Boolean(data);
 }
 
+/** Portal থেকে Send Money Request: বিকাশ/নগদে টাকা পাঠিয়ে
+ *  transaction ID দিয়ে Admin-দের জানানো। PIN database-এ যাচাই হয়,
+ *  request সরাসরি online হিসাবের moneyRequests তালিকায় জমা হয়
+ *  (অভিযোগের মতোই) — Admin panel-এর অভিযোগ page-এ approve-এর
+ *  জন্য আসে। ফেরত: "ok" | "duplicate" (একই transaction ID আগেই
+ *  আছে) | "invalid" | "auth"। */
+export async function portalSubmitMoneyRequest(
+  username: string, pin: string,
+  amount: number, method: "bkash" | "nagad",
+  trxId: string, senderNumber: string, note: string
+): Promise<string> {
+  const { data, error } = await supabase().rpc("portal_submit_money_request", {
+    p_username: username,
+    p_pin: pin,
+    p_amount: amount,
+    p_method: method,
+    p_trx_id: trxId,
+    p_sender_number: senderNumber,
+    p_note: note,
+  });
+  if (error) throw error;
+  return String(data || "");
+}
+
 /** Any active Admin/Moderator (enforced in the database). PIN is bcrypt-hashed there. */
 export async function setPortalPin(pin: string): Promise<void> {
   const { error } = await supabase().rpc("set_portal_pin", { p_pin: pin });

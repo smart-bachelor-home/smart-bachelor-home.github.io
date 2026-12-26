@@ -119,6 +119,29 @@ export interface Expense {
   updatedAt: string;
 }
 
+/** Send Money Request (মালিকের নির্দেশ 2026-12-26): বর্ডার বিকাশ/নগদে
+ *  টাকা পাঠিয়ে transaction ID দিয়ে পোর্টাল থেকে request পাঠান;
+ *  Admin/Moderator ID মিলিয়ে approve করলে আদায় হিসেবে যোগ হয় ও
+ *  রশিদ তৈরি হয়, বাতিল করলে হিসাব বদলায় না। একই transaction ID
+ *  দুইবার approve করা যায় না। */
+export interface MoneyRequest {
+  id: string;
+  boarderId: string;
+  locationSnapshot: string;
+  amount: number;
+  method: "bkash" | "nagad";
+  trxId: string;
+  senderNumber: string; // যে নম্বর থেকে টাকা পাঠিয়েছেন
+  note: string;
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+  updatedAt: string;
+  reviewedBy: string; // approve/বাতিল যিনি করলেন তাঁর নাম
+  reviewedAt: string;
+  receiptNo: string; // approve হলে তৈরি রশিদের নম্বর
+  monthId: string; // approve হলে কোন মাসের হিসাবে যোগ হলো
+}
+
 export interface AuditEntry {
   id: string;
   at: string;
@@ -138,6 +161,7 @@ export interface AppState {
   notices: Notice[];
   tickets: Ticket[];
   expenses: Expense[];
+  moneyRequests: MoneyRequest[];
   audit: AuditEntry[];
   boarderCounter: number;
   receiptCounter: number;

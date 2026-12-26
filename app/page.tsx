@@ -11,11 +11,12 @@ import {
 } from "lucide-react";
 import type {
   Actor, AppState, AuditEntry, BillingEntry, BillingMonth, Boarder,
-  Expense, Payment, Ticket,
+  Expense, MoneyRequest, Payment, Ticket,
 } from "@/lib/types";
 import {
   CLOUD_MODE, createEditorAccount, fetchCloudState, fetchEditorProfile,
-  fetchPublicSettings, listEditors, portalLogin, portalSubmitTicket,
+  fetchPublicSettings, listEditors, portalLogin, portalSubmitMoneyRequest,
+  portalSubmitTicket,
   saveCloudState, setEditorActive, setPortalPin, stateForCloud, supabase,
   upsertEditor,
   type EditorProfile, type EditorRecord,
@@ -133,6 +134,27 @@ const ACTORS: Actor[] = ["Admin", "Moderator"];
 const methodLabel = (m: Payment["method"]): string =>
   m === "cash" ? "ক্যাশ" : m === "bkash" ? "বিকাশ" : "নগদ (Nagad)";
 
+/** Transaction ID মেলানোর রূপ: বড় হাতের অক্ষর, ফাঁকা জায়গা বাদ।
+ *  একই ID দুইবার approve আটকাতে এই রূপেই তুলনা হয় (database-এর
+ *  portal_submit_money_request-ও একই নিয়ম ব্যবহার করে)। */
+const normTrxId = (v: string): string =>
+  (v || "").trim().toUpperCase().replace(/\s+/g, "");
+
+/** এই transaction ID আগেই কোনো আদায়ে বা অনুমোদিত/অপেক্ষমাণ
+ *  request-এ আছে কিনা (নিজের request বাদে)। বাতিল request ধরা হয়
+ *  না — ভুল হলে বাতিলের পর আবার পাঠানো যাবে। */
+const trxIdTaken = (st: AppState, trxId: string, exceptRequestId?: string): boolean => {
+  const t = normTrxId(trxId);
+  if (!t) return false;
+  if (st.payments.some((x) => normTrxId(x.trxId) === t)) return true;
+  return (st.moneyRequests || []).some((r) =>
+    r.id !== exceptRequestId && r.status !== "rejected" && normTrxId(r.trxId) === t);
+};
+
+const MONEY_REQUEST_STATUS: Record<MoneyRequest["status"], string> = {
+  pending: "অপেক্ষমাণ", approved: "অনুমোদিত", rejected: "বাতিল",
+};
+
 /** Dining is never a fixed charge: always show the multiplication behind it
  *  (মিল সংখ্যা × মিল রেট) wherever the charge appears, so a figure like
  *  ৳১,০০০ never looks like a preset amount. Both numbers are Admin/Moderator-entered:
@@ -154,7 +176,7 @@ function initialState(): AppState {
       // (মালিকের নির্দেশ 2026-12-25; চলমান হিসাবের মান বদলায় না)।
       mealRate: SAMPLE_MEAL_RATE, wifiAmount: SAMPLE_WIFI, dueDate: "", locked: false,
     }],
-    entries: [], payments: [], notices: [], tickets: [], expenses: [], audit: [],
+    entries: [], payments: [], notices: [], tickets: [], expenses: [], moneyRequests: [], audit: [],
     boarderCounter: 0, receiptCounter: 0,
   };
 }
@@ -207,13 +229,31 @@ function migrateState(raw: unknown): AppState | null {
       spentBy: roleLabel(x.spentBy || ""), createdAt: x.createdAt || "",
       updatedAt: x.updatedAt || "",
     }));
+  // Send Money Request পরে যোগ হয়েছে (2026-12-26) — পুরনো
+  // তথ্য/backup-এ moneyRequests না থাকলে খালি তালিকা ধরা হয়।
+  // বর্ডার মুছে গেলে তাঁর request-ও থাকবে না (অভিযোগের মতোই)।
+  const moneyRequests: MoneyRequest[] = (Array.isArray(p.moneyRequests) ? p.moneyRequests : [])
+    .filter((x: any) => x && typeof x === "object" &&
+      (p.boarders || []).some((b: any) => b.id === x.boarderId))
+    .map((x: any) => ({
+      id: x.id || uid(), boarderId: x.boarderId,
+      locationSnapshot: x.locationSnapshot || "",
+      amount: Number(x.amount) || 0,
+      method: x.method === "nagad" ? "nagad" as const : "bkash" as const,
+      trxId: x.trxId || "", senderNumber: x.senderNumber || "",
+      note: x.note || "",
+      status: (x.status === "approved" || x.status === "rejected" ? x.status : "pending") as MoneyRequest["status"],
+      createdAt: x.createdAt || "", updatedAt: x.updatedAt || x.createdAt || "",
+      reviewedBy: roleLabel(x.reviewedBy || ""), reviewedAt: x.reviewedAt || "",
+      receiptNo: x.receiptNo || "", monthId: x.monthId || "",
+    }));
   // Facebook link ও NID পরে যোগ হয়েছে (2026-12-25) — পুরনো
   // তথ্য/backup-এ না থাকলে খালি ধরা হয়, পুরনো হিসাব ভাঙে না।
   const normBoarders = (list: any[]) => (list || []).map((b: any) => ({
     ...b, mobile: b.mobile || "", facebook: b.facebook || "",
     nid: b.nid || "", emergency: b.emergency || "", remarks: b.remarks || "",
   }));
-  if (p.version === 2) return { ...relabel(p), settings, expenses, boarders: normBoarders(p.boarders) } as AppState;
+  if (p.version === 2) return { ...relabel(p), settings, expenses, moneyRequests, boarders: normBoarders(p.boarders) } as AppState;
   if (p.version !== 1 || !Array.isArray(p.rooms) || !Array.isArray(p.seats)) return null;
   const roomNum = (id: string | null) => p.rooms.find((r: any) => r.id === id)?.number || "";
   const seatLabel = (id: string | null) => p.seats.find((x: any) => x.id === id)?.label || "";
@@ -234,7 +274,7 @@ function migrateState(raw: unknown): AppState | null {
     payments: relabel(p).payments, notices: relabel(p).notices,
     tickets: dropOrphanTickets(p.tickets, p.boarders)
       .map((t: any) => ({ ...t, locationSnapshot: t.roomNumber || "" })),
-    audit: relabel(p).audit, expenses,
+    audit: relabel(p).audit, expenses, moneyRequests,
     boarderCounter: p.boarderCounter || 0, receiptCounter: p.receiptCounter || 0,
   };
 }
@@ -354,6 +394,7 @@ function mergeStates(
     notices: mergeList(base.notices, local.notices, remote.notices),
     tickets: mergeList(base.tickets, local.tickets, remote.tickets),
     expenses: mergeList(base.expenses || [], local.expenses || [], remote.expenses || []),
+    moneyRequests: mergeList(base.moneyRequests || [], local.moneyRequests || [], remote.moneyRequests || []),
     audit: mergeList(base.audit, local.audit, remote.audit)
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
       .slice(0, 1000),
@@ -1198,9 +1239,11 @@ export default function Page() {
   const deleteBoarder = (b: Boarder) => {
     const payCount = state.payments.filter((p) => p.boarderId === b.id).length;
     const ticketCount = state.tickets.filter((t) => t.boarderId === b.id).length;
+    const moneyCount = (state.moneyRequests || []).filter((r) => r.boarderId === b.id).length;
     const extra = [
       payCount ? `${bnNum(payCount)}টি আদায়ের রেকর্ড` : "",
       ticketCount ? `${bnNum(ticketCount)}টি অভিযোগ` : "",
+      moneyCount ? `${bnNum(moneyCount)}টি Send Money Request` : "",
     ].filter(Boolean).join(" ও ");
     if (!confirm(`${b.name}-এর সব তথ্য মুছে ফেলবেন?${extra ? ` তাঁর ${extra}ও মুছে যাবে — এটা ফেরানো যাবে না।` : ""}`)) return;
     commit((s) => {
@@ -1209,6 +1252,7 @@ export default function Page() {
       s.payments = s.payments.filter((p) => p.boarderId !== b.id);
       // অভিযোগও সঙ্গে মুছবে — মালিকহীন (orphan) অভিযোগ থাকবে না।
       s.tickets = s.tickets.filter((t) => t.boarderId !== b.id);
+      s.moneyRequests = (s.moneyRequests || []).filter((r) => r.boarderId !== b.id);
       return s;
     }, {
       summary: `বর্ডার ${b.name} মুছে ফেলা হয়েছে${ticketCount ? ` (অভিযোগ ${bnNum(ticketCount)}টিসহ)` : ""}`,
@@ -1373,6 +1417,105 @@ export default function Page() {
     commit((s) => { s.payments = s.payments.filter((x) => x.id !== p.id); return s; },
       { summary: `আদায় মুছা: ${p.receiptNo} ${money(p.amount)}` });
     setReceipt(null);
+  };
+
+  // ---------- Send Money Request approve / বাতিল (2026-12-26) ----------
+  // বর্ডার বিকাশ/নগদে টাকা পাঠিয়ে transaction ID দিয়ে request
+  // পাঠান; Admin/Moderator ID মিলিয়ে approve করলে সর্বশেষ খোলা
+  // মাসের হিসাবে আদায় যোগ হয় ও রশিদ তৈরি হয়। একই transaction ID
+  // দুইবার approve করা যায় না।
+  const approveMoneyRequest = (req: MoneyRequest) => {
+    const b = boarderById(req.boarderId);
+    if (!b) { showToast("এই বর্ডারকে পাওয়া যাচ্ছে না।"); return; }
+    if (req.status !== "pending") { showToast("এই request-এর সিদ্ধান্ত আগেই হয়ে গেছে।"); return; }
+    if (trxIdTaken(state, req.trxId, req.id)) {
+      showToast(`Transaction ID ${req.trxId} আগেই কোনো আদায়/request-এ ব্যবহার হয়েছে — একই ID দুইবার approve করা যাবে না।`);
+      return;
+    }
+    const targetMonth = [...state.months]
+      .filter((m) => !m.locked)
+      .sort((a, b2) => monthOrderOf(b2) - monthOrderOf(a))[0];
+    if (!targetMonth) {
+      showToast("সব মাস লক করা আছে — approve করতে আগে চলতি মাস আনলক করুন বা নতুন মাস শুরু করুন।");
+      return;
+    }
+    if (!confirm(
+      `${b.name}-এর Send Money Request approve করবেন?\n\n` +
+      `পরিমাণ: ${money(req.amount)} · মাধ্যম: ${methodLabel(req.method)}\n` +
+      `Transaction ID: ${req.trxId}\nপাঠানো নম্বর: ${req.senderNumber}\n\n` +
+      `নিজের বিকাশ/নগদে এই transaction ID মিলিয়ে নিশ্চিত হয়ে তবেই approve করুন। ` +
+      `Approve হলে টাকাটা ${monthLabel(targetMonth.year, targetMonth.month)} মাসের হিসাবে আদায় হিসেবে যোগ হবে ও রশিদ তৈরি হবে।`
+    )) return;
+    let created: Payment | null = null;
+    commit((st) => {
+      // commit-এর ভিতরেও আবার যাচাই — এর মধ্যে অন্য কেউ একই ID
+      // approve করে ফেললে দ্বিতীয়বার যোগ হবে না।
+      const cur = (st.moneyRequests || []).find((r) => r.id === req.id);
+      if (!cur || cur.status !== "pending" || trxIdTaken(st, req.trxId, req.id)) return st;
+      const m = st.months.find((x) => x.id === targetMonth.id);
+      if (!m || m.locked) return st;
+      if (!st.entries.some((e) => e.monthId === m.id && e.boarderId === b.id)) {
+        const monthById = new Map(st.months.map((x) => [x.id, x]));
+        const prevEntry = st.entries
+          .filter((e) => e.boarderId === b.id && monthById.has(e.monthId) &&
+            monthOrderOf(monthById.get(e.monthId)!) < monthOrderOf(m))
+          .sort((a, b2) => monthOrderOf(monthById.get(b2.monthId)!) -
+            monthOrderOf(monthById.get(a.monthId)!))[0];
+        st.entries.push({
+          id: uid(), monthId: m.id, boarderId: b.id,
+          flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
+          previousDue: prevEntry ? entryDueInState(st, prevEntry) : 0,
+          runningRent: b.rent, wifiBill: b.wifi ? m.wifiAmount : 0,
+          mealCount: 0, diningEnabled: b.dining,
+          remarks: "", signature: "", signerRole: "", signedAt: "",
+        });
+      }
+      st.receiptCounter += 1;
+      created = {
+        id: uid(), monthId: m.id, boarderId: b.id, date: todayISO(),
+        amount: req.amount, method: req.method, trxId: req.trxId,
+        receivedBy: actorName,
+        receiptNo: `SBH-${m.year}${String(m.month).padStart(2, "0")}-${String(st.receiptCounter).padStart(3, "0")}`,
+      };
+      st.payments.push(created);
+      const now = new Date().toISOString();
+      st.moneyRequests = (st.moneyRequests || []).map((r) =>
+        r.id === req.id
+          ? { ...r, status: "approved" as const, reviewedBy: actorName,
+              reviewedAt: now, updatedAt: now,
+              receiptNo: created!.receiptNo, monthId: m.id }
+          : r);
+      return st;
+    }, {
+      summary: `Send Money Request অনুমোদন: ${b.name} ${money(req.amount)} (${methodLabel(req.method)}, TrxID ${req.trxId})`,
+      newValue: `${monthLabel(targetMonth.year, targetMonth.month)} মাসের হিসাবে আদায় যোগ`,
+    });
+    setTimeout(() => { if (created) setReceipt(created); }, 50);
+    showToast(created
+      ? `Approve হয়েছে — ${money(req.amount)} ${monthLabel(targetMonth.year, targetMonth.month)} মাসের হিসাবে যোগ হয়েছে, রশিদ তৈরি।`
+      : "Approve করা যায়নি — request-টি এর মধ্যে বদলে গেছে কিনা দেখুন।");
+  };
+
+  const rejectMoneyRequest = (req: MoneyRequest) => {
+    const b = boarderById(req.boarderId);
+    if (req.status !== "pending") { showToast("এই request-এর সিদ্ধান্ত আগেই হয়ে গেছে।"); return; }
+    if (!confirm(
+      `${b?.name || "বর্ডার"}-এর Send Money Request বাতিল করবেন?\n\n` +
+      `পরিমাণ: ${money(req.amount)} · মাধ্যম: ${methodLabel(req.method)} · Transaction ID: ${req.trxId}\n\n` +
+      `বাতিল করলে হিসাবে কোনো টাকা যোগ হবে না, বর্ডার পোর্টালে “বাতিল” দেখতে পাবেন।`
+    )) return;
+    const now = new Date().toISOString();
+    commit((st) => {
+      st.moneyRequests = (st.moneyRequests || []).map((r) =>
+        r.id === req.id && r.status === "pending"
+          ? { ...r, status: "rejected" as const, reviewedBy: actorName,
+              reviewedAt: now, updatedAt: now }
+          : r);
+      return st;
+    }, {
+      summary: `Send Money Request বাতিল: ${b?.name || ""} ${money(req.amount)} (${methodLabel(req.method)}, TrxID ${req.trxId})`,
+    });
+    showToast("Request বাতিল করা হয়েছে — হিসাবে কোনো টাকা যোগ হয়নি।");
   };
 
   // ---------- নমুনা তথ্য (সব category বোঝার জন্য) ----------
@@ -1882,6 +2025,53 @@ export default function Page() {
                 { summary: `অভিযোগ/অনুরোধ: ${b.name} (${category})`, actorName: b.name });
               showToast("আপনার অনুরোধ পাঠানো হয়েছে।");
             }}
+            onMoneyRequest={async (amount: number, method: "bkash" | "nagad", trxId: string, senderNumber: string, note: string) => {
+              if (CLOUD_MODE) {
+                const creds = portalCredsRef.current;
+                if (!creds) return false;
+                try {
+                  const res = await portalSubmitMoneyRequest(
+                    creds.username, creds.pin, amount, method, trxId, senderNumber, note);
+                  if (res === "duplicate") {
+                    showToast("এই transaction ID দিয়ে আগেই request/আদায় হয়েছে — একই ID দুইবার পাঠানো যাবে না। ID ঠিক আছে কিনা দেখুন।");
+                    return false;
+                  }
+                  if (res !== "ok") {
+                    showToast("Request পাঠানো যায়নি — পরিমাণ, transaction ID আর পাঠানো নম্বর ঠিকমতো বসিয়ে আবার চেষ্টা করুন।");
+                    return false;
+                  }
+                  showToast("Send Money Request পাঠানো হয়েছে — Admin যাচাই করে approve করলেই হিসাবে যোগ হবে।");
+                  await cloudPortalLogin(creds.username, creds.pin);
+                  return true;
+                } catch {
+                  showToast("সার্ভারে যোগাযোগ করা যায়নি। আবার চেষ্টা করুন।");
+                  return false;
+                }
+              }
+              const b = boarderById(portalBoarderId);
+              if (!b) return false;
+              if (trxIdTaken(state, trxId)) {
+                showToast("এই transaction ID দিয়ে আগেই request/আদায় হয়েছে — একই ID দুইবার পাঠানো যাবে না। ID ঠিক আছে কিনা দেখুন।");
+                return false;
+              }
+              const now = new Date().toISOString();
+              const req: MoneyRequest = {
+                id: uid(), boarderId: b.id,
+                locationSnapshot: `ফ্ল্যাট ${b.flatNumber} · রুম ${b.roomName}`,
+                amount, method, trxId, senderNumber, note,
+                status: "pending", createdAt: now, updatedAt: now,
+                reviewedBy: "", reviewedAt: "", receiptNo: "", monthId: "",
+              };
+              commit((st) => {
+                st.moneyRequests = [req, ...(st.moneyRequests || [])];
+                return st;
+              }, {
+                summary: `Send Money Request: ${b.name} ${money(amount)} (${methodLabel(method)}, TrxID ${trxId})`,
+                actorName: b.name,
+              });
+              showToast("Send Money Request পাঠানো হয়েছে — Admin যাচাই করে approve করলেই হিসাবে যোগ হবে।");
+              return true;
+            }}
             showToast={showToast}
           />
         </main>
@@ -2099,7 +2289,8 @@ export default function Page() {
         <nav className="mx-auto flex max-w-6xl gap-1.5 overflow-x-auto px-4 py-3" aria-label="অ্যাডমিন মেনু">
           {tabs.map((t) => {
             const badge = t.id === "tickets"
-              ? state.tickets.filter((x) => x.status === "pending").length
+              ? state.tickets.filter((x) => x.status === "pending").length +
+                (state.moneyRequests || []).filter((x) => x.status === "pending").length
               : t.id === "overview" ? activeBoarders.length : 0;
             return (
               <button key={t.id} onClick={() => setTab(t.id)}
@@ -2256,6 +2447,7 @@ export default function Page() {
         )}
         {tab === "tickets" && (
           <TicketsView state={state} boarderById={boarderById} showToast={showToast}
+            onApproveMoney={approveMoneyRequest} onRejectMoney={rejectMoneyRequest}
             onUpdate={(t: Ticket, status: Ticket["status"], note: string) => {
               commit((s) => {
                 s.tickets = s.tickets.map((x) => x.id === t.id
@@ -4747,25 +4939,46 @@ const TICKET_STATUS: Record<Ticket["status"], string> = {
   pending: "অপেক্ষমাণ", ongoing: "চলমান", resolved: "সমাধান হয়েছে",
 };
 
-function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
+function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMoney, showToast }: any) {
   // মাস ছাঁকনি: default সব মাস (অপেক্ষমাণ অভিযোগ যেন আড়ালে না
   // পড়ে); মাস বাছলে শুধু ওই মাসে আসা অভিযোগ (screen ও PDF)।
   const [monthFilter, setMonthFilter] = useState("all");
   const tickets = monthFilter === "all"
     ? state.tickets
     : state.tickets.filter((t: Ticket) => calMonthKey(t.createdAt) === monthFilter);
+  // Send Money Request-ও এই page-এই আসে (মালিকের নির্দেশ
+  // 2026-12-26) — অপেক্ষমাণগুলো সবার আগে, তারপর বাকিগুলো।
+  const moneyRequests = ((state.moneyRequests || []) as MoneyRequest[])
+    .filter((r) => monthFilter === "all" || calMonthKey(r.createdAt) === monthFilter)
+    .sort((a, b) =>
+      (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) ||
+      b.createdAt.localeCompare(a.createdAt));
+  const usernames = boarderUsernames(state.boarders);
   const downloadTicketsPdf = async () => {
     try {
       await downloadSheetPdf(`অভিযোগ-তালিকা-${monthFilter === "all" ? todayISO().slice(0, 7) : monthFilter}.pdf`, {
         title: "অভিযোগ ও অনুরোধ",
-        subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · মোট ${bnNum(tickets.length)}টি · ${fmtDate(todayISO())}`,
+        subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · অভিযোগ ${bnNum(tickets.length)}টি · Send Money Request ${bnNum(moneyRequests.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
           { header: "নাম", width: 2.4 },
           { header: "ফ্ল্যাট/রুম", width: 1.8 },
           { header: "অভিযোগ", width: 5.2 },
           { header: "অবস্থা", width: 1.6 },
         ],
-        rows: tickets.map((t: Ticket) => {
+        rows: [...moneyRequests.map((r: MoneyRequest) => {
+          const b = boarderById(r.boarderId);
+          return [
+            { text: b?.name || "—", sub: `${usernames.get(r.boarderId) || ""} · ${fmtDate(r.createdAt.slice(0, 10))}`, tone: "strong" as const },
+            { text: r.locationSnapshot },
+            { text: `Send Money Request — ${money(r.amount)} (${methodLabel(r.method)}), TrxID ${r.trxId}, পাঠানো নম্বর ${r.senderNumber}${r.note ? ` — ${r.note}` : ""}`,
+              sub: r.reviewedBy ? `${MONEY_REQUEST_STATUS[r.status]}: ${r.reviewedBy}${r.receiptNo ? ` · রশিদ ${r.receiptNo}` : ""}` : undefined },
+            r.status === "approved"
+              ? { text: MONEY_REQUEST_STATUS[r.status], tone: "ok" as const }
+              : r.status === "pending"
+                ? { text: MONEY_REQUEST_STATUS[r.status], tone: "due" as const }
+                : { text: MONEY_REQUEST_STATUS[r.status] },
+          ];
+        }), ...tickets.map((t: Ticket) => {
           const b = boarderById(t.boarderId);
           return [
             { text: b?.name || "—", sub: fmtDate(t.createdAt.slice(0, 10)), tone: "strong" as const },
@@ -4778,8 +4991,8 @@ function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
                 ? { text: TICKET_STATUS[t.status], tone: "due" as const }
                 : { text: TICKET_STATUS[t.status] },
           ];
-        }),
-        emptyText: monthFilter === "all" ? "এখনো কোনো অভিযোগ বা অনুরোধ আসেনি।" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ বা অনুরোধ আসেনি।`,
+        })],
+        emptyText: monthFilter === "all" ? "এখনো কোনো অভিযোগ, অনুরোধ বা Send Money Request আসেনি।" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ বা Send Money Request আসেনি।`,
       });
       showToast("অভিযোগের PDF ডাউনলোড হয়েছে।");
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
@@ -4788,16 +5001,16 @@ function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
     <div className="animate-rise space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Wrench} title="অভিযোগ ও অনুরোধ" chip="from-rose-500 to-red-600"
-          sub="বর্ডারদের অভিযোগ এখানে আসবে। মাস বেছে বিগত মাসের অভিযোগও দেখা যাবে।" />
+          sub="বর্ডারদের অভিযোগ আর Send Money Request এখানে আসবে। মাস বেছে বিগত মাসেরগুলোও দেখা যাবে।" />
         <div className="flex flex-wrap gap-2">
           <MonthSelect value={monthFilter} onChange={setMonthFilter}
-            options={calendarMonthOptions(state.tickets.map((t: Ticket) => t.createdAt))} />
+            options={calendarMonthOptions([...state.tickets.map((t: Ticket) => t.createdAt), ...(state.moneyRequests || []).map((r: MoneyRequest) => r.createdAt)])} />
           <button className={btnGhost} onClick={downloadTicketsPdf}>
             <FileText size={17} /> PDF ডাউনলোড
           </button>
         </div>
       </div>
-      {tickets.length === 0 ? (
+      {tickets.length === 0 && moneyRequests.length === 0 ? (
         <EmptyState icon={Wrench}
           title={monthFilter === "all" ? "এখনো কোনো অভিযোগ বা অনুরোধ আসেনি" : `${calMonthLabel(monthFilter)}-এ কোনো অভিযোগ আসেনি`}
           text={monthFilter === "all"
@@ -4805,10 +5018,98 @@ function TicketsView({ state, boarderById, onUpdate, showToast }: any) {
             : "অন্য মাস বেছে দেখুন, বা “সব মাস” বেছে সব অভিযোগ দেখুন।"} />
       ) : (
         <div className="stagger space-y-3">
+          {moneyRequests.map((r: MoneyRequest) => (
+            <MoneyRequestCard key={r.id} request={r} boarder={boarderById(r.boarderId)}
+              username={usernames.get(r.boarderId) || ""}
+              duplicate={r.status === "pending" && trxIdTaken(state, r.trxId, r.id)}
+              onApprove={onApproveMoney} onReject={onRejectMoney} showToast={showToast} />
+          ))}
           {tickets.map((t: Ticket) => (
             <TicketCard key={t.id} ticket={t} boarder={boarderById(t.boarderId)} onUpdate={onUpdate} />
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Send Money Request কার্ড (অভিযোগ page-এ): বর্ডার বিকাশ/নগদে টাকা
+ *  পাঠিয়ে transaction ID দিয়েছেন — Admin/Moderator নিজের
+ *  বিকাশ/নগদে ID মিলিয়ে approve করলে হিসাবে আদায় যোগ হবে ও
+ *  রশিদ তৈরি হবে; বাতিল করলে হিসাব বদলাবে না। একই ID আগেই
+ *  ব্যবহার হয়ে থাকলে সতর্কতা আসবে আর approve আটকে থাকবে। */
+function MoneyRequestCard({ request: r, boarder, username, duplicate, onApprove, onReject, showToast }: any) {
+  return (
+    <div className="card-lift relative overflow-hidden rounded-3xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/90 to-white p-5 pl-6 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-emerald-900/[0.04] sm:p-6 sm:pl-7">
+      <span aria-hidden className={`absolute inset-y-0 left-0 w-1.5 ${
+        r.status === "approved" ? "bg-gradient-to-b from-emerald-400 to-green-600"
+        : r.status === "rejected" ? "bg-gradient-to-b from-slate-300 to-slate-500"
+        : "bg-gradient-to-b from-amber-400 to-orange-600"}`} />
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <Avatar name={boarder?.name || "বর্ডার"} size="sm" />
+          <div>
+            <b className="text-slate-900">{boarder?.name || "বর্ডার"}{" "}
+              <span className="font-medium text-slate-500">
+                {username && `(${username}) · `}{r.locationSnapshot || "—"}
+              </span>
+            </b>
+            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm font-medium text-slate-500">
+              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-1.5 py-0.5 font-bold text-white">
+                <HandCoins size={13} /> Send Money Request
+              </span>
+              <span>{fmtDateTime(r.createdAt)}</span>
+            </p>
+          </div>
+        </div>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+          r.status === "approved" ? "bg-emerald-100 text-emerald-800"
+          : r.status === "rejected" ? "bg-slate-200 text-slate-700"
+          : "bg-amber-100 text-amber-800"}`}>
+          {MONEY_REQUEST_STATUS[r.status as MoneyRequest["status"]]}
+        </span>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[15px]">
+        <span className="text-xl font-bold text-emerald-800">{money(r.amount)}</span>
+        <span className="font-semibold text-slate-700">{methodLabel(r.method)}</span>
+        <span className="inline-flex items-center gap-1.5 text-slate-700">
+          Transaction ID: <b className="font-mono tracking-wide text-slate-900">{r.trxId}</b>
+          <button type="button" aria-label="Transaction ID copy করুন" title="Copy করুন"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-teal-700 transition hover:bg-teal-50 active:scale-95"
+            onClick={async () => {
+              try { await navigator.clipboard.writeText(r.trxId); showToast("Transaction ID copy হয়েছে।"); }
+              catch { showToast("Copy করা যায়নি — ID-টা হাতে লিখে মেলান।"); }
+            }}>
+            <Copy size={15} />
+          </button>
+        </span>
+        <span className="text-slate-700">পাঠানো নম্বর: <b className="text-slate-900">{r.senderNumber}</b></span>
+      </div>
+      {r.note && <p className="mt-1.5 whitespace-pre-wrap text-slate-700">মন্তব্য: {r.note}</p>}
+      {duplicate && (
+        <p className="mt-3 flex items-start gap-2 rounded-2xl bg-red-50 px-3.5 py-2.5 font-medium text-red-800 ring-1 ring-red-200">
+          <AlertTriangle size={17} className="mt-0.5 shrink-0" />
+          সতর্কতা: এই transaction ID আগেই কোনো আদায়/request-এ ব্যবহার হয়েছে — একই ID দুইবার approve করা যাবে না। যাচাই করে এই request বাতিল করুন।
+        </p>
+      )}
+      {r.status === "pending" ? (
+        <div className="mt-4 flex flex-wrap gap-2.5">
+          <button className={btnPrimary} disabled={duplicate} onClick={() => onApprove(r)}>
+            <Check size={17} /> Approve করুন
+          </button>
+          <button className={btnGhost} onClick={() => onReject(r)}>
+            <X size={17} /> বাতিল করুন
+          </button>
+          <span className="self-center text-sm text-slate-500">
+            Approve-এর আগে নিজের {methodLabel(r.method)}-এ transaction ID মিলিয়ে নিন।
+          </span>
+        </div>
+      ) : (
+        <p className="mt-2.5 text-sm font-medium text-slate-500">
+          {MONEY_REQUEST_STATUS[r.status as MoneyRequest["status"]]} করেছেন {r.reviewedBy || "—"}
+          {r.reviewedAt && ` · ${fmtDateTime(r.reviewedAt)}`}
+          {r.receiptNo && ` · রশিদ ${r.receiptNo}`}
+        </p>
       )}
     </div>
   );
@@ -5557,6 +5858,17 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
           ],
         },
         {
+          heading: "Send Money Request — বিকাশ/নগদে টাকা পাঠানো",
+          steps: [
+            "আগে অফিসের বিকাশ/নগদ নম্বরে টাকা পাঠান, তারপর পোর্টালে ঢুকে “Send Money Request” অংশে যান।",
+            "টাকার পরিমাণ, মাধ্যম (বিকাশ বা নগদ), transaction ID আর যে নম্বর থেকে পাঠিয়েছেন সেই নম্বর বসান। Transaction ID বিকাশ/নগদের confirmation message-এ পাবেন। চাইলে ছোট মন্তব্যও লিখতে পারবেন (যেমন এই মাসের ভাড়া)।",
+            "“Send Money Request পাঠান” চাপলেই Admin-দের কাছে খবর পৌঁছে যাবে।",
+            "Admin transaction ID মিলিয়ে approve করলেই টাকাটা আপনার হিসাবে যোগ হবে ও রশিদ তৈরি হবে — পোর্টালের পরিশোধের তালিকায় তা দেখা যাবে।",
+            "নিজের পাঠানো request-এর অবস্থা ওই অংশেই দেখা যাবে — অপেক্ষমাণ, অনুমোদিত নাকি বাতিল।",
+            "একই transaction ID দিয়ে দুইবার request পাঠানো যাবে না। ভুল ID দিয়ে পাঠিয়ে থাকলে অফিসে জানান — বাতিল হলে ঠিক ID দিয়ে আবার পাঠাতে পারবেন।",
+          ],
+        },
+        {
           heading: "অভিযোগ / অনুরোধ পাঠানো",
           steps: [
             "পোর্টালের নিচে “অভিযোগ / অনুরোধ” অংশে যান।",
@@ -5799,9 +6111,20 @@ function AdminGuideline() {
         {
           heading: "অভিযোগের জবাব দেওয়া",
           steps: [
-            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “অভিযোগ” tab-এ আসবে; অপেক্ষমাণ অভিযোগের সংখ্যা tab-এর পাশে badge-এ দেখা যাবে।",
+            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “অভিযোগ” tab-এ আসবে; অপেক্ষমাণ অভিযোগ আর Send Money Request মিলিয়ে সংখ্যা tab-এর পাশে badge-এ দেখা যাবে।",
             "অভিযোগ খুলে অবস্থা বদলান — অপেক্ষমাণ, চলমান বা সমাধান হয়েছে।",
             "অফিসের মন্তব্য লিখে দিলে বর্ডার পোর্টালে তা দেখতে পাবেন।",
+          ],
+        },
+        {
+          heading: "Send Money Request approve করা",
+          steps: [
+            "বর্ডার বিকাশ/নগদে টাকা পাঠিয়ে পোর্টাল থেকে Send Money Request পাঠালে তা “অভিযোগ” tab-এর ওপরে আলাদা সবুজ কার্ডে আসবে — বর্ডারের নাম, username, ফ্ল্যাট/রুম, পরিমাণ, মাধ্যম, transaction ID, পাঠানো নম্বর আর সময়সহ। অপেক্ষমাণ request সবার আগে থাকবে।",
+            "প্রথমে নিজের বিকাশ/নগদে transaction ID-টা মিলিয়ে নিন — কার্ডে ID-র পাশের copy বাটনে ID copy করা যাবে। পরিমাণ আর পাঠানো নম্বরও মিলিয়ে দেখুন।",
+            "সব ঠিক থাকলে “Approve করুন” চাপুন — টাকাটা সর্বশেষ খোলা মাসের হিসাবে ওই বর্ডারের আদায় হিসেবে যোগ হবে, মাধ্যম ও transaction IDসহ রশিদ তৈরি হবে, আর কে approve করলেন তা Admin Log-এ নামসহ যাবে। বর্ডার পোর্টালে “অনুমোদিত” ও রশিদ নম্বর দেখতে পাবেন।",
+            "টাকা না এসে থাকলে বা ID মিল না হলে “বাতিল করুন” — হিসাবে কোনো টাকা যোগ হবে না, বর্ডার পোর্টালে “বাতিল” দেখতে পাবেন। বাতিলের পর ঠিক ID দিয়ে আবার request পাঠানো যাবে।",
+            "একই transaction ID দুইবার approve করা যাবে না — ID আগেই কোনো আদায়/request-এ ব্যবহার হয়ে থাকলে কার্ডে লাল সতর্কতা আসবে আর approve বাটন বন্ধ থাকবে; তখন যাচাই করে request বাতিল করুন।",
+            "সব মাস লক থাকলে approve হবে না — আগে চলতি মাস আনলক করুন বা নতুন মাস শুরু করুন।",
           ],
         },
       ],
@@ -5936,11 +6259,17 @@ function AdminGuideline() {
   );
 }
 
-function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, showToast, cloudMode, pinSet, onCloudLogin }: any) {
+function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, dueOf, onTicket, onMoneyRequest, showToast, cloudMode, pinSet, onCloudLogin }: any) {
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
   const [category, setCategory] = useState("রক্ষণাবেক্ষণ");
   const [description, setDescription] = useState("");
+  const [mrAmount, setMrAmount] = useState("");
+  const [mrMethod, setMrMethod] = useState<"bkash" | "nagad">("bkash");
+  const [mrTrxId, setMrTrxId] = useState("");
+  const [mrSender, setMrSender] = useState("");
+  const [mrNote, setMrNote] = useState("");
+  const [mrBusy, setMrBusy] = useState(false);
   const me: Boarder | undefined = state.boarders.find((b: Boarder) => b.id === boarderId);
 
   if (cloudMode ? !pinSet && !me : !state.settings.pin) {
@@ -6020,6 +6349,9 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const currentDue = myEntries.length ? dueOf(myEntries[0]) : 0;
   const myFloor = floorOf(me.flatNumber);
   const myTickets = state.tickets.filter((t: Ticket) => t.boarderId === me.id);
+  const myMoneyRequests = ((state.moneyRequests || []) as MoneyRequest[])
+    .filter((r) => r.boarderId === me.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return (
     <div className="animate-rise space-y-5">
@@ -6103,6 +6435,89 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
           </div>
         );
       })()}
+
+      <div className={cardCls}>
+        <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow"><HandCoins size={18} /></span>
+          Send Money Request
+        </h2>
+        <p className="mb-4 text-[15px] leading-relaxed text-slate-600">
+          বিকাশ/নগদে টাকা পাঠিয়ে থাকলে এখান থেকে transaction ID দিয়ে Admin-দের জানান।
+          Admin যাচাই করে approve করলেই টাকাটা আপনার হিসাবে যোগ হবে ও রশিদ তৈরি হবে।
+        </p>
+        <form className="space-y-4" onSubmit={async (e) => {
+          e.preventDefault();
+          const amount = Math.floor(Number(
+            mrAmount.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)))
+              .replace(/[^0-9.]/g, "")) || 0);
+          if (amount <= 0) { showToast("টাকার পরিমাণ ঠিকমতো বসান।"); return; }
+          if (mrTrxId.trim().length < 4) { showToast("Transaction ID ঠিকমতো বসান — বিকাশ/নগদের message-এ ID-টা পাবেন।"); return; }
+          if (mrSender.replace(/\D/g, "").length < 6) { showToast("যে নম্বর থেকে টাকা পাঠিয়েছেন সেই নম্বরটা বসান।"); return; }
+          setMrBusy(true);
+          const ok = await onMoneyRequest(amount, mrMethod, mrTrxId.trim(), mrSender.trim(), mrNote.trim());
+          setMrBusy(false);
+          if (ok) { setMrAmount(""); setMrTrxId(""); setMrSender(""); setMrNote(""); }
+        }}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="টাকার পরিমাণ (৳)">
+              <input className={inputCls} inputMode="numeric" value={mrAmount}
+                placeholder="যেমন ২,৫০০" onChange={(e) => setMrAmount(e.target.value)} />
+            </Field>
+            <Field label="মাধ্যম">
+              <select className={inputCls} value={mrMethod}
+                onChange={(e) => setMrMethod(e.target.value as "bkash" | "nagad")}>
+                <option value="bkash">বিকাশ</option>
+                <option value="nagad">নগদ (Nagad)</option>
+              </select>
+            </Field>
+            <Field label="Transaction ID">
+              <input className={inputCls} value={mrTrxId}
+                placeholder="বিকাশ/নগদের message-এর ID"
+                onChange={(e) => setMrTrxId(e.target.value)} />
+            </Field>
+            <Field label="পাঠানো নম্বর">
+              <input className={inputCls} inputMode="tel" value={mrSender}
+                placeholder="যে নম্বর থেকে পাঠিয়েছেন"
+                onChange={(e) => setMrSender(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="মন্তব্য (চাইলে)">
+            <input className={inputCls} value={mrNote}
+              placeholder="যেমন এই মাসের ভাড়া"
+              onChange={(e) => setMrNote(e.target.value)} />
+          </Field>
+          <button type="submit" className={btnPrimary} disabled={mrBusy}>
+            {mrBusy ? "পাঠানো হচ্ছে…" : <>Send Money Request পাঠান <ArrowRight size={16} /></>}
+          </button>
+        </form>
+        {myMoneyRequests.length > 0 && (
+          <ul className="mt-5 space-y-3">
+            {myMoneyRequests.map((r: MoneyRequest) => (
+              <li key={r.id} className="rounded-xl border border-slate-200 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <b className="text-slate-900">{money(r.amount)} · {methodLabel(r.method)}</b>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                    r.status === "approved" ? "bg-emerald-100 text-emerald-800"
+                    : r.status === "rejected" ? "bg-slate-200 text-slate-700"
+                    : "bg-amber-100 text-amber-800"}`}>
+                    {MONEY_REQUEST_STATUS[r.status]}
+                  </span>
+                </div>
+                <p className="mt-1 text-slate-700">
+                  Transaction ID: <b className="font-mono">{r.trxId}</b> · পাঠানো নম্বর {r.senderNumber}
+                  {r.note && ` · ${r.note}`}
+                </p>
+                <p className="text-sm text-slate-500">
+                  {fmtDateTime(r.createdAt)}
+                  {r.status === "approved" && r.receiptNo && ` · রশিদ ${r.receiptNo} — টাকা হিসাবে যোগ হয়েছে`}
+                  {r.status === "rejected" && " · Admin বাতিল করেছেন — দরকার হলে অফিসে যোগাযোগ করুন"}
+                  {r.status === "pending" && " · Admin-এর যাচাইয়ের অপেক্ষায়"}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <div className={cardCls}>
         <h2 className="mb-3 flex items-center gap-2.5 text-lg font-bold text-slate-900">

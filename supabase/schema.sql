@@ -18,7 +18,8 @@
 --     যাচাই database-এর ভিতরে (RPC),
 --     শুধু ওই বর্ডারের হিসাবই ফেরত আসে। PIN bcrypt hash-এ থাকে।
 --   * anon (login ছাড়া) শুধু public_settings / portal_login /
---     portal_submit_ticket RPC চালাতে পারে — কোনো table
+--     portal_submit_ticket / portal_submit_money_request RPC
+--     চালাতে পারে — কোনো table
 --     সরাসরি পড়তে পারে না।
 -- =====================================================================
 
@@ -429,6 +430,10 @@ begin
       select jsonb_agg(t) from jsonb_array_elements(coalesce(state -> 'tickets', '[]'::jsonb)) t
       where t ->> 'boarderId' = v_boarder_id
     ), '[]'::jsonb),
+    'moneyRequests', coalesce((
+      select jsonb_agg(r) from jsonb_array_elements(coalesce(state -> 'moneyRequests', '[]'::jsonb)) r
+      where r ->> 'boarderId' = v_boarder_id
+    ), '[]'::jsonb),
     'audit', '[]'::jsonb,
     'boarderCounter', 0,
     'receiptCounter', 0
@@ -508,6 +513,119 @@ begin
          updated_by = 'বর্ডার পোর্টাল'
    where id = 1;
   return true;
+end;
+$$;
+
+
+-- Portal থেকে Send Money Request (মালিকের নির্দেশ 2026-12-26):
+-- বর্ডার বিকাশ/নগদে টাকা পাঠিয়ে transaction ID দিয়ে Admin-দের
+-- জানান। PIN যাচাইসহ request online হিসাবের moneyRequests তালিকায়
+-- জমা হয় (অভিযোগের মতোই, version বাড়ে) — Admin panel-এর অভিযোগ
+-- page-এ approve-এর জন্য আসে; approve website থেকেই হয়, তখন
+-- আদায় + রশিদ তৈরি হয়। একই transaction ID আগেই কোনো আদায় বা
+-- অপেক্ষমাণ/অনুমোদিত request-এ থাকলে 'duplicate' ফেরত আসে,
+-- দ্বিতীয়বার জমা হয় না (বাতিল request ধরা হয় না — ঠিক করে
+-- আবার পাঠানো যাবে)। ফেরত: 'ok' | 'duplicate' | 'invalid' | 'auth'।
+create or replace function public.portal_submit_money_request(
+  p_username text, p_pin text, p_amount numeric, p_method text,
+  p_trx_id text, p_sender_number text, p_note text
+)
+returns text
+language plpgsql security definer set search_path = public
+as $$
+declare
+  state jsonb;
+  me jsonb;
+  request jsonb;
+  audit_entry jsonb;
+  v_boarder_id text := public.portal_boarder_id(p_username);
+  v_trx text := upper(regexp_replace(trim(coalesce(p_trx_id, '')), '\s+', '', 'g'));
+  v_sender text := trim(coalesce(p_sender_number, ''));
+  v_note text := trim(coalesce(p_note, ''));
+begin
+  if p_amount is null or p_amount <= 0 or p_amount > 10000000
+     or p_method not in ('bkash', 'nagad')
+     or length(v_trx) < 4 or length(v_trx) > 64
+     or length(regexp_replace(v_sender, '\D', '', 'g')) < 6
+     or length(v_sender) > 30 or length(v_note) > 500 then
+    return 'invalid';
+  end if;
+  if v_boarder_id is null then
+    perform public.verify_portal_pin(
+      'username:' || public.portal_normalize_username(p_username), p_pin);
+    return 'auth';
+  end if;
+  if not public.verify_portal_pin(v_boarder_id, p_pin) then
+    return 'auth';
+  end if;
+
+  select data into state from public.app_state where id = 1 for update;
+  if state is null then
+    return 'invalid';
+  end if;
+  select b into me
+  from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
+  where b ->> 'id' = v_boarder_id
+  limit 1;
+  if me is null then
+    return 'auth';
+  end if;
+
+  -- একই transaction ID দুইবার নয়: আগের আদায় বা বাতিল ছাড়া
+  -- অন্য request-এ থাকলে আটকে যাবে।
+  if exists (
+    select 1
+    from jsonb_array_elements(coalesce(state -> 'payments', '[]'::jsonb)) pay
+    where upper(regexp_replace(trim(coalesce(pay ->> 'trxId', '')), '\s+', '', 'g')) = v_trx
+  ) or exists (
+    select 1
+    from jsonb_array_elements(coalesce(state -> 'moneyRequests', '[]'::jsonb)) r
+    where coalesce(r ->> 'status', 'pending') <> 'rejected'
+      and upper(regexp_replace(trim(coalesce(r ->> 'trxId', '')), '\s+', '', 'g')) = v_trx
+  ) then
+    return 'duplicate';
+  end if;
+
+  request := jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'boarderId', v_boarder_id,
+    'locationSnapshot', 'ফ্ল্যাট ' || coalesce(me ->> 'flatNumber', '')
+      || ' · রুম ' || coalesce(me ->> 'roomName', ''),
+    'amount', p_amount,
+    'method', p_method,
+    'trxId', trim(p_trx_id),
+    'senderNumber', v_sender,
+    'note', v_note,
+    'status', 'pending',
+    'createdAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'updatedAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'reviewedBy', '',
+    'reviewedAt', '',
+    'receiptNo', '',
+    'monthId', ''
+  );
+  audit_entry := jsonb_build_object(
+    'id', gen_random_uuid()::text,
+    'at', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'actor', coalesce(me ->> 'name', 'বর্ডার'),
+    'summary', 'Send Money Request: ' || coalesce(me ->> 'name', '')
+      || ' ৳' || trim(to_char(p_amount, 'FM999999999'))
+      || ' (' || case when p_method = 'bkash' then 'বিকাশ' else 'নগদ (Nagad)' end
+      || ', TrxID ' || trim(p_trx_id) || ')',
+    'oldValue', '',
+    'newValue', ''
+  );
+
+  state := jsonb_set(state, '{moneyRequests}',
+    jsonb_build_array(request) || coalesce(state -> 'moneyRequests', '[]'::jsonb));
+  state := jsonb_set(state, '{audit}',
+    (jsonb_build_array(audit_entry) || coalesce(state -> 'audit', '[]'::jsonb)));
+
+  update public.app_state
+     set data = state, version = version + 1, updated_at = now(),
+         updated_by = 'বর্ডার পোর্টাল'
+   where id = 1;
+  return 'ok';
 end;
 $$;
 
@@ -640,6 +758,7 @@ grant execute on function public.set_editor_active(text, boolean) to authenticat
 grant execute on function public.public_settings() to anon, authenticated;
 grant execute on function public.portal_login(text, text) to anon, authenticated;
 grant execute on function public.portal_submit_ticket(text, text, text, text) to anon, authenticated;
+grant execute on function public.portal_submit_money_request(text, text, numeric, text, text, text, text) to anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- প্রথম Admin বসানোর উদাহরণ (আসল email দিয়ে বদলে চালান; পরে বাকি
