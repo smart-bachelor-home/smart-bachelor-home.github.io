@@ -3781,6 +3781,147 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
 
+  /** মাস-শেষ এক PDF summary (মালিকের বাছাই 2026-12-28): বেছে
+   *  নেওয়া মাসের আয়, খরচ, বাকি, বকেয়া/অগ্রিম, বর্ডার/ফ্ল্যাট/
+   *  খালি সিট, আদায়ের মাধ্যম ভাগ, খরচের খাত ভাগ আর বকেয়াদার
+   *  তালিকা এক ফাইলে — client-কে মাস শেষে পাঠানোর জন্য।
+   *  সূত্র বিদ্যমান হিসাবেরই: আয় = ওই মাসের মোট আদায় (খরচ
+   *  page-এর মতো), বাকি = আয় − খরচ, বকেয়া/অগ্রিম মাসিক
+   *  হিসাবের statement থেকে (লাল বকেয়া, সবুজ অগ্রিম)।
+   *  যে মাসে হিসাব শুরু হয়নি, বর্ডার/ফ্ল্যাট/খালি সিট/বকেয়া/
+   *  আদায় ০ (KPI-র নিয়ম) আর "হিসাব নেই" লেখা থাকবে; ওই
+   *  মাসে খরচ তোলা থাকলে সেটা খরচ page-এর মতোই দেখাবে। */
+  const downloadMonthSummaryPdf = async () => {
+    const monthEntries = month && selHasEntries
+      ? state.entries.filter((e: BillingEntry) => e.monthId === month.id)
+      : [];
+    const monthPayments = month && selHasEntries
+      ? state.payments.filter((p: Payment) => p.monthId === month.id)
+      : [];
+    const monthExpenses = (state.expenses || [])
+      .filter((x: Expense) => calMonthKey(x.date) === selMonthKey);
+    const income = totalPaidMonth;
+    const expenseTotal = monthExpenses.reduce(
+      (sum: number, x: Expense) => sum + x.amount, 0);
+    const balance = income - expenseTotal;
+    const advanceList = monthEntries.filter((e: BillingEntry) => dueOf(e) < 0);
+    const advanceTotal = advanceList.reduce(
+      (sum: number, e: BillingEntry) => sum + -dueOf(e), 0);
+    const methodRows = (["cash", "bkash", "nagad"] as const).map((m) => {
+      const list = monthPayments.filter((p: Payment) => p.method === m);
+      return {
+        label: methodLabel(m),
+        count: list.length,
+        total: list.reduce((sum: number, p: Payment) => sum + p.amount, 0),
+      };
+    });
+    const categoryMap = new Map<string, number>();
+    for (const x of monthExpenses) {
+      categoryMap.set(x.category, (categoryMap.get(x.category) || 0) + x.amount);
+    }
+    const categoryRows = [...categoryMap.entries()]
+      .map(([category, total]) => ({ category, total }))
+      .sort((a, b) => b.total - a.total);
+    const signed = (n: number) => `${n < 0 ? "−" : ""}${money(n)}`;
+    try {
+      await downloadSheetPdf(`মাস-শেষ-সারাংশ-${selMonthKey}.pdf`, {
+        title: `মাস-শেষ সারাংশ — ${selMonthLabel}`,
+        subtitle: (selHasEntries ? "" : `${selMonthLabel}-এর কোনো হিসাব নেই · `) +
+          fmtDate(todayISO()),
+        columns: [
+          { header: "বিবরণ", width: 3.4 },
+          { header: "পরিমাণ", subHeader: "লাল বকেয়া · সবুজ অগ্রিম", width: 1.8, align: "right" },
+        ],
+        rows: [
+          [{ text: "মাসের সারাংশ", sub: selMonthLabel, section: true }],
+          ...(!selHasEntries ? [[
+            { text: `${selMonthLabel}-এর কোনো হিসাব নেই`,
+              sub: "ওই মাসের হিসাব শুরু হলে সংখ্যাগুলো এখানে আসবে", tone: "muted" as const },
+            { text: money(0), tone: "muted" as const },
+          ]] : []),
+          [
+            { text: "আয় (মোট আদায়)", sub: `${bnNum(monthPayments.length)}টি আদায়`, tone: "strong" as const },
+            { text: money(income), tone: "ok" as const },
+          ],
+          [
+            { text: "মোট খরচ", sub: `${bnNum(monthExpenses.length)}টি খরচ`, tone: "strong" as const },
+            { text: money(expenseTotal), tone: "due" as const },
+          ],
+          [
+            { text: "বাকি (আয় − খরচ)",
+              sub: balance < 0 ? "খরচ আয়ের চেয়ে বেশি" : "আয় থেকে খরচ বাদে বাকি",
+              tone: "strong" as const },
+            { text: signed(balance), tone: balance < 0 ? "due" as const : "ok" as const },
+          ],
+          [
+            { text: "মোট বকেয়া",
+              sub: dueCount > 0 ? `${bnNum(dueCount)} জনের বকেয়া আছে` : "কারো বকেয়া নেই",
+              tone: "strong" as const },
+            { text: money(totalDue), tone: totalDue > 0 ? "due" as const : "ok" as const },
+          ],
+          [
+            { text: "মোট অগ্রিম",
+              sub: advanceList.length
+                ? `${bnNum(advanceList.length)} জনের অগ্রিম আছে` : "কারো অগ্রিম নেই",
+              tone: "strong" as const },
+            { text: money(advanceTotal), tone: "ok" as const },
+          ],
+          [
+            { text: "মোট বর্ডার", tone: "strong" as const },
+            { text: `${bnNum(kpiActiveCount)} জন` },
+          ],
+          [
+            { text: "ফ্ল্যাট", tone: "strong" as const },
+            { text: `${bnNum(kpiFlatCount)}টি` },
+          ],
+          [
+            { text: "খালি সিট",
+              sub: selHasEntries && totalSeats <= 0
+                ? "সেটিংসে মোট সিট বসান"
+                : selHasEntries
+                  ? `মোট ${bnNum(totalSeats)}টি সিট · সক্রিয় বর্ডার ${bnNum(kpiActiveCount)} জন`
+                  : undefined,
+              tone: "strong" as const },
+            selHasEntries && totalSeats <= 0
+              ? { text: "—", tone: "muted" as const }
+              : { text: `${bnNum(kpiVacantSeats)}টি` },
+          ],
+          [{ text: "আদায়ের মাধ্যম", sub: selMonthLabel, section: true }],
+          ...methodRows.map((m) => [
+            { text: m.label, sub: `${bnNum(m.count)}টি আদায়` },
+            { text: money(m.total), tone: "ok" as const },
+          ]),
+          [{ text: "খরচের খাত", sub: selMonthLabel, section: true }],
+          ...(categoryRows.length
+            ? categoryRows.map((c) => [
+                { text: c.category },
+                { text: money(c.total), tone: "due" as const },
+              ])
+            : [[
+                { text: "কোনো খরচ তোলা হয়নি", tone: "muted" as const },
+                { text: money(0), tone: "muted" as const },
+              ]]),
+          [{ text: "বকেয়াদার তালিকা",
+            sub: dueList.length ? `${bnNum(dueList.length)} জন · বড় থেকে ছোট` : selMonthLabel,
+            section: true }],
+          ...(dueList.length
+            ? dueList.map((x) => [
+                { text: x.boarder.name,
+                  sub: `ফ্ল্যাট ${x.entry.flatSnapshot} · রুম ${x.entry.roomSnapshot}`,
+                  tone: "strong" as const },
+                { text: money(x.due), tone: "due" as const },
+              ])
+            : [[
+                { text: selHasEntries ? "কারো বকেয়া নেই" : "হিসাব নেই", tone: "muted" as const },
+                { text: money(0), tone: "ok" as const },
+              ]]),
+        ],
+        emptyText: `${selMonthLabel}-এর কোনো হিসাব নেই।`,
+      });
+      showToast(`${selMonthLabel}-এর মাস-শেষ সারাংশের PDF ডাউনলোড হয়েছে।`);
+    } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
+  };
+
   /** এক বর্ডারের mobile কার্ড — সক্রিয় ও বিদায়ী দুই section-এই একই সাজ;
    *  বিদায়ীদের ক্ষেত্রে হিসাবের ঘরে সর্বশেষ মাসের statement আর
    *  চলে যাওয়ার তারিখ দেখায়। */
@@ -3947,6 +4088,11 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
             options={billingViewMonthOptions(state.months)} />
           <button className={btnGhost} onClick={downloadBoardersPdf}>
             <FileText size={17} /> PDF ডাউনলোড
+          </button>
+          {/* মাস-শেষ summary: মাস সিলেক্টরের পাশেই, কারণ বেছে
+              নেওয়া মাসেরই সারাংশ নামবে (মালিকের বাছাই 2026-12-28)। */}
+          <button className={btnPrimary} onClick={downloadMonthSummaryPdf}>
+            <FileText size={17} /> মাস-শেষ Summary PDF
           </button>
           <button className={`${btnAccent} col-span-2 min-h-[52px] px-6 text-[16px] sm:col-span-1`} onClick={onAddBoarder}>
             <Plus size={20} /> বর্ডার যোগ করুন
@@ -7999,6 +8145,7 @@ function AdminGuideline() {
             "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
             "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের বেছে নেওয়া মাসের আদায় আর বকেয়া/অগ্রিম থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে। বিগত মাসের PDF লাগলে আগে ওপরে মাস বেছে তারপর download করুন।",
             "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
+            "মাস শেষে client-কে পাঠানোর জন্য “বর্ডার তালিকা” page-এর ওপরে “মাস-শেষ Summary PDF” বাটন আছে — আগে ওপরে মাস বেছে নিন, তারপর বাটনে চাপ দিলে ওই মাসের এক PDF নামবে: আয় (মোট আদায়), মোট খরচ, বাকি (আয় − খরচ), মোট বকেয়া ও কয়জনের, মোট অগ্রিম, মোট বর্ডার, ফ্ল্যাট, খালি সিট, আদায়ের মাধ্যম ভাগ (ক্যাশ, বিকাশ, নগদ), খরচের খাত ভাগ, আর বকেয়াদার তালিকা বড় থেকে ছোট সাজানো। বকেয়া লাল, অগ্রিম সবুজ অঙ্কে থাকবে। যে মাসে হিসাব শুরু হয়নি, সেই মাসের summary-তে সংখ্যাগুলো ০ আর “হিসাব নেই” লেখা থাকবে।",
           ],
         },
         {
