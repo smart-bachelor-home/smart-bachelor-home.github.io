@@ -46,7 +46,8 @@ const esc = (v: string | number): string =>
 
 /** wa.me needs full international format: 01XXXXXXXXX → 8801XXXXXXXXX. */
 const waLink = (num: string): string => {
-  let d = num.replace(/\D/g, "");
+  let d = enDigits(num).replace(/\D/g, "");
+  if (d.startsWith("00")) d = d.slice(2);
   if (d.startsWith("01") && d.length === 11) d = "880" + d.slice(1);
   return `https://wa.me/${d}`;
 };
@@ -395,6 +396,14 @@ function migrateState(raw: unknown): AppState | null {
 
 /** মাসের ক্রম (বছর×১২+মাস) — শৃঙ্খল সাজানোর জন্য। */
 const monthOrderOf = (m: { year: number; month: number }): number => m.year * 12 + m.month;
+/** চলতি বা আগের সর্বশেষ খোলা মাস — ভবিষ্যৎ মাস আগে তৈরি থাকলেও
+ *  নতুন বর্ডার/আদায় সেখানে যাবে না (recheck 2026-12-28)। */
+const currentOpenMonth = (months: BillingMonth[]): BillingMonth | undefined => {
+  const now = new Date();
+  const cur = now.getFullYear() * 12 + (now.getMonth() + 1);
+  return [...months].filter((m) => !m.locked && monthOrderOf(m) <= cur)
+    .sort((a, b) => monthOrderOf(b) - monthOrderOf(a))[0];
+};
 
 const entryDueInState = (s: AppState, e: BillingEntry): number => {
   const m = s.months.find((x) => x.id === e.monthId);
@@ -870,14 +879,17 @@ function Modal({ title, onClose, children, wide }: {
       }
     };
     document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
       const i = modalStack.indexOf(id);
       if (i >= 0) modalStack.splice(i, 1);
     };
   }, []);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#06202e]/60 p-0 backdrop-blur-[3px] sm:items-center sm:p-4">
+    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 flex items-end justify-center bg-[#06202e]/60 p-0 backdrop-blur-[3px] sm:items-center sm:p-4">
       <div className={`animate-pop max-h-[96dvh] w-full overflow-y-auto rounded-t-[26px] bg-[#fbfdfd] shadow-2xl ring-1 ring-white/40 sm:rounded-[26px] ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] px-5 py-2.5 text-white sm:px-6">
           <h3 className="min-w-0 truncate text-[17px] font-bold">{title}</h3>
@@ -901,6 +913,11 @@ export default function Page() {
   // phone-এ tab bar-এর বদলে drawer + নিচে bottom navigation।
   const [menuOpen, setMenuOpen] = useState(false);
   const [regDoneName, setRegDoneName] = useState<string | null>(null);
+  // Page/tab বদলালে সবসময় ওপর থেকে খুলবে (guideline মাঝখান
+  // থেকে খোলার bug, browser test 2026-12-28)।
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [view, tab]);
   useEffect(() => {
     if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1375,9 +1392,7 @@ export default function Page() {
     // পুরনো মাসের হিসাব বদলাবে না, কোন মাস খোলা থাকলেও নয়
     // (রিচেক 2026-12-25)। সর্বশেষ মাস লক থাকলে নতুন ভাড়া পরের
     // মাস থেকে আসবে।
-    const latestOpenMonth = [...state.months]
-      .filter((m) => !m.locked)
-      .sort((a, b2) => monthOrderOf(b2) - monthOrderOf(a))[0];
+    const latestOpenMonth = currentOpenMonth(state.months);
     const rentChanged = Boolean(existing && existing.rent !== b.rent);
     commit((s) => {
       if (!existing) {
@@ -1389,15 +1404,22 @@ export default function Page() {
       }
       if (latestOpenMonth && b.status === "active") {
         s = ensureEntries(s, latestOpenMonth);
-        s.entries = s.entries.map((e) =>
-          e.monthId === latestOpenMonth.id && e.boarderId === b.id
-            ? {
-                ...e, runningRent: b.rent,
-                wifiBill: b.wifi ? latestOpenMonth.wifiAmount : 0,
-                diningEnabled: b.dining,
-                flatSnapshot: b.flatNumber, roomSnapshot: b.roomName,
-              }
-            : e);
+        s.entries = s.entries.map((e) => {
+          if (e.monthId !== latestOpenMonth.id || e.boarderId !== b.id) return e;
+          if (!existing) return { ...e, runningRent: b.rent,
+            wifiBill: b.wifi ? latestOpenMonth.wifiAmount : 0,
+            diningEnabled: b.dining,
+            flatSnapshot: b.flatNumber, roomSnapshot: b.roomName };
+          // শুধু বদলানো field-ই entry-তে যাবে — হাতে বসানো
+          // Wi-Fi অঙ্ক/ডাইনিং সিদ্ধান্ত মুছবে না (recheck 2026-12-28)
+          return { ...e,
+            runningRent: existing.rent !== b.rent ? b.rent : e.runningRent,
+            wifiBill: existing.wifi !== b.wifi
+              ? (b.wifi ? latestOpenMonth.wifiAmount : 0) : e.wifiBill,
+            diningEnabled: existing.dining !== b.dining ? b.dining : e.diningEnabled,
+            flatSnapshot: existing.flatNumber !== b.flatNumber ? b.flatNumber : e.flatSnapshot,
+            roomSnapshot: existing.roomName !== b.roomName ? b.roomName : e.roomSnapshot };
+        });
       }
       return s;
     }, {
@@ -1423,7 +1445,11 @@ export default function Page() {
       .sort((a, b2) =>
         monthOrderOf(monthById.get(b2.monthId)!) -
         monthOrderOf(monthById.get(a.monthId)!));
-    const latest = myEntries.length ? dueOf(myEntries[0]) : 0;
+    const nowD = new Date();
+    const curOrder = nowD.getFullYear() * 12 + (nowD.getMonth() + 1);
+    const applicable = myEntries.find((e) =>
+      monthOrderOf(monthById.get(e.monthId)!) <= curOrder) || myEntries[0];
+    const latest = applicable ? dueOf(applicable) : 0;
     const warn = latest > 0
       ? `\nসতর্কতা: ${b.name}-এর বর্তমান বকেয়া ${money(latest)} বাকি আছে।`
       : latest < 0 ? `\n${b.name}-এর অগ্রিম ${money(latest)} ফেরত দেওয়ার কথা মনে রাখুন।` : "";
@@ -1431,6 +1457,12 @@ export default function Page() {
     commit((s) => {
       s.boarders = s.boarders.map((x) =>
         x.id === b.id ? { ...x, status: "left" as const, leaveDate: todayISO() } : x);
+      // ভবিষ্যৎ মাসের entry সরিয়ে দেওয়া — বিদায়ী বর্ডার পরের
+      // মাসের ledger/KPI-তে থাকবেন না (recheck 2026-12-28)
+      const mById = new Map(s.months.map((m) => [m.id, m]));
+      s.entries = s.entries.filter((e) => !(e.boarderId === b.id &&
+        mById.has(e.monthId) && monthOrderOf(mById.get(e.monthId)!) > curOrder &&
+        !mById.get(e.monthId)!.locked));
       return s;
     }, { summary: `বর্ডার ${b.name} চেক-আউট` });
     showToast("চেক-আউট সম্পন্ন হয়েছে।");
@@ -1492,7 +1524,7 @@ export default function Page() {
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
     const canShareFile = Boolean(typeof nav.share === "function" && nav.canShare &&
       nav.canShare({ files: [new File([""], "card.png", { type: "image/png" })] }));
-    const hasNumber = Boolean(b.mobile.replace(/\D/g, ""));
+    const hasNumber = digitsOf(b.mobile || "").length >= 11;
     const chatWindow = !canShareFile && hasNumber
       ? window.open("", "_blank") : null;
     try {
@@ -1662,9 +1694,12 @@ export default function Page() {
   const addMonthManual = (year: number, monthNum: number) => {
     const existing = state.months.find((m) => m.year === year && m.month === monthNum);
     if (existing) { setMonthId(existing.id); return; }
+    const latest = [...state.months].sort((a, b) => monthOrderOf(b) - monthOrderOf(a))[0];
     const nm: BillingMonth = {
       id: uid(), year, month: monthNum,
-      mealRate: SAMPLE_MEAL_RATE, wifiAmount: SAMPLE_WIFI, dueDate: "", locked: false,
+      mealRate: latest ? latest.mealRate : SAMPLE_MEAL_RATE,
+      wifiAmount: latest ? latest.wifiAmount : SAMPLE_WIFI,
+      dueDate: "", locked: false,
     };
     commit((s) => { s.months.push(nm); return ensureEntries(s, nm); },
       { summary: `মাস যোগ: ${monthLabel(year, monthNum)}` });
@@ -1733,9 +1768,7 @@ export default function Page() {
       showToast(`Transaction ID ${req.trxId} আগেই কোনো আদায়/request-এ ব্যবহার হয়েছে — একই ID দুইবার approve করা যাবে না।`);
       return;
     }
-    const targetMonth = [...state.months]
-      .filter((m) => !m.locked)
-      .sort((a, b2) => monthOrderOf(b2) - monthOrderOf(a))[0];
+    const targetMonth = currentOpenMonth(state.months);
     if (!targetMonth) {
       showToast("সব মাস লক করা আছে — approve করতে আগে চলতি মাস আনলক করুন বা নতুন মাস শুরু করুন।");
       return;
@@ -1851,9 +1884,7 @@ export default function Page() {
       rent: req.rent, wifi: req.wifi, dining: req.dining,
       deposit: req.deposit, status: "active", remarks: req.remarks,
     };
-    const latestOpenMonth = [...state.months]
-      .filter((m) => !m.locked)
-      .sort((a, b2) => monthOrderOf(b2) - monthOrderOf(a))[0];
+    const latestOpenMonth = currentOpenMonth(state.months);
     let approved = false;
     commit((st) => {
       const cur = (st.registrationRequests || []).find((r) => r.id === req.id);
@@ -2314,7 +2345,7 @@ export default function Page() {
   ) : null;
 
   const toastEl = toast ? (
-    <div className="animate-toast no-print fixed bottom-24 left-1/2 md:bottom-4 z-[60] flex w-auto max-w-[92%] -translate-x-1/2 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] px-4 py-2.5 text-center text-sm font-bold text-white shadow-2xl ring-1 ring-white/25 sm:max-w-md">
+    <div role="status" aria-live="polite" className="animate-toast no-print fixed bottom-24 left-1/2 md:bottom-4 z-[60] flex w-auto max-w-[92%] -translate-x-1/2 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#0a2e4a] to-[#0e7c6b] px-4 py-2.5 text-center text-sm font-bold text-white shadow-2xl ring-1 ring-white/25 sm:max-w-md">
       <CheckCircle2 size={17} className="shrink-0 text-emerald-300" /> {toast}
     </div>
   ) : null;
@@ -2663,6 +2694,11 @@ export default function Page() {
       <div className="min-h-screen">
         {header}{storageBanner}
         <main className="mx-auto max-w-4xl px-3 py-3 pb-8 sm:px-4 sm:py-5 sm:pb-10">
+          {!portalBoarderId && (
+            <button className="no-print mb-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 active:scale-[0.98]" onClick={() => setView("home")}>
+              <ArrowLeft size={17} /> প্রথম পেজে ফিরুন
+            </button>
+          )}
           <PortalView
             state={portalState} boarderId={portalBoarderId}
             cloudMode={CLOUD_MODE}
@@ -2677,19 +2713,20 @@ export default function Page() {
             onTicket={async (category: string, description: string) => {
               if (CLOUD_MODE) {
                 const creds = portalCredsRef.current;
-                if (!creds) return;
+                if (!creds) return false;
                 try {
                   const ok = await portalSubmitTicket(creds.username, creds.pin, category, description);
-                  if (!ok) { showToast("অনুরোধ পাঠানো যায়নি। আবার চেষ্টা করুন।"); return; }
+                  if (!ok) { showToast("অনুরোধ পাঠানো যায়নি। আবার চেষ্টা করুন।"); return false; }
                   showToast("আপনার অনুরোধ পাঠানো হয়েছে।");
                   await cloudPortalLogin(creds.username, creds.pin);
+                  return true;
                 } catch {
                   showToast("সার্ভারে যোগাযোগ করা যায়নি। আবার চেষ্টা করুন।");
+                  return false;
                 }
-                return;
               }
               const b = boarderById(portalBoarderId);
-              if (!b) return;
+              if (!b) return false;
               const t: Ticket = {
                 id: uid(), boarderId: b.id,
                 locationSnapshot: `ফ্ল্যাট ${b.flatNumber} · রুম ${b.roomName}`,
@@ -2699,6 +2736,7 @@ export default function Page() {
               commit((st) => { st.tickets.unshift(t); return st; },
                 { summary: `অভিযোগ/অনুরোধ: ${b.name} (${category})`, actorName: b.name });
               showToast("আপনার অনুরোধ পাঠানো হয়েছে।");
+              return true;
             }}
             onMoneyRequest={async (amount: number, method: "bkash" | "nagad", trxId: string, senderNumber: string, note: string) => {
               if (CLOUD_MODE) {
@@ -2849,6 +2887,9 @@ export default function Page() {
       <div className="min-h-screen">
         {header}{storageBanner}
         <main className="mx-auto max-w-md px-3 py-3 sm:px-4 sm:py-6">
+          <button className="no-print mb-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 active:scale-[0.98]" onClick={() => setView("home")}>
+            <ArrowLeft size={17} /> প্রথম পেজে ফিরুন
+          </button>
           <EditorLoginForm
             authChecked={authChecked}
             cloudError={cloudError}
@@ -2868,6 +2909,9 @@ export default function Page() {
       <div className="min-h-screen">
         {header}{storageBanner}
         <main className="mx-auto max-w-md px-3 py-3 sm:px-4 sm:py-6">
+          <button className="no-print mb-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 active:scale-[0.98]" onClick={() => setView("home")}>
+            <ArrowLeft size={17} /> প্রথম পেজে ফিরুন
+          </button>
           <div className="animate-rise overflow-hidden rounded-[28px] border border-white/70 bg-white/95 shadow-[0_24px_56px_-22px_rgba(8,47,73,0.45)] ring-1 ring-slate-900/[0.04]">
             <div className="relative overflow-hidden bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-5 py-4 text-white sm:px-6">
               <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
@@ -3157,6 +3201,21 @@ export default function Page() {
             </div>
           );
         })()}
+        {(() => {
+          const nowD = new Date();
+          const cy = nowD.getFullYear(), cm = nowD.getMonth() + 1;
+          if (state.months.some((m) => m.year === cy && m.month === cm)) return null;
+          return (
+            <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-3 font-medium text-amber-900 ring-1 ring-amber-300">
+              <span className="min-w-0 flex-1">
+                <span className="font-bold">সতর্কতা:</span> চলতি মাস {monthLabel(cy, cm)}-এর হিসাব এখনো শুরু হয়নি — আদায় বসালে তা আগের মাসে যেতে পারে।
+              </span>
+              <button className={btnPrimary} onClick={() => addMonthManual(cy, cm)}>
+                {monthLabel(cy, cm)} শুরু করুন
+              </button>
+            </div>
+          );
+        })()}
         {tab === "overview" && (
           <MainBoarderList
             state={state} actor={actor} month={month}
@@ -3176,6 +3235,14 @@ export default function Page() {
             onEditBoarder={(b: Boarder) => setBoarderModal(b)}
             goLedgerFlat={(flat: string) => { setLedgerFlat(flat); setLedgerFloor("all"); setTab("ledger"); }}
           />
+        )}
+        {tab === "ledger" && !month && (
+          <EmptyState icon={ClipboardList} title="কোনো মাসের হিসাব নেই"
+            text="এখনো কোনো মাস শুরু হয়নি। চলতি মাসের হিসাব শুরু করুন।">
+            <button className={btnPrimary} onClick={() => {
+              const d = new Date(); addMonthManual(d.getFullYear(), d.getMonth() + 1);
+            }}>চলতি মাস শুরু করুন</button>
+          </EmptyState>
         )}
         {tab === "ledger" && month && (
           <LedgerView
@@ -3205,7 +3272,7 @@ export default function Page() {
               const lockedFor = (d: string) => state.months.find((m) => m.locked &&
                 m.year === Number(d.slice(0, 4)) && m.month === Number(d.slice(5, 7)));
               const lm = lockedFor(expense.date) || (oldExpense ? lockedFor(oldExpense.date) : undefined);
-              if (lm) { showToast(`${monthLabel(lm.year, lm.month)} মাস লক করা আছে — ওই মাসের খরচ বদলানো যাবে না।`); return; }
+              if (lm) { showToast(`${monthLabel(lm.year, lm.month)} মাস লক করা আছে — ওই মাসের খরচ বদলানো যাবে না।`); return false; }
               commit((s) => {
                 s.expenses = isNew
                   ? [expense, ...(s.expenses || [])]
@@ -3219,6 +3286,7 @@ export default function Page() {
                 newValue: `${expense.category} ${money(expense.amount)}`,
               });
               showToast(isNew ? "খরচ যোগ হয়েছে।" : "খরচ হালনাগাদ হয়েছে।");
+              return true;
             }}
             onDelete={(expense: Expense) => {
               const lm = state.months.find((m) => m.locked &&
@@ -3245,8 +3313,10 @@ export default function Page() {
               showToast("নোটিশ প্রকাশ হয়েছে।");
             }}
             onDelete={(id: string) => {
-              commit((s) => { s.notices = s.notices.filter((n) => n.id !== id); return s; },
-                { summary: "নোটিশ মুছে ফেলা হয়েছে" });
+              const n = state.notices.find((x) => x.id === id);
+              if (!confirm(`নোটিশ "${n?.title || ""}" মুছে ফেলবেন? ফেরানো যাবে না।`)) return;
+              commit((s) => { s.notices = s.notices.filter((x) => x.id !== id); return s; },
+                { summary: `নোটিশ মুছা: ${n?.title || ""}` });
             }}
           />
         )}
@@ -5193,11 +5263,11 @@ function WelcomeWhatsAppModal({ boarder, username, knownPin, showToast, onClose,
     `আপনার registration অনুমোদন হয়েছে (ফ্ল্যাট ${boarder.flatNumber} · রুম ${boarder.roomName})।\n` +
     `বর্ডার পোর্টালে login-এর তথ্য:\n` +
     `User ID: ${username}\n` +
-    `Login password (PIN): ${pin.trim()}\n` +
+    `Login password (PIN): ${enDigits(pin.trim())}\n` +
     `পোর্টালের link: ${portalLink}\n\n` +
     `Link খুলে "বর্ডার পোর্টাল"-এ User ID ও PIN দিয়ে নিজের হিসাব, মিল আর নোটিশ দেখতে পারবেন। PIN কারো সঙ্গে ভাগ করবেন না। ধন্যবাদ।`;
-  const hasNumber = Boolean((boarder.mobile || "").replace(/\D/g, ""));
-  const pinReady = Boolean(pin.trim());
+  const hasNumber = digitsOf(boarder.mobile || "").length >= 11;
+  const pinReady = /^[0-9]{4,8}$/.test(enDigits(pin.trim()));
   return (
     <Modal title="WhatsApp-এ User ID পাঠান" onClose={onClose}>
       <div className="space-y-3">
@@ -5885,7 +5955,7 @@ function MealListView({ state, showToast }: any) {
       const portalTotal = days.reduce<number>((s, c) => s + (c || 0), 0);
       const entry = entryByBoarder.get(b.id);
       const diningOff = entry ? entry.diningEnabled === false : !b.dining;
-      const charge = diningCharge(portalTotal, mealRate, !diningOff);
+      const charge = diningCharge(entry ? entry.mealCount : portalTotal, mealRate, !diningOff);
       // হিসাবের মিল সংখ্যার সঙ্গে পোর্টালের মোটের অমিল — হাতে
       // বসানো/ঠিক করা থাকলে এমন হয়, মাস শেষে মিলিয়ে নিতে হবে।
       const mismatch = entry && entry.mealCount !== portalTotal
@@ -6009,7 +6079,7 @@ function MealListView({ state, showToast }: any) {
         </div>
       </div>
 
-      <div className="stagger grid grid-cols-3 gap-2 sm:gap-3">
+      <div className="stagger grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
         <StatCard icon={UtensilsCrossed}
           label={`মোট মিল · ${monthLabel(year, monthNum)}`}
           value={`${bnNum(grandMeals)}টি`}
@@ -6019,7 +6089,7 @@ function MealListView({ state, showToast }: any) {
           value={money(grandCharge)}
           sub={`মিল রেট ${money(mealRate)}${billingMonth ? "" : " (সর্বশেষ মাসের রেট ধরে)"}`}
           tile="from-teal-500 to-emerald-600 shadow-emerald-600/35" glow="bg-emerald-300/30" />
-        <StatCard icon={AlertTriangle} label="হিসাবের সঙ্গে অমিল"
+        <StatCard className="col-span-2 sm:col-span-1" icon={AlertTriangle} label="হিসাবের সঙ্গে অমিল"
           value={mismatchCount ? `${bnNum(mismatchCount)} জনের` : "নেই"}
           sub={mismatchCount
             ? "মোট মিলের নিচে লাল করে হিসাবের মিল সংখ্যা লেখা আছে"
@@ -6244,7 +6314,7 @@ function ExpensesView({ state, actorName, onSave, onDelete, showToast }: any) {
         </div>
       </div>
 
-      <div className="stagger grid grid-cols-3 gap-2 sm:gap-3">
+      <div className="stagger grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
         <StatCard icon={HandCoins} label={`মোট আদায় (আয়) · ${calMonthLabel(monthKey)}`}
           value={money(totalIncome)}
           sub={billingMonthIds.size ? "ওই মাসের হিসাবের আদায়" : "ওই মাসের হিসাব শুরু হয়নি"}
@@ -6252,7 +6322,7 @@ function ExpensesView({ state, actorName, onSave, onDelete, showToast }: any) {
         <StatCard icon={ShoppingBasket} label={`মোট খরচ · ${calMonthLabel(monthKey)}`}
           value={money(totalExpense)} sub={`${bnNum(expenses.length)}টি খরচ`}
           tile="from-rose-500 to-red-600 shadow-red-500/35" glow="bg-rose-300/30" />
-        <StatCard icon={Wallet} label="বাকি (আয় − খরচ)"
+        <StatCard className="col-span-2 sm:col-span-1" icon={Wallet} label="বাকি (আয় − খরচ)"
           value={`${balance < 0 ? "−" : ""}${money(balance)}`}
           sub={balance < 0 ? "খরচ আয়ের চেয়ে বেশি" : "আয় থেকে খরচ বাদে বাকি"}
           tile={balance < 0
@@ -6289,8 +6359,7 @@ function ExpensesView({ state, actorName, onSave, onDelete, showToast }: any) {
               id: uid(), date, category, description: description.trim(),
               amount: amt, spentBy: actorName, createdAt: now, updatedAt: now,
             };
-        onSave(expense, !editing, editing || undefined);
-        // খরচ অন্য মাসের তারিখে হলে সেই মাসেই গিয়ে দেখানো হবে
+        if (onSave(expense, !editing, editing || undefined) === false) return;
         const mk = calMonthKey(date);
         setMonthKey(mk);
         resetForm(mk);
@@ -7097,7 +7166,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
   const fileRef = useRef<HTMLInputElement>(null);
 
   const exportBackup = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(cloudMode ? stateForCloud(state) : state, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `smart-bachelor-home-backup-${todayISO()}.json`;
@@ -7840,7 +7909,7 @@ function AdminGuideline() {
         {
           heading: "নতুন মাস শুরু করা",
           steps: [
-            "মাস শেষ হলে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
+            "মাস শেষ হলে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন। চলতি মাসের হিসাব শুরু না থাকলে ওপরে সতর্কবার্তা আসবে — ওখান থেকেই এক চাপে চলতি মাস শুরু করা যাবে।",
             "প্রত্যেক সক্রিয় বর্ডারের পূর্বের বকেয়া/অগ্রিম নতুন মাসে নিজে থেকে চলে আসবে — হাতে টানতে হবে না।",
             "মিল রেট আর ওয়াইফাই আগের মাসেরটাই বসবে; নতুন মাসে বদলাতে চাইলে মাসের সেটিংস থেকে বদলে নিন।",
             "মাঝখানের কোনো মাস হাতে যোগ করতে চাইলে সেটাও করা যাবে।",
@@ -8042,6 +8111,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const [mrBusy, setMrBusy] = useState(false);
   const [mealChoice, setMealChoice] = useState<number | null>(null);
   const [mealBusy, setMealBusy] = useState(false);
+  const [ticketBusy, setTicketBusy] = useState(false);
   const me: Boarder | undefined = state.boarders.find((b: Boarder) => b.id === boarderId);
 
   if (cloudMode ? !pinSet && !me : !state.settings.pin) {
@@ -8072,12 +8142,12 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             e.preventDefault();
             if (!username.trim()) { showToast("Username লিখুন।"); return; }
             if (cloudMode) {
-              const ok = await onCloudLogin(username.trim(), pin);
+              const ok = await onCloudLogin(username.trim(), enDigits(pin.trim()));
               if (!ok) showToast("Username বা PIN ঠিক হয়নি, বা বারবার ভুল চেষ্টায় কিছুক্ষণ বন্ধ আছে। পরে আবার চেষ্টা করুন।");
               return;
             }
             const found = findBoarderByUsername(state.boarders, username);
-            if (!found || pin !== state.settings.pin) {
+            if (!found || enDigits(pin.trim()) !== state.settings.pin) {
               showToast("Username বা PIN ঠিক হয়নি। আবার চেষ্টা করুন।");
               return;
             }
@@ -8489,11 +8559,13 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white shadow"><Mailbox size={18} /></span>
           চিঠি বক্স
         </h2>
-        <form className="space-y-4" onSubmit={(e) => {
+        <form className="space-y-4" onSubmit={async (e) => {
           e.preventDefault();
-          if (!description.trim()) return;
-          onTicket(category, description.trim());
-          setDescription("");
+          if (!description.trim() || ticketBusy) return;
+          setTicketBusy(true);
+          const ok = await onTicket(category, description.trim());
+          setTicketBusy(false);
+          if (ok !== false) setDescription("");
         }}>
           <Field label="বিষয়">
             <select className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -8507,7 +8579,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             <textarea className={inputCls} rows={3} value={description} required
               onChange={(e) => setDescription(e.target.value)} />
           </Field>
-          <button type="submit" className={btnAccent}>পাঠান <ArrowRight size={16} /></button>
+          <button type="submit" disabled={ticketBusy} className={btnAccent}>{ticketBusy ? "পাঠানো হচ্ছে…" : "পাঠান"} <ArrowRight size={16} /></button>
         </form>
         {myTickets.length > 0 && (
           <ul className="mt-5 space-y-3">

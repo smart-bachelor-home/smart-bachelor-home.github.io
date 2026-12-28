@@ -338,6 +338,9 @@ declare
   stored_hash text;
   attempt public.portal_attempts%rowtype;
 begin
+  -- একই বর্ডারের PIN যাচাই একে একে চলবে — parallel চেষ্টায়
+  -- lockout bypass হবে না (recheck 2026-12-28)
+  perform pg_advisory_xact_lock(hashtext('portal_pin:' || coalesce(p_boarder_id, '')));
   select pin_hash into stored_hash from public.portal_pin where id = 1;
   if stored_hash is null or p_pin is null then
     return false;
@@ -1010,6 +1013,7 @@ declare
   active_admins int;
   v_active boolean;
 begin
+  perform pg_advisory_xact_lock(hashtext('editors_admin_guard'));
   if not public.is_admin() then
     raise exception 'not_admin' using errcode = '42501';
   end if;
@@ -1054,6 +1058,7 @@ declare
   existing public.editors%rowtype;
   active_admins int;
 begin
+  perform pg_advisory_xact_lock(hashtext('editors_admin_guard'));
   if not public.is_admin() then
     raise exception 'not_admin' using errcode = '42501';
   end if;

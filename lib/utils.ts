@@ -70,7 +70,7 @@ export const fmtDateTime = (iso: string): string => {
   const h = d.getHours();
   const period = h < 12 ? "সকাল" : h < 17 ? "দুপুর" : h < 20 ? "সন্ধ্যা" : "রাত";
   const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${fmtDate(iso.slice(0, 10))}, ${period} ${bnNum(h12)}:${bnNum(
+  return `${bnNum(d.getDate())} ${MONTHS_BN[d.getMonth()]} ${bnNum(d.getFullYear())}, ${period} ${bnNum(h12)}:${bnNum(
     String(d.getMinutes()).padStart(2, "0")
   )}`;
 };
