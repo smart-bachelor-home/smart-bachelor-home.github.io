@@ -150,8 +150,8 @@ const DueReminderButton = ({ onSend, small }: {
         try { await onSend(); } finally { setBusy(false); }
       }}
       className={`inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 font-bold text-white shadow-md shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.97] disabled:opacity-60 ${
-        small ? "min-h-[38px] px-3 py-1.5 text-sm" : "min-h-[42px] px-4 py-2 text-[15px]"}`}>
-      <WhatsAppIcon size={small ? 16 : 18} />
+        small ? "min-h-[34px] px-2.5 py-1 text-[13px]" : "min-h-[38px] px-3.5 py-1.5 text-sm"}`}>
+      <WhatsAppIcon size={small ? 14 : 16} />
       {busy ? "কার্ড তৈরি হচ্ছে…" : "তাগাদা পাঠান"}
     </button>
   );
@@ -1043,7 +1043,6 @@ export default function Page() {
   const [auditMonth, setAuditMonth] = useState<string>("all");
   const [portalBoarderId, setPortalBoarderId] = useState<string | null>(null);
   const [storageBlocked, setStorageBlocked] = useState(false);
-  const [lastBackupAt, setLastBackupAt] = useState<string>("");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // ----- Cloud (Supabase) mode -----
   const [editorProfile, setEditorProfile] = useState<EditorProfile | null>(null);
@@ -1108,7 +1107,6 @@ export default function Page() {
       } catch { /* ignore */ }
       setStorageBlocked(true);
     }
-    try { setLastBackupAt(localStorage.getItem(BACKUP_AT_KEY) || ""); } catch { /* ignore */ }
     setLoaded(true);
   }, []);
 
@@ -3466,7 +3464,6 @@ export default function Page() {
           <MainBoarderList
             state={state} actor={actor} month={month}
             paidOf={paidOf} diningOf={diningOf} dueOf={dueOf}
-            lastBackupAt={lastBackupAt}
             onAddBoarder={() => setBoarderModal("new")}
             onOpenBoarder={(b: Boarder) => setDetailBoarderId(b.id)}
             onDueReminder={sendDueReminder}
@@ -3677,7 +3674,6 @@ export default function Page() {
             onBackupDone={() => {
               const at = new Date().toISOString();
               try { localStorage.setItem(BACKUP_AT_KEY, at); } catch { /* ignore */ }
-              setLastBackupAt(at);
             }}
             onImport={(imported: AppState) => {
               const withAudit: AppState = {
@@ -3777,7 +3773,7 @@ export default function Page() {
 
 /** Admin main page: serial boarder list — flat number → room (A/B/C) → name,
  *  with ক্রমিক নং and this month's account summary. Click a boarder for detail. */
-function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, dueOf, lastBackupAt, onAddBoarder, onOpenBoarder, onDueReminder, goTab, showToast }: any) {
+function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, dueOf, onAddBoarder, onOpenBoarder, onDueReminder, goTab, showToast }: any) {
   // মাস সিলেক্টর: default সর্বশেষ মাস; বিগত মাস বাছলে আদায়/বকেয়া
   // ওই মাসের হিসাব অনুযায়ী দেখাবে (screen ও PDF দুটোতেই)।
   // মাসিক হিসাব page-এর মাস থেকে আলাদা — এখানে মাস বদলালে
@@ -3802,9 +3798,6 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
   // KPI কার্ডে চাপ দিলে সংশ্লিষ্ট লিস্ট (মালিকের নির্দেশ 2026-12-26):
   // বকেয়া লিস্ট / আদায় লিস্ট / খালি সিটের তথ্য modal-এ খুলবে।
   const [kpiList, setKpiList] = useState<null | "due" | "paid" | "vacant">(null);
-  const hasData = state.boarders.length > 0 || state.payments.length > 0;
-  const backupStale = hasData && (!lastBackupAt ||
-    Date.now() - new Date(lastBackupAt).getTime() > 7 * 24 * 3600 * 1000);
   const setupSteps = [
     { label: "সেটিংসে ঠিকানা, ফোন ও WhatsApp বসান", done: !!(state.settings.phone || state.settings.whatsapp), go: () => goTab("settings") },
     { label: "বর্ডার পোর্টালের PIN সেট করুন", done: !!(state.settings.pin || state.settings.pinSet), go: () => goTab("settings") },
@@ -4179,8 +4172,8 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
     return (
       <div key={b.id} role="button" tabIndex={0} onClick={() => onOpenBoarder(b)}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenBoarder(b); } }}
-        className={`card-lift w-full cursor-pointer rounded-3xl border border-white/70 bg-white/95 p-3.5 text-left shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] transition active:scale-[0.99] ${left ? "opacity-80" : ""}`}>
-        <div className="flex items-start gap-3">
+        className={`card-lift w-full cursor-pointer rounded-2xl border border-white/70 bg-white/95 p-2.5 text-left shadow-[0_12px_36px_-20px_rgba(8,47,73,0.4)] ring-1 ring-slate-900/[0.04] transition active:scale-[0.99] ${left ? "opacity-80" : ""}`}>
+        <div className="flex items-start gap-2.5">
           <span className="relative shrink-0">
             <Avatar name={b.name} photo={b.photo} />
             <span className={`absolute -bottom-1.5 -right-1.5 flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[12px] font-bold text-white ring-2 ring-white ${left ? "bg-slate-500" : "bg-gradient-to-br from-[#0a2e4a] to-[#0e7c6b]"}`}>
@@ -4188,17 +4181,17 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
             </span>
           </span>
           <span className="min-w-0 flex-1">
-            <b className="text-[17px] text-slate-900">{b.name}</b>
+            <b className="text-base text-slate-900">{b.name}</b>
             <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">{b.code}</span>
             {left && <span className="ml-1.5 rounded-md bg-slate-200 px-1.5 py-0.5 text-xs font-bold text-slate-600">বিদায়ী</span>}
-            <span className="mt-1.5 flex flex-wrap gap-1.5">
-              <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[13px] font-bold text-white">ফ্ল্যাট {b.flatNumber}</span>
-              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-bold text-amber-900 ring-1 ring-amber-200">রুম {b.roomName}</span>
+            <span className="mt-1 flex flex-wrap gap-1">
+              <span className="rounded-full bg-teal-700 px-2 py-px text-xs font-bold text-white">ফ্ল্যাট {b.flatNumber}</span>
+              <span className="rounded-full bg-amber-100 px-2 py-px text-xs font-bold text-amber-900 ring-1 ring-amber-200">রুম {b.roomName}</span>
               {floorOf(b.flatNumber) > 0 && (
-                <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[13px] font-bold text-sky-800 ring-1 ring-sky-100">{floorLabel(floorOf(b.flatNumber))}</span>
+                <span className="rounded-full bg-sky-50 px-2 py-px text-xs font-bold text-sky-800 ring-1 ring-sky-100">{floorLabel(floorOf(b.flatNumber))}</span>
               )}
             </span>
-            <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-slate-500">
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-medium text-slate-500">
               <WhatsAppButton num={b.mobile} name={b.name} small showEmpty />
               <FacebookButton link={b.facebook} name={b.name} small showEmpty />
               <span className="text-[13px] font-semibold text-teal-800">Username: {usernames.get(b.id)}</span>
@@ -4214,7 +4207,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
           </span>
           {dueBadge(e)}
         </div>
-        <span className="mt-2.5 grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-50 px-2 py-2 text-center">
+        <span className="mt-2 grid grid-cols-4 gap-1 rounded-xl bg-slate-50 px-1.5 py-1.5 text-center">
           {[
             ["ভাড়া", money(e ? e.runningRent : b.rent)],
             ["বকেয়া", e ? money(Math.max(0, dueOf(e))) : "—", e && dueOf(e) < 0 ? `অগ্রিম ${money(dueOf(e))}` : ""],
@@ -4231,8 +4224,8 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
           ))}
         </span>
         {e && dueOf(e) > 0 && (
-          <span className="mt-2.5 flex">
-            <DueReminderButton onSend={() => onDueReminder(b, e)} />
+          <span className="mt-2 flex">
+            <DueReminderButton small onSend={() => onDueReminder(b, e)} />
           </span>
         )}
       </div>
@@ -4398,23 +4391,6 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
         </div>
       )}
 
-      {backupStale && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 shadow-[0_12px_32px_-18px_rgba(217,119,6,0.55)] sm:p-5">
-          <p className="flex items-start gap-2.5 font-medium text-amber-900">
-            <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-600" />
-            <span>
-            {lastBackupAt
-              ? `শেষ ব্যাকআপ নিয়েছেন ${fmtDate(lastBackupAt.slice(0, 10))}।`
-              : "এখনো কোনো ব্যাকআপ নেওয়া হয়নি।"}{" "}
-            মাঝে মাঝে ব্যাকআপ নিয়ে রাখলে হিসাবের একটা কপি নিজের কাছে থাকে।
-            </span>
-          </p>
-          <button className={btnPrimary} onClick={() => goTab("settings")}>
-            <Download size={16} /> ব্যাকআপ নিন
-          </button>
-        </div>
-      )}
-
       {!setupDone && (() => {
         const doneCount = setupSteps.filter((x) => x.done).length;
         const stepIcons = [Phone, KeyRound, UserRound, ClipboardList];
@@ -4483,19 +4459,20 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
       })()}
 
       {state.boarders.length > 0 && (
-        <div id="boarder-list-section" className="flex scroll-mt-24 flex-wrap items-center gap-2 rounded-3xl border border-white/70 bg-white/95 p-3 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04] sm:gap-3 sm:p-3.5">
+        <div id="boarder-list-section" className="flex scroll-mt-24 flex-wrap items-center gap-1.5 rounded-2xl border border-white/70 bg-white/95 p-2 shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04] sm:gap-2 sm:p-2.5">
           <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
-            <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input className={`${inputCls} pl-11`} value={search} onChange={(e) => setSearch(e.target.value)}
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-slate-50/80 py-1.5 pl-9 pr-3 text-sm font-medium text-slate-900 outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15"
+              value={search} onChange={(e) => setSearch(e.target.value)}
               placeholder="নাম, username, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="বর্ডার খুঁজুন" />
           </div>
           <button onClick={() => setDueOnly(!dueOnly)} aria-pressed={dueOnly}
-            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-[15px] font-bold transition active:scale-[0.97] ${
+            className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-sm font-bold transition active:scale-[0.97] ${
               dueOnly ? "bg-gradient-to-r from-rose-500 to-red-600 text-white shadow-lg shadow-red-500/30"
                       : "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-red-300 hover:text-red-700"}`}>
-            <AlertTriangle size={16} /> শুধু বকেয়া
+            <AlertTriangle size={14} /> শুধু বকেয়া
           </button>
-          <span className="rounded-full bg-teal-50 px-3 py-1.5 text-sm font-bold text-teal-900">
+          <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[13px] font-bold text-teal-900">
             সক্রিয় {bnNum(activeList.length)} জন{leftCount > 0 && ` · বিদায়ী ${bnNum(leftList.length)} জন`}
           </span>
         </div>
@@ -4516,7 +4493,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
           {/* মূল তালিকা: শুধু সক্রিয় বর্ডার, ক্রমিক ১ থেকে */}
           {activeList.length > 0 ? (
             <>
-              <div className="space-y-2.5 md:hidden">
+              <div className="space-y-2 md:hidden">
                 {activeList.map((b: Boarder, i: number) => boarderCard(b, i))}
               </div>
               {boarderTable(activeList)}
@@ -4542,7 +4519,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
               </h2>
               {leftList.length > 0 ? (
                 <>
-                  <div className="space-y-2.5 md:hidden">
+                  <div className="space-y-2 md:hidden">
                     {leftList.map((b: Boarder, i: number) => boarderCard(b, i, true))}
                   </div>
                   {boarderTable(leftList, true)}
@@ -4720,7 +4697,7 @@ function MonthlyEntries({ entries, state, paidOf, diningOf, dueOf, showFlat }: a
     : <span className="text-slate-400">—</span>;
   return (
     <>
-      <div className="space-y-2.5 md:hidden">
+      <div className="space-y-2 md:hidden">
         {rows.map(({ e, m, due }: any) => (
           <div key={e.id} className="rounded-2xl border border-slate-100 bg-gradient-to-br from-white to-teal-50/50 p-4 shadow-sm ring-1 ring-slate-900/[0.04]">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -5468,7 +5445,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
       ) : (
         <>
         {/* Mobile: one card per boarder — no sideways scrolling table */}
-        <div className="space-y-2.5 md:hidden">
+        <div className="space-y-2 md:hidden">
           {displayRows.map((e: BillingEntry) => {
             const b = boarderById(e.boarderId);
             const due = dueOf(e);
