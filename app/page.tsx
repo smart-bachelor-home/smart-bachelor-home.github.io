@@ -6313,7 +6313,8 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
  *  ডাইনিং চার্জ (মোট × রেট)। মিল auto চালু (দুপুর+রাত), বন্ধ
  *  করা দিন mealEntries থেকে আসে; হিসাবের মিল সংখ্যার (হাতে বসানোসহ)
  *  সঙ্গে অমিল থাকলে সারিতেই সতর্ক করে দেখানো হয়, যাতে মাস
- *  শেষে মিলিয়ে নেওয়া যায়। Print (landscape) ও PDF দুটোই আছে। */
+ *  শেষে মিলিয়ে নেওয়া যায়। উপরে শুধু মাস আর মিল রেট
+ *  (মালিকের নির্দেশ 2026-12-30) — PDF ও মোটের card table-এর নিচে। */
 function MealListView({ state, showToast, onSaveMealRate, onStartMonth }: any) {
   const [monthKey, setMonthKey] = useState(currentMonthKey());
   const [rateInput, setRateInput] = useState<string | null>(null);
@@ -6472,82 +6473,15 @@ function MealListView({ state, showToast, onSaveMealRate, onStartMonth }: any) {
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
 
-  const printMealList = () => {
-    const w = window.open("", "_blank");
-    if (!w) { showToast("পপ-আপ ব্লক হয়েছে। ব্রাউজারে পপ-আপ অনুমতি দিন।"); return; }
-    const head = dayList.map((d) => `<th>${bnNum(d)}</th>`).join("");
-    const body = rows.map((r) => `<tr>
-      <td>${bnNum(r.serial)}</td>
-      <td class="name">${esc(r.boarder.name)}<br><small>${esc(r.username)}${r.boarder.status === "left" ? " · বিদায়ী" : ""}${r.diningOff ? " · ডাইনিং বন্ধ" : ""}</small></td>
-      <td>${esc(r.boarder.flatNumber)}/${esc(r.boarder.roomName)}</td>
-      ${r.days.map((c) => `<td>${c === null ? "—" : (c.count === null ? "—" : bnNum(c.count)) + (c.off ? `<br><small class="warn">${esc(c.off)}</small>` : "")}</td>`).join("")}
-      <td><b>${bnNum(r.portalTotal)}</b>${r.mismatch !== null ? `<br><small class="warn">হিসাবে ${bnNum(r.mismatch)} মিল</small>` : ""}</td>
-      <td class="amt">${money(r.charge)}</td></tr>`).join("");
-    const foot = dayTotals.map((t) => `<td>${t === null ? "—" : bnNum(t)}</td>`).join("");
-    w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
-      <title>স্মার্ট ব্যাচেলর হোম — মিল লিস্ট ${monthLabel(year, monthNum)}</title>
-      <style>
-        @page { size: A4 landscape; margin: 8mm; }
-        body { font-family: "Hind Siliguri","Noto Sans Bengali",sans-serif; color:#16283a; }
-        h1 { font-size:19px; margin:0; } .sub { color:#475569; margin:2px 0 10px; font-size:12px; }
-        table { width:100%; border-collapse:collapse; font-size:10.5px; }
-        th, td { border:1px solid #94a3b8; padding:3px 2px; text-align:center; vertical-align:middle; }
-        th { background:#0b3b4f; color:#fff; }
-        td.name { text-align:left; min-width:105px; }
-        td.amt { text-align:right; white-space:nowrap; }
-        tfoot td { font-weight:700; background:#e6f3f5; }
-        .warn { color:#dc2626; font-weight:700; }
-        thead { display:table-header-group; }
-      </style></head><body>
-      <h1>স্মার্ট ব্যাচেলর হোম</h1>
-      <p class="sub">মিল লিস্ট — ${monthLabel(year, monthNum)} · মিল রেট ${money(mealRate)} · মোট ${bnNum(grandMeals)} মিল · ডাইনিং চার্জ ${money(grandCharge)}${state.settings.address ? " · " + esc(state.settings.address) : ""}</p>
-      <table><thead><tr><th>ক্রমিক</th><th>নাম · User ID</th><th>ফ্ল্যাট/রুম</th>${head}<th>মোট মিল</th><th>ডাইনিং চার্জ</th></tr></thead>
-      <tbody>${body || `<tr><td colspan="${daysInMonth + 5}">কোনো বর্ডার নেই।</td></tr>`}</tbody>
-      <tfoot><tr><td colspan="3">মোট · ${bnNum(rows.length)} জন</td>${foot}<td>${bnNum(grandMeals)}</td><td class="amt">${money(grandCharge)}</td></tr></tfoot></table>
-      <script>window.onload=()=>window.print()<\/script></body></html>`);
-    w.document.close();
-  };
-
   return (
     <div className="animate-rise space-y-3.5 sm:space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <PageTitle icon={UtensilsCrossed} title="মিল লিস্ট" chip="from-amber-500 to-orange-600"
-          sub="কার কোন দিন কয়টা মিল — তারিখ ১ থেকে মাসের শেষ তারিখ পর্যন্ত। মাস বেছে বিগত মাসের লিস্টও দেখা যাবে।" />
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
-          <MonthSelect value={monthKey}
-            onChange={(v: string) => { setMonthKey(v); setRateInput(null); setConfirmRate(false); }}
-            options={calendarMonthOptions([
-              ...(state.mealEntries || []).map((x: MealEntry) => x.date),
-              ...state.months.map((m: BillingMonth) => `${monthKeyOf(m.year, m.month)}-01`),
-            ]).filter((o) => o.value !== "all")} />
-          <button className={btnGhost} onClick={printMealList}>
-            <Printer size={17} /> প্রিন্ট
-          </button>
-          <button className={`${btnGhost} col-span-2 sm:col-span-1`} onClick={downloadMealPdf}>
-            <FileText size={17} /> PDF ডাউনলোড
-          </button>
-        </div>
-      </div>
-
-      <div className="stagger grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
-        <StatCard icon={UtensilsCrossed}
-          label={`মোট মিল · ${monthLabel(year, monthNum)}`}
-          value={`${bnNum(grandMeals)}টি`}
-          sub={`${bnNum(rows.length)} জন বর্ডার · আজ পর্যন্ত auto মিলসহ`}
-          tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
-        <StatCard icon={Wallet} label="মোট ডাইনিং চার্জ"
-          value={money(grandCharge)}
-          sub={`মিল রেট ${money(mealRate)}${billingMonth ? "" : " (সর্বশেষ মাসের রেট ধরে)"}`}
-          tile="from-teal-500 to-emerald-600 shadow-emerald-600/35" glow="bg-emerald-300/30" />
-        <StatCard className="col-span-2 sm:col-span-1" icon={AlertTriangle} label="হিসাবের সঙ্গে অমিল"
-          value={mismatchCount ? `${bnNum(mismatchCount)} জনের` : "নেই"}
-          sub={mismatchCount
-            ? "মোট মিলের নিচে লাল করে হিসাবের মিল সংখ্যা লেখা আছে"
-            : "পোর্টালের মোট আর হিসাবের মিল সংখ্যা মিলে আছে"}
-          tile={mismatchCount
-            ? "from-rose-500 to-red-600 shadow-red-500/35"
-            : "from-emerald-500 to-green-600 shadow-emerald-500/35"}
-          glow={mismatchCount ? "bg-rose-300/30" : "bg-emerald-300/30"} />
+      <div className="flex flex-wrap items-center gap-3">
+        <MonthSelect value={monthKey}
+          onChange={(v: string) => { setMonthKey(v); setRateInput(null); setConfirmRate(false); }}
+          options={calendarMonthOptions([
+            ...(state.mealEntries || []).map((x: MealEntry) => x.date),
+            ...state.months.map((m: BillingMonth) => `${monthKeyOf(m.year, m.month)}-01`),
+          ]).filter((o) => o.value !== "all")} />
       </div>
 
       {billingMonth ? (
@@ -6704,6 +6638,33 @@ function MealListView({ state, showToast, onSaveMealRate, onStartMonth }: any) {
           </table>
         </div>
       )}
+
+      <div>
+        <button className={btnGhost} onClick={downloadMealPdf}>
+          <FileText size={17} /> PDF ডাউনলোড
+        </button>
+      </div>
+
+      <div className="stagger grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+        <StatCard icon={UtensilsCrossed}
+          label={`মোট মিল · ${monthLabel(year, monthNum)}`}
+          value={`${bnNum(grandMeals)}টি`}
+          sub={`${bnNum(rows.length)} জন বর্ডার · আজ পর্যন্ত auto মিলসহ`}
+          tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
+        <StatCard icon={Wallet} label="মোট ডাইনিং চার্জ"
+          value={money(grandCharge)}
+          sub={`মিল রেট ${money(mealRate)}${billingMonth ? "" : " (সর্বশেষ মাসের রেট ধরে)"}`}
+          tile="from-teal-500 to-emerald-600 shadow-emerald-600/35" glow="bg-emerald-300/30" />
+        <StatCard className="col-span-2 sm:col-span-1" icon={AlertTriangle} label="হিসাবের সঙ্গে অমিল"
+          value={mismatchCount ? `${bnNum(mismatchCount)} জনের` : "নেই"}
+          sub={mismatchCount
+            ? "মোট মিলের নিচে লাল করে হিসাবের মিল সংখ্যা লেখা আছে"
+            : "পোর্টালের মোট আর হিসাবের মিল সংখ্যা মিলে আছে"}
+          tile={mismatchCount
+            ? "from-rose-500 to-red-600 shadow-red-500/35"
+            : "from-emerald-500 to-green-600 shadow-emerald-500/35"}
+          glow={mismatchCount ? "bg-rose-300/30" : "bg-emerald-300/30"} />
+      </div>
 
       <p className="text-sm leading-relaxed text-slate-500">
         মিল auto চালু থাকে — প্রতিদিন দুপুর+রাত = ২ মিল নিজে থেকে জমে।
@@ -8384,9 +8345,9 @@ function AdminGuideline() {
             "“মিল লিস্ট” tab-এ গেলে এক মাসের পুরো মিলের ছবি একসঙ্গে দেখা যাবে — সারিতে প্রত্যেক বর্ডার (ক্রমিক, নাম, User ID, ফ্ল্যাট/রুম), column-এ তারিখ ১ থেকে মাসের শেষ তারিখ, ঘরে ঘরে ওই দিনের মিল সংখ্যা। সবার শেষে মোট মিল আর ডাইনিং চার্জ (মোট মিল × মিল রেট), নিচে প্রতিদিনের মোটসহ মোট সারি।",
             "ওপরে মাস বেছে বিগত বা সামনের মাসের লিস্টও দেখা যাবে — প্রতি মাসের লিস্ট আলাদা করে তৈরি হয়, মাস বদলালেই তারিখের column ওই মাসের দিন সংখ্যা অনুযায়ী সাজবে। চলতি মাসে আজকের তারিখের column-টা আলাদা রঙে দেখাবে।",
             "মিল auto চালু বলে ঘরে সাধারণত ২ মিল থাকবে। লাল করে “দুপুর বন্ধ”/“রাত বন্ধ” থাকলে ওই বেলার মিল বর্ডার বন্ধ করেছেন, “০” মানে দুটোই বন্ধ। “—” মানে ওই দিন মিলের হিসাব নেই (auto চালুর আগের দিন বা ডাইনিং বন্ধ)। আজকের পরের দিনের ঘর ফাঁকা (—) থাকবে, শুধু আগাম বন্ধ করা থাকলে বন্ধের চিহ্ন দেখাবে। মোট মিল ও ডাইনিং চার্জ আজ পর্যন্তের হিসাব। বিদায়ী বর্ডারের ওই মাসে মিল/হিসাব থাকলে তিনিও লিস্টে থাকবেন, নামের নিচে “বিদায়ী” লেখা থাকবে।",
-            "মোট মিলের নিচে লাল করে “হিসাবে X মিল” থাকলে বুঝবেন মাসিক হিসাবের মিল সংখ্যা (হাতে বসানো/ঠিক করাসহ) পোর্টালের মোটের সঙ্গে মিলছে না — ওপরে কয়জনের অমিল আছে তাও দেখাবে। মাস শেষে মাসিক হিসাব page থেকে মিল সংখ্যা মিলিয়ে নিন।",
+            "মোট মিলের নিচে লাল করে “হিসাবে X মিল” থাকলে বুঝবেন মাসিক হিসাবের মিল সংখ্যা (হাতে বসানো/ঠিক করাসহ) পোর্টালের মোটের সঙ্গে মিলছে না — table-এর নিচের card-এ কয়জনের অমিল আছে তাও দেখাবে। মাস শেষে মাসিক হিসাব page থেকে মিল সংখ্যা মিলিয়ে নিন।",
             "মিল রেট এই page থেকেই বসানো/বদলানো যাবে — ওপরে “মিল রেট (টাকা)” ঘরে ওই মাসের রেট লিখে “রেট সংরক্ষণ করুন” চাপুন। Admin/Moderator সবাই পারবেন। হিসাব থাকলে সবার ডাইনিং চার্জ বদলাবে বলে একবার নিশ্চিত করতে হবে; রেট বদলালেই ডাইনিং চার্জ সঙ্গে সঙ্গে নতুন রেটে হিসাব হবে আর Admin Log-এ নামসহ যাবে। মাস লক থাকলে রেট বদলানো যাবে না — আগে মাসিক হিসাব থেকে আনলক করুন। ওই মাসের হিসাব শুরু না হয়ে থাকলে রেটের ঘর আসবে না, আগে ওইখানকার বাটন দিয়ে মাসের হিসাব শুরু করে নিন।",
-            "“প্রিন্ট” বাটনে landscape আকারে পুরো লিস্ট print হবে, “PDF ডাউনলোড” বাটনে একই লিস্টের PDF নামবে — মাসের নাম শিরোনামে, তারিখের সব column আর মোট সারিসহ।",
+            "“PDF ডাউনলোড” বাটন মিল table-এর নিচে থাকবে — ওখানে চাপলেই পুরো লিস্টের PDF নামবে, মাসের নাম শিরোনামে, তারিখের সব column আর মোট সারিসহ। মোট মিল, মোট ডাইনিং চার্জ আর হিসাবের সঙ্গে অমিলের card-ও table-এর নিচে; page-এর ওপরে শুধু মাস আর মিল রেট।",
           ],
         },
         {
@@ -8568,7 +8529,7 @@ function AdminGuideline() {
         {
           heading: "PDF download",
           steps: [
-            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, মিল লিস্ট, খরচ, নোটিশ, চিঠি বক্স, Admin Log। মিল লিস্টের PDF landscape আকারে তারিখের সব columnসহ আসবে, চাইলে “প্রিন্ট” বাটনে সরাসরি print-ও করা যাবে।",
+            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, মিল লিস্ট, খরচ, নোটিশ, চিঠি বক্স, Admin Log। মিল লিস্টের PDF landscape আকারে তারিখের সব columnসহ আসবে — PDF বাটন আর মোট মিল/ডাইনিং চার্জের card মিল table-এর নিচে থাকবে, উপরে শুধু মাস আর মিল রেট।",
             "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
             "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের বেছে নেওয়া মাসের আদায় আর বকেয়া/অগ্রিম থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে। বিগত মাসের PDF লাগলে আগে ওপরে মাস বেছে তারপর download করুন।",
             "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
