@@ -38,6 +38,9 @@ import {
 
 const STORAGE_KEY = "smart-bachelor-home-v1";
 const BACKUP_AT_KEY = "smart-bachelor-home-last-backup";
+// Refresh-এ যেই page-এ ছিলেন সেই page-এই থাকবে (মালিকের
+// নির্দেশ 2026-12-30) — বর্তমান view/tab browser-এ মনে রাখা হয়।
+const VIEW_KEY = "smart-bachelor-home-view";
 
 /** Escape user-typed text before putting it into the print window HTML. */
 const esc = (v: string | number): string =>
@@ -607,6 +610,8 @@ function mergeStates(
 
 type View = "home" | "editor" | "portal" | "register" | "guide";
 type Tab = "overview" | "flats" | "ledger" | "meals" | "expenses" | "notices" | "tickets" | "audit" | "settings" | "guide";
+const VIEWS: View[] = ["home", "editor", "portal", "register", "guide"];
+const TABS: Tab[] = ["overview", "flats", "ledger", "meals", "expenses", "notices", "tickets", "audit", "settings", "guide"];
 
 const inputCls =
   "w-full min-h-[48px] rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-[15px] font-medium text-slate-900 shadow-[inset_0_1px_2px_rgba(15,40,60,0.05)] outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-4 focus:ring-teal-600/15 disabled:opacity-60";
@@ -984,6 +989,32 @@ export default function Page() {
   const [view, setView] = useState<View>("home");
   const [actor, setActor] = useState<Actor | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
+  // Refresh-এ আগের page ফিরিয়ে আনা (মালিকের নির্দেশ 2026-12-30):
+  // view/tab localStorage-এ মনে থাকে, refresh-এর পর login session
+  // ফিরে এলেই সেই page-ই খোলে — প্রথম page-এ নিয়ে যায় না।
+  // Logout-এ মনে রাখা view মুছে যায় (cloudLogout/portal logout)।
+  const [viewRestored, setViewRestored] = useState(false);
+  const viewSaveSuppressRef = useRef(false);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(VIEW_KEY) || "null");
+      if (saved && VIEWS.includes(saved.view)) setView(saved.view);
+      if (saved && TABS.includes(saved.tab)) setTab(saved.tab);
+    } catch { /* ভাঙা মান থাকলে প্রথম page-ই খুলবে */ }
+    setViewRestored(true);
+  }, []);
+  useEffect(() => {
+    if (!viewRestored) return;
+    if (viewSaveSuppressRef.current) {
+      viewSaveSuppressRef.current = false;
+      return;
+    }
+    try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, tab })); } catch { /* ignore */ }
+  }, [view, tab, viewRestored]);
+  const clearSavedView = () => {
+    viewSaveSuppressRef.current = true;
+    try { localStorage.removeItem(VIEW_KEY); } catch { /* ignore */ }
+  };
   // Android/mobile three-bar menu (মালিকের নির্দেশ 2026-12-26):
   // phone-এ tab bar-এর বদলে drawer + নিচে bottom navigation।
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1420,6 +1451,9 @@ export default function Page() {
     }
     setActor(null); setEditorProfile(null); setCloudStatus("idle");
     cloudLoadedForRef.current = ""; setSyncError(""); setSyncConflict("");
+    // Logout-এ মনে রাখা page মুছে যাবে — পরের বার প্রথম page-ই খুলবে।
+    clearSavedView();
+    setTab("overview");
     setView("home");
   };
 
@@ -2506,6 +2540,19 @@ export default function Page() {
     </div>
   ) : null;
 
+  // Refresh-এর পর মনে রাখা page ফিরে আসার আগের মুহূর্তে প্রথম
+  // page ঝলক দেখাবে না — সরাসরি আগের page-ই খুলবে।
+  if (!viewRestored) {
+    return (
+      <div className="min-h-screen">
+        {header}{storageBanner}
+        <main className="mx-auto max-w-md px-3 py-10 text-center font-bold text-slate-600">
+          লোড হচ্ছে…
+        </main>
+      </div>
+    );
+  }
+
   // ---------- Password reset / invite link: set a new password ----------
   if (CLOUD_MODE && passwordRecovery) {
     return (
@@ -2880,10 +2927,16 @@ export default function Page() {
             cloudMode={CLOUD_MODE}
             pinSet={CLOUD_MODE ? Boolean(publicSettings?.pinSet || portalCloudState) : Boolean(state.settings.pin)}
             onCloudLogin={cloudPortalLogin}
-            onLogin={(id: string) => setPortalBoarderId(id)}
+            onLogin={(id: string) => {
+              setPortalBoarderId(id);
+              // Refresh-এ পোর্টালেই থাকবে (PIN মনে রাখা হয় না,
+              // আবার login করতে হবে — নিরাপত্তার জন্য)।
+              try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view: "portal", tab })); } catch { /* ignore */ }
+            }}
             onLogout={() => {
               setPortalBoarderId(null); setPortalCloudState(null);
               portalCredsRef.current = null;
+              clearSavedView();
             }}
             paidOf={pPaidOf} diningOf={pDiningOf} dueOf={pDueOf}
             onTicket={async (category: string, description: string) => {
@@ -3112,7 +3165,7 @@ export default function Page() {
               {ACTORS.map((a) => (
                 <button key={a}
                   className={`group flex w-full items-center gap-3.5 rounded-2xl border-2 border-slate-100 bg-slate-50/60 px-4 py-3.5 text-left transition active:scale-[0.99] ${actorStyles[a].ring}`}
-                  onClick={() => { setActor(a); setTab("overview"); }}>
+                  onClick={() => setActor(a)}>
                   <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${actorStyles[a].tile} text-white shadow-lg`}>
                     {a === "Admin" ? <Crown size={23} /> : <ShieldCheck size={23} />}
                   </span>
@@ -8146,7 +8199,7 @@ function AdminGuideline() {
             "প্রথম পেজ থেকে “অ্যাডমিন লগইন”-এ যান।",
             "Admin-এর দেওয়া email ও password বসিয়ে ঢুকুন। Login page থেকে নতুন account খোলা যায় না — যাঁকে email ও password দেওয়া হয়েছে, শুধু তিনিই ঢুকতে পারবেন।",
             "Password ভুলে গেলে login page-এর বড় “Password ভুলে গেছেন? Reset করুন” বাটনে চাপ দিয়ে email লিখে “Reset link পাঠান” করুন। Email-এ (না পেলে Spam/Junk folder-এ) আসা link-এ চাপ দিলে এই website-এই নতুন password বসানোর screen আসবে — সেখানে নতুন password বসালেই হবে। Link-এর মেয়াদ শেষ হলে একইভাবে নতুন link নিন।",
-            "ঢোকার পর ওপরে নিজের নাম ও ভূমিকা দেখা যাবে। কাজ শেষে “লগআউট” করে বেরিয়ে যান — logout করলেই এই browser থেকে হিসাব মুছে যাবে, অন্যের device-এ হিসাব রয়ে যাবে না। আসল হিসাব online-এই থাকে, পরের login-এ সেখান থেকে আসবে।",
+            "ঢোকার পর ওপরে নিজের নাম ও ভূমিকা দেখা যাবে। যেই page-এ আছেন সেখান থেকে refresh করলে সেই page-এই থাকবেন — প্রথম page-এ ফিরে যাবেন না। কাজ শেষে “লগআউট” করে বেরিয়ে যান — logout করলেই এই browser থেকে হিসাব মুছে যাবে, অন্যের device-এ হিসাব রয়ে যাবে না। আসল হিসাব online-এই থাকে, পরের login-এ সেখান থেকে আসবে।",
           ],
         },
         {
