@@ -108,6 +108,7 @@ export interface Ticket {
   category: string;
   description: string;
   status: "pending" | "ongoing" | "resolved";
+  seenAt?: string; // Admin চিঠি বক্সে দেখলে সময় বসে — badge থেকে সরে যায়
   editorNote: string;
   createdAt: string;
   updatedAt: string;
@@ -142,6 +143,7 @@ export interface MoneyRequest {
   senderNumber: string; // যে নম্বর থেকে টাকা পাঠিয়েছেন
   note: string;
   status: "pending" | "approved" | "rejected";
+  seenAt?: string; // Admin চিঠি বক্সে দেখলে সময় বসে — badge থেকে সরে যায়
   createdAt: string;
   updatedAt: string;
   reviewedBy: string; // approve/বাতিল যিনি করলেন তাঁর নাম
@@ -197,6 +199,7 @@ export interface RegistrationRequest {
   deposit: number;
   remarks: string;
   status: "pending" | "approved" | "rejected";
+  seenAt?: string; // Admin চিঠি বক্সে দেখলে সময় বসে — badge থেকে সরে যায়
   createdAt: string;
   updatedAt: string;
   reviewedBy: string;

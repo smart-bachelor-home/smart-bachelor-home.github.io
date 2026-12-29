@@ -2301,11 +2301,35 @@ export default function Page() {
     { id: "settings", label: "সেটিংস", icon: SettingsIcon },
     { id: "guide", label: "গাইডলাইন", icon: BookOpen },
   ];
+  // চিঠি বক্স badge: শুধু অপেক্ষমাণ ও এখনো না-দেখা চিঠি গুনবে
+  // (মালিকের নির্দেশ 2026-12-30: seen করার পর badge-এ আর
+  // দেখাবে না)। চিঠি বক্স খুললেই দেখা চিহ্ন বসে (নিচের effect),
+  // উত্তর/approve/বাতিল হলেও pending থাকে না বলে সরে যায়।
   const tabBadge = (id: Tab): number => id === "tickets"
-    ? state.tickets.filter((x) => x.status === "pending").length +
-      (state.moneyRequests || []).filter((x) => x.status === "pending").length +
-      (state.registrationRequests || []).filter((x) => x.status === "pending").length
+    ? state.tickets.filter((x) => x.status === "pending" && !x.seenAt).length +
+      (state.moneyRequests || []).filter((x) => x.status === "pending" && !x.seenAt).length +
+      (state.registrationRequests || []).filter((x) => x.status === "pending" && !x.seenAt).length
     : id === "overview" ? activeBoarders.length : 0;
+  // চিঠি বক্স খুললে অপেক্ষমাণ চিঠিগুলো দেখা (seen) হয়ে যায় —
+  // badge সঙ্গে সঙ্গে সরে যাবে, নতুন চিঠি এলে আবার badge আসবে।
+  useEffect(() => {
+    if (tab !== "tickets" || !actor) return;
+    const unseen = state.tickets.some((x) => x.status === "pending" && !x.seenAt) ||
+      (state.moneyRequests || []).some((x) => x.status === "pending" && !x.seenAt) ||
+      (state.registrationRequests || []).some((x) => x.status === "pending" && !x.seenAt);
+    if (!unseen) return;
+    const now = new Date().toISOString();
+    commit((st) => {
+      st.tickets = st.tickets.map((x) =>
+        x.status === "pending" && !x.seenAt ? { ...x, seenAt: now } : x);
+      st.moneyRequests = (st.moneyRequests || []).map((x) =>
+        x.status === "pending" && !x.seenAt ? { ...x, seenAt: now } : x);
+      st.registrationRequests = (st.registrationRequests || []).map((x) =>
+        x.status === "pending" && !x.seenAt ? { ...x, seenAt: now } : x);
+      return st;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, actor, state.tickets, state.moneyRequests, state.registrationRequests]);
   const saveStatus = !CLOUD_MODE ? null : {
     label: cloudStatus === "saving" ? "অনলাইনে সংরক্ষণ হচ্ছে…"
       : cloudStatus === "loading" ? "লোড হচ্ছে…"
@@ -8348,7 +8372,7 @@ function AdminGuideline() {
         {
           heading: "অভিযোগের জবাব দেওয়া",
           steps: [
-            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “চিঠি বক্স” tab-এ আসবে; অপেক্ষমাণ অভিযোগ, Send Money Request আর registration request মিলিয়ে সংখ্যা tab-এর পাশে badge-এ দেখা যাবে।",
+            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “চিঠি বক্স” tab-এ আসবে; অপেক্ষমাণ ও এখনো না-দেখা অভিযোগ, Send Money Request আর registration request মিলিয়ে সংখ্যা tab-এর পাশে badge-এ দেখা যাবে। চিঠি বক্স খুলে দেখলেই badge সরে যাবে; নতুন চিঠি এলে আবার badge আসবে।",
             "অভিযোগ খুলে অবস্থা বদলান — অপেক্ষমাণ, চলমান বা সমাধান হয়েছে।",
             "অফিসের মন্তব্য লিখে দিলে বর্ডার পোর্টালে তা দেখতে পাবেন।",
           ],
