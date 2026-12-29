@@ -6251,11 +6251,18 @@ function MealListView({ state, showToast }: any) {
       const diningOff = entry ? entry.diningEnabled === false : !b.dining;
       const rawDays = mealsByBoarder.get(b.id) ||
         Array.from({ length: daysInMonth }, () => null);
-      // ঘরে দেখানো মিল: entry থাকলে তার count, না থাকলে auto
-      // চালুর দিন থেকে (ডাইনিং চালু, যোগদানের পর) ২ মিল, নইলে —।
+      // ঘরে দেখানো মিল: আজ পর্যন্ত entry থাকলে তার count, না
+      // থাকলে auto চালুর দিন থেকে (ডাইনিং চালু, যোগদানের পর)
+      // ২ মিল, নইলে —। আজকের পরের দিনের ঘরে auto ২ দেখাবে না
+      // (ওই দিনের মিল এখনো হয়নি) — ফাঁকা/— থাকবে, শুধু আগাম
+      // বন্ধ করা থাকলে বন্ধের চিহ্নটা দেখাবে।
       const days = rawDays.map((x, di) => {
-        if (x) return { count: x.count, off: mealOffLabel(x), auto: false };
         const date = `${monthKey}-${String(di + 1).padStart(2, "0")}`;
+        if (date > today) {
+          const off = x ? mealOffLabel(x) : "";
+          return off ? { count: null, off, auto: false } : null;
+        }
+        if (x) return { count: x.count, off: mealOffLabel(x), auto: false };
         const join = /^\d{4}-\d{2}-\d{2}$/.test(b.joinDate || "")
           ? b.joinDate : "";
         const autoFrom = /^\d{4}-\d{2}-\d{2}$/.test(b.mealAutoFrom || "")
@@ -6272,9 +6279,12 @@ function MealListView({ state, showToast }: any) {
       // হিসাবে যোগ হয়নি, মোটে ধরা হবে না।
       const portalTotal = days.reduce<number>((sum, c, di) => {
         const date = `${monthKey}-${String(di + 1).padStart(2, "0")}`;
-        return sum + (c && date <= today ? c.count : 0);
+        return sum + (c && date <= today ? (c.count ?? 0) : 0);
       }, 0);
-      const charge = diningCharge(entry ? entry.mealCount : portalTotal, mealRate, !diningOff);
+      // ডাইনিং চার্জও আজ পর্যন্তের মোট মিল দিয়েই — ভবিষ্যতের
+      // মিল বা হিসাবের পুরনো/হাতে বসানো সংখ্যা এখানে ঢুকবে না
+      // (অমিল থাকলে নিচে লাল করে দেখানো হয়)।
+      const charge = diningCharge(portalTotal, mealRate, !diningOff);
       // হিসাবের মিল সংখ্যার সঙ্গে পোর্টালের মোটের অমিল — হাতে
       // বসানো/ঠিক করা থাকলে এমন হয়, মাস শেষে মিলিয়ে নিতে হবে।
       const mismatch = entry && entry.mealCount !== portalTotal
@@ -6286,8 +6296,12 @@ function MealListView({ state, showToast }: any) {
       };
     });
 
-  const dayTotals = dayList.map((d) =>
-    rows.reduce((s, r) => s + (r.days[d - 1]?.count || 0), 0));
+  // প্রতিদিনের মোটও আজ পর্যন্তই — ভবিষ্যৎ দিনে মোট নেই (—)।
+  const dayTotals = dayList.map((d) => {
+    const date = `${monthKey}-${String(d).padStart(2, "0")}`;
+    return date > today ? null
+      : rows.reduce((s, r) => s + (r.days[d - 1]?.count || 0), 0);
+  });
   const grandMeals = rows.reduce((s, r) => s + r.portalTotal, 0);
   const grandCharge = rows.reduce((s, r) => s + r.charge, 0);
   const mismatchCount = rows.filter((r) => r.mismatch !== null).length;
@@ -6319,8 +6333,8 @@ function MealListView({ state, showToast }: any) {
           { text: `${r.boarder.flatNumber}/${r.boarder.roomName}` },
           ...r.days.map((c) => c === null
             ? { text: "—", tone: "muted" as const }
-            : { text: bnNum(c.count),
-                tone: c.count > 0 ? "strong" as const : "muted" as const,
+            : { text: c.count === null ? "—" : bnNum(c.count),
+                tone: (c.count ?? 0) > 0 ? "strong" as const : "muted" as const,
                 sub: c.off ? c.off.replace(" বন্ধ", "✕") : undefined,
                 subTone: "due" as const }),
           {
@@ -6335,7 +6349,7 @@ function MealListView({ state, showToast }: any) {
           { text: "মোট" },
           { text: `${bnNum(rows.length)} জন বর্ডার` },
           { text: "" },
-          ...dayTotals.map((t) => ({ text: bnNum(t) })),
+          ...dayTotals.map((t) => ({ text: t === null ? "—" : bnNum(t) })),
           { text: bnNum(grandMeals) },
           { text: money(grandCharge) },
         ],
@@ -6353,10 +6367,10 @@ function MealListView({ state, showToast }: any) {
       <td>${bnNum(r.serial)}</td>
       <td class="name">${esc(r.boarder.name)}<br><small>${esc(r.username)}${r.boarder.status === "left" ? " · বিদায়ী" : ""}${r.diningOff ? " · ডাইনিং বন্ধ" : ""}</small></td>
       <td>${esc(r.boarder.flatNumber)}/${esc(r.boarder.roomName)}</td>
-      ${r.days.map((c) => `<td>${c === null ? "—" : bnNum(c.count) + (c.off ? `<br><small class="warn">${esc(c.off)}</small>` : "")}</td>`).join("")}
+      ${r.days.map((c) => `<td>${c === null ? "—" : (c.count === null ? "—" : bnNum(c.count)) + (c.off ? `<br><small class="warn">${esc(c.off)}</small>` : "")}</td>`).join("")}
       <td><b>${bnNum(r.portalTotal)}</b>${r.mismatch !== null ? `<br><small class="warn">হিসাবে ${bnNum(r.mismatch)} মিল</small>` : ""}</td>
       <td class="amt">${money(r.charge)}</td></tr>`).join("");
-    const foot = dayTotals.map((t) => `<td>${bnNum(t)}</td>`).join("");
+    const foot = dayTotals.map((t) => `<td>${t === null ? "—" : bnNum(t)}</td>`).join("");
     w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
       <title>স্মার্ট ব্যাচেলর হোম — মিল লিস্ট ${monthLabel(year, monthNum)}</title>
       <style>
@@ -6476,10 +6490,10 @@ function MealListView({ state, showToast }: any) {
                     <td key={di}
                       className={`px-1 py-2.5 text-center ${
                         isCurrentMonth && di + 1 === todayDay ? "bg-amber-50" : ""
-                      } ${c === null ? "text-slate-300"
+                      } ${c === null || c.count === null ? "text-slate-300"
                         : c.count > 0 ? "font-bold text-teal-800" : "text-slate-400"}`}
                       title={c?.off || undefined}>
-                      {c === null ? "—" : bnNum(c.count)}
+                      {c === null || c.count === null ? "—" : bnNum(c.count)}
                       {c?.off && (
                         <span className="block whitespace-nowrap text-[10px] font-bold leading-tight text-red-600">
                           {c.off}
@@ -6514,7 +6528,7 @@ function MealListView({ state, showToast }: any) {
                 </td>
                 <td className="px-2 py-3" />
                 {dayTotals.map((t, di) => (
-                  <td key={di} className="px-1 py-3 text-center">{bnNum(t)}</td>
+                  <td key={di} className="px-1 py-3 text-center">{t === null ? "—" : bnNum(t)}</td>
                 ))}
                 <td className="px-2 py-3 text-center">{bnNum(grandMeals)}</td>
                 <td className="whitespace-nowrap px-3 py-3 text-right">{money(grandCharge)}</td>
@@ -6528,7 +6542,9 @@ function MealListView({ state, showToast }: any) {
         মিল auto চালু থাকে — প্রতিদিন দুপুর+রাত = ২ মিল নিজে থেকে জমে।
         ঘরে লাল করে “দুপুর বন্ধ”/“রাত বন্ধ” থাকলে ওই বেলার মিল বর্ডার বন্ধ করেছেন।
         “—” মানে ওই দিন মিলের হিসাব নেই (auto চালুর আগের দিন বা ডাইনিং বন্ধ),
-        “০” মানে দুপুর+রাত দুটোই বন্ধ। মোট মিল আজ পর্যন্তের হিসাব।
+        “০” মানে দুপুর+রাত দুটোই বন্ধ। আজকের পরের দিনের ঘর ফাঁকা (—) থাকবে —
+        ওই দিনের মিল এখনো হয়নি, শুধু আগাম বন্ধ করা থাকলে বন্ধের চিহ্ন দেখাবে।
+        মোট মিল ও ডাইনিং চার্জ আজ পর্যন্তের হিসাব।
         মোট মিলের নিচে লাল করে “হিসাবে X মিল” থাকলে বুঝবেন মাসিক হিসাবের মিল সংখ্যা
         (হাতে বসানো/ঠিক করাসহ) পোর্টালের মোটের সঙ্গে মিলছে না — মাস শেষে মাসিক হিসাব
         page থেকে মিল সংখ্যা মিলিয়ে নিন। ডাইনিং চার্জ = মোট মিল × মিল রেট ({money(mealRate)})।
@@ -8142,7 +8158,7 @@ function AdminGuideline() {
           steps: [
             "“মিল লিস্ট” tab-এ গেলে এক মাসের পুরো মিলের ছবি একসঙ্গে দেখা যাবে — সারিতে প্রত্যেক বর্ডার (ক্রমিক, নাম, User ID, ফ্ল্যাট/রুম), column-এ তারিখ ১ থেকে মাসের শেষ তারিখ, ঘরে ঘরে ওই দিনের মিল সংখ্যা। সবার শেষে মোট মিল আর ডাইনিং চার্জ (মোট মিল × মিল রেট), নিচে প্রতিদিনের মোটসহ মোট সারি।",
             "ওপরে মাস বেছে বিগত বা সামনের মাসের লিস্টও দেখা যাবে — প্রতি মাসের লিস্ট আলাদা করে তৈরি হয়, মাস বদলালেই তারিখের column ওই মাসের দিন সংখ্যা অনুযায়ী সাজবে। চলতি মাসে আজকের তারিখের column-টা আলাদা রঙে দেখাবে।",
-            "মিল auto চালু বলে ঘরে সাধারণত ২ মিল থাকবে। লাল করে “দুপুর বন্ধ”/“রাত বন্ধ” থাকলে ওই বেলার মিল বর্ডার বন্ধ করেছেন, “০” মানে দুটোই বন্ধ। “—” মানে ওই দিন মিলের হিসাব নেই (auto চালুর আগের দিন বা ডাইনিং বন্ধ)। মোট মিল আজ পর্যন্তের হিসাব — সামনের দিনের auto/বন্ধ ঘরে দেখালেও মোটে ধরা হয় না। বিদায়ী বর্ডারের ওই মাসে মিল/হিসাব থাকলে তিনিও লিস্টে থাকবেন, নামের নিচে “বিদায়ী” লেখা থাকবে।",
+            "মিল auto চালু বলে ঘরে সাধারণত ২ মিল থাকবে। লাল করে “দুপুর বন্ধ”/“রাত বন্ধ” থাকলে ওই বেলার মিল বর্ডার বন্ধ করেছেন, “০” মানে দুটোই বন্ধ। “—” মানে ওই দিন মিলের হিসাব নেই (auto চালুর আগের দিন বা ডাইনিং বন্ধ)। আজকের পরের দিনের ঘর ফাঁকা (—) থাকবে, শুধু আগাম বন্ধ করা থাকলে বন্ধের চিহ্ন দেখাবে। মোট মিল ও ডাইনিং চার্জ আজ পর্যন্তের হিসাব। বিদায়ী বর্ডারের ওই মাসে মিল/হিসাব থাকলে তিনিও লিস্টে থাকবেন, নামের নিচে “বিদায়ী” লেখা থাকবে।",
             "মোট মিলের নিচে লাল করে “হিসাবে X মিল” থাকলে বুঝবেন মাসিক হিসাবের মিল সংখ্যা (হাতে বসানো/ঠিক করাসহ) পোর্টালের মোটের সঙ্গে মিলছে না — ওপরে কয়জনের অমিল আছে তাও দেখাবে। মাস শেষে মাসিক হিসাব page থেকে মিল সংখ্যা মিলিয়ে নিন।",
             "“প্রিন্ট” বাটনে landscape আকারে পুরো লিস্ট print হবে, “PDF ডাউনলোড” বাটনে একই লিস্টের PDF নামবে — মাসের নাম শিরোনামে, তারিখের সব column আর মোট সারিসহ।",
           ],
