@@ -150,7 +150,7 @@ const DueReminderButton = ({ onSend, small }: {
         try { await onSend(); } finally { setBusy(false); }
       }}
       className={`inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 font-bold text-white shadow-md shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.97] disabled:opacity-60 ${
-        small ? "min-h-[40px] px-3.5 py-1.5 text-sm" : "min-h-[46px] px-5 py-2.5"}`}>
+        small ? "min-h-[38px] px-3 py-1.5 text-sm" : "min-h-[42px] px-4 py-2 text-[15px]"}`}>
       <WhatsAppIcon size={small ? 16 : 18} />
       {busy ? "কার্ড তৈরি হচ্ছে…" : "তাগাদা পাঠান"}
     </button>
@@ -624,11 +624,11 @@ const labelClsCompact = "mb-1 block text-[13px] font-bold text-slate-700";
 const inputErrClsCompact =
   "w-full min-h-[44px] rounded-xl border-2 border-red-500 bg-red-50 px-3.5 py-2 text-[15px] font-medium text-slate-900 outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-red-500 focus:bg-white focus:ring-4 focus:ring-red-500/15 disabled:opacity-60";
 const btnPrimary =
-  "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-700 via-emerald-600 to-teal-600 px-4 py-2.5 sm:px-5 font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:shadow-xl hover:shadow-emerald-700/30 hover:brightness-110 active:scale-[0.98] disabled:opacity-50 disabled:shadow-none";
+  "inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-teal-700 via-emerald-600 to-teal-600 px-3.5 py-2 text-[15px] font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:shadow-xl hover:shadow-emerald-700/30 hover:brightness-110 active:scale-[0.98] disabled:opacity-50 disabled:shadow-none";
 const btnAccent =
-  "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 sm:px-5 font-bold text-white shadow-lg shadow-orange-500/30 transition hover:shadow-xl hover:shadow-orange-500/35 hover:brightness-110 active:scale-[0.98] disabled:opacity-50";
+  "inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 px-3.5 py-2 text-[15px] font-bold text-white shadow-lg shadow-orange-500/30 transition hover:shadow-xl hover:shadow-orange-500/35 hover:brightness-110 active:scale-[0.98] disabled:opacity-50";
 const btnGhost =
-  "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 sm:px-5 font-bold text-slate-700 shadow-sm transition hover:border-teal-300 hover:text-teal-800 hover:shadow active:scale-[0.98] disabled:opacity-50";
+  "inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-[15px] font-bold text-slate-700 shadow-sm transition hover:border-teal-300 hover:text-teal-800 hover:shadow active:scale-[0.98] disabled:opacity-50";
 const cardCls =
   "rounded-2xl border border-white/70 bg-white/95 p-3.5 shadow-[0_10px_32px_-18px_rgba(8,47,73,0.30)] ring-1 ring-slate-900/[0.04] sm:p-5";
 const tableWrapCls =
@@ -2413,7 +2413,7 @@ export default function Page() {
     window.scrollTo({ top: 0 });
   };
   const drawerItemCls = (active: boolean) =>
-    `flex min-h-[50px] w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left text-[15px] font-bold transition active:scale-[0.99] ${
+    `flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2 text-left text-[15px] font-bold transition active:scale-[0.99] ${
       active
         ? "bg-gradient-to-r from-teal-700 to-emerald-600 text-white shadow-lg shadow-emerald-700/25"
         : "text-slate-700 hover:bg-teal-50"}`;
@@ -2538,7 +2538,7 @@ export default function Page() {
             <div className="border-t border-slate-100 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <button type="button"
                 onClick={() => { setMenuOpen(false); cloudLogout(); }}
-                className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl border border-red-200 bg-red-50 font-bold text-red-700 transition active:scale-[0.99]">
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 font-bold text-red-700 transition active:scale-[0.99]">
                 <LogOut size={18} /> লগআউট
               </button>
             </div>
@@ -2640,13 +2640,13 @@ export default function Page() {
                 থাকা, ডাইনিং আর ওয়াইফাই — সব এক ঠিকানায়।
               </p>
               <div className="mt-5 grid grid-cols-2 gap-2.5 sm:mt-8 sm:flex sm:flex-wrap sm:justify-center sm:gap-3">
-                <button className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-3 text-[16px] font-bold text-white shadow-xl shadow-orange-600/35 transition hover:brightness-110 active:scale-[0.98] sm:px-7" onClick={() => setView("portal")}>
+                <button className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2 text-[15px] font-bold text-white shadow-lg shadow-orange-600/35 transition hover:brightness-110 active:scale-[0.98] sm:px-5" onClick={() => setView("portal")}>
                   <UserRound size={19} /> বর্ডার পোর্টাল <ArrowRight size={17} />
                 </button>
-                <button className="glass inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl px-3 py-3 text-[15px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98] sm:min-h-[52px] sm:px-7 sm:text-[16px]" onClick={() => setView("editor")}>
+                <button className="glass inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[15px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98] sm:px-5" onClick={() => setView("editor")}>
                   <KeyRound size={19} /> অ্যাডমিন লগইন
                 </button>
-                <button className="glass inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl px-3 py-3 text-[15px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98] sm:min-h-[52px] sm:px-7 sm:text-[16px]" onClick={() => setView("guide")}>
+                <button className="glass inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[15px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98] sm:px-5" onClick={() => setView("guide")}>
                   <BookOpen size={19} /> গাইডলাইন বুক
                 </button>
               </div>
@@ -2695,12 +2695,12 @@ export default function Page() {
                 {(pubSettings.phone || pubSettings.whatsapp) && (
                   <div className="mt-5 flex flex-wrap gap-2.5">
                     {pubSettings.phone && (
-                      <a href={`tel:${pubSettings.phone}`} className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-white px-5 py-2.5 font-bold text-orange-600 shadow-md transition hover:bg-orange-50 active:scale-[0.98]">
+                      <a href={`tel:${pubSettings.phone}`} className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-[15px] font-bold text-orange-600 shadow-md transition hover:bg-orange-50 active:scale-[0.98]">
                         <Phone size={17} /> কল করুন
                       </a>
                     )}
                     {pubSettings.whatsapp && (
-                      <a href={waLink(pubSettings.whatsapp)} target="_blank" rel="noreferrer" className="glass inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 py-2.5 font-bold text-white transition hover:bg-white/25 active:scale-[0.98]">
+                      <a href={waLink(pubSettings.whatsapp)} target="_blank" rel="noreferrer" className="glass inline-flex min-h-[42px] items-center gap-1.5 rounded-lg px-4 py-2 text-[15px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98]">
                         <MessageCircle size={17} /> WhatsApp
                       </a>
                     )}
@@ -2753,13 +2753,13 @@ export default function Page() {
           <div className="no-print fixed inset-x-0 bottom-0 z-40 flex gap-2.5 border-t border-white/60 bg-white/90 p-3 shadow-[0_-10px_30px_-14px_rgba(8,47,73,0.4)] backdrop-blur sm:hidden">
             {pubSettings.phone && (
               <a href={`tel:${pubSettings.phone}`}
-                 className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-teal-700 to-emerald-600 font-bold text-white shadow-lg shadow-emerald-700/30">
+                 className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 text-[15px] font-bold text-white shadow-lg shadow-emerald-700/30">
                 <Phone size={18} /> কল করুন
               </a>
             )}
             {pubSettings.whatsapp && (
               <a href={waLink(pubSettings.whatsapp)} target="_blank" rel="noreferrer"
-                 className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-green-600 font-bold text-white shadow-lg shadow-emerald-600/30">
+                 className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 text-[15px] font-bold text-white shadow-lg shadow-emerald-600/30">
                 <MessageCircle size={18} /> WhatsApp
               </a>
             )}
@@ -3227,7 +3227,7 @@ export default function Page() {
                 </p>
                 <div className="mt-5 flex flex-col gap-2.5">
                   {localHasData() && (
-                    <button className={`${btnPrimary} min-h-[52px] w-full text-[16px]`}
+                    <button className={`${btnPrimary} min-h-[44px] w-full text-[15px]`}
                       onClick={() => {
                         if (confirm("এই ব্রাউজারের হিসাব অনলাইনে তোলা হবে। এগিয়ে যাবেন?")) {
                           finishMigration(true);
@@ -3236,7 +3236,7 @@ export default function Page() {
                       এই ব্রাউজারের হিসাব অনলাইনে তুলুন
                     </button>
                   )}
-                  <button className={`${localHasData() ? btnGhost : btnPrimary} min-h-[52px] w-full text-[16px]`}
+                  <button className={`${localHasData() ? btnGhost : btnPrimary} min-h-[44px] w-full text-[15px]`}
                     onClick={() => {
                       if (!localHasData() || confirm("শূন্য থেকে শুরু করলে এই ব্রাউজারের হিসাব অনলাইনে যাবে না। নিশ্চিত?")) {
                         finishMigration(false);
@@ -3253,7 +3253,7 @@ export default function Page() {
                   আপনার শেষ বদলটা সংরক্ষণ হয়নি, যাতে অন্যের হিসাব মুছে না যায়।
                   নতুন হিসাব নিয়ে আবার বদলটা করুন।
                 </p>
-                <button className={`${btnPrimary} mt-5 min-h-[52px] w-full text-[16px]`}
+                <button className={`${btnPrimary} mt-5 min-h-[44px] w-full text-[15px]`}
                   onClick={() => loadCloud()}>
                   নতুন হিসাব লোড করুন
                 </button>
@@ -3266,7 +3266,7 @@ export default function Page() {
               <>
                 <h1 className="mt-4 text-xl font-bold text-slate-900">অনলাইন হিসাব পাওয়া যায়নি</h1>
                 <p className="mx-auto mt-1.5 max-w-md leading-relaxed text-slate-600">{cloudError}</p>
-                <button className={`${btnPrimary} mt-5 min-h-[52px] w-full text-[16px]`}
+                <button className={`${btnPrimary} mt-5 min-h-[44px] w-full text-[15px]`}
                   onClick={() => loadCloud()}>
                   আবার চেষ্টা করুন
                 </button>
@@ -4342,7 +4342,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
           <button className={btnPrimary} onClick={downloadMonthSummaryPdf}>
             <FileText size={17} /> মাস-শেষ Summary PDF
           </button>
-          <button className={`${btnAccent} col-span-2 min-h-[52px] px-6 text-[16px] sm:col-span-1`} onClick={onAddBoarder}>
+          <button className={`${btnAccent} col-span-2 px-4 sm:col-span-1`} onClick={onAddBoarder}>
             <Plus size={20} /> বর্ডার যোগ করুন
           </button>
         </div>
@@ -4490,7 +4490,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
               placeholder="নাম, username, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="বর্ডার খুঁজুন" />
           </div>
           <button onClick={() => setDueOnly(!dueOnly)} aria-pressed={dueOnly}
-            className={`inline-flex min-h-[46px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition active:scale-[0.97] ${
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-[15px] font-bold transition active:scale-[0.97] ${
               dueOnly ? "bg-gradient-to-r from-rose-500 to-red-600 text-white shadow-lg shadow-red-500/30"
                       : "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-red-300 hover:text-red-700"}`}>
             <AlertTriangle size={16} /> শুধু বকেয়া
@@ -4504,7 +4504,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
       {state.boarders.length === 0 ? (
         <EmptyState icon={Users} title="এখনো কোনো বর্ডার যোগ করা হয়নি"
           text="“বর্ডার যোগ করুন” চাপলেই শুরু।">
-          <button className={`${btnAccent} mt-6 min-h-[52px] px-7 text-[16px]`} onClick={onAddBoarder}>
+          <button className={`${btnAccent} mt-5 px-5`} onClick={onAddBoarder}>
             <Plus size={19} /> বর্ডার যোগ করুন
           </button>
         </EmptyState>
@@ -4893,12 +4893,12 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
             <Pencil size={16} /> তথ্য বদলান
           </button>
           {b.status === "active" && (
-            <button className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-5 py-2.5 font-bold text-amber-900 shadow-sm transition hover:bg-amber-100 active:scale-[0.98]"
+            <button className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-[15px] font-bold text-amber-900 shadow-sm transition hover:bg-amber-100 active:scale-[0.98]"
               onClick={() => onCheckout(b)}>
               চেক-আউট
             </button>
           )}
-          <button className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]"
+          <button className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-500 to-red-600 px-3.5 py-2 text-[15px] font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]"
             onClick={() => onDelete(b)}>
             <Trash2 size={16} /> মুছুন
           </button>
@@ -5067,7 +5067,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
           <button className={btnGhost} onClick={downloadFlatsPdf}>
             <FileText size={17} /> PDF ডাউনলোড
           </button>
-          <button className={`${btnAccent} col-span-2 min-h-[52px] px-6 text-[16px] sm:col-span-1`} onClick={onAddBoarder}><Plus size={20} /> বর্ডার যোগ করুন</button>
+          <button className={`${btnAccent} col-span-2 px-4 sm:col-span-1`} onClick={onAddBoarder}><Plus size={20} /> বর্ডার যোগ করুন</button>
         </div>
       </div>
       {!selHasEntries && arrangement.length > 0 && (
@@ -5079,7 +5079,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
       {arrangement.length === 0 ? (
         <EmptyState icon={Building2} title="এখনো কোনো বর্ডার নেই"
           text="বর্ডার যোগ করলেই এখানে সাজিয়ে দেখা যাবে।">
-          <button className={`${btnAccent} mt-6 min-h-[52px] px-7 text-[16px]`} onClick={onAddBoarder}>
+          <button className={`${btnAccent} mt-5 px-5`} onClick={onAddBoarder}>
             <Plus size={19} /> বর্ডার যোগ করুন
           </button>
         </EmptyState>
@@ -5449,7 +5449,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
               placeholder="নাম, আইডি, মোবাইল বা ফ্ল্যাট নম্বর দিয়ে খুঁজুন" aria-label="হিসাব খুঁজুন" />
           </div>
           <button onClick={() => setDueOnly(!dueOnly)} aria-pressed={dueOnly}
-            className={`inline-flex min-h-[46px] items-center gap-1.5 rounded-xl px-4 py-2 font-bold transition active:scale-[0.97] ${
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-[15px] font-bold transition active:scale-[0.97] ${
               dueOnly ? "bg-gradient-to-r from-rose-500 to-red-600 text-white shadow-lg shadow-red-500/30"
                       : "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-red-300 hover:text-red-700"}`}>
             <AlertTriangle size={16} /> শুধু বকেয়া
@@ -5511,7 +5511,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                 <div className="mt-2 flex flex-wrap gap-2">
                   {!month.locked && (
                     <button onClick={() => onPayment(e)}
-                      className="min-h-[48px] flex-1 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 px-4 py-2.5 font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:brightness-110 active:scale-[0.98]">
+                      className="min-h-[44px] flex-1 rounded-lg bg-gradient-to-r from-teal-700 to-emerald-600 px-4 py-2 text-[15px] font-bold text-white shadow-lg shadow-emerald-700/25 transition hover:brightness-110 active:scale-[0.98]">
                       + আদায় নিন
                     </button>
                   )}
@@ -5711,7 +5711,7 @@ function WelcomeWhatsAppModal({ boarder, username, knownPin, showToast, onClose,
                 showToast(`${boarder.name}-এর WhatsApp chat খুলেছে — message-টা পাঠিয়ে দিন।`);
                 onClose();
               }}
-              className={`inline-flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 px-5 py-2.5 text-[16px] font-bold text-white shadow-lg shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.98] ${pinReady ? "" : "opacity-60"}`}>
+              className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-green-600 px-4 py-2 text-[15px] font-bold text-white shadow-lg shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.98] ${pinReady ? "" : "opacity-60"}`}>
               <WhatsAppIcon size={19} /> WhatsApp-এ User ID পাঠান
             </a>
           ) : (
@@ -6045,7 +6045,7 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
             onChange={(e) => { setRemarks(e.target.value); clearErr("remarks"); }} />
         </Field>
         <div className="flex gap-2.5">
-          <button type="submit" disabled={photoBusy || saving} className={`${btnAccent} min-h-[52px] flex-1 text-[16px] disabled:opacity-60`}>
+          <button type="submit" disabled={photoBusy || saving} className={`${btnAccent} min-h-[44px] flex-1 text-[15px] disabled:opacity-60`}>
             <CheckCircle2 size={19} /> {photoBusy ? "ছবি তৈরি হচ্ছে…" : saving ? "পাঠানো হচ্ছে…" : (submitLabel || "সংরক্ষণ করুন")}
           </button>
           <button type="button" className={btnGhost} onClick={onClose}>বাতিল</button>
@@ -6126,7 +6126,7 @@ function PaymentForm({ entry, boarder, due, onClose, onSave }: {
           </Field>
         )}
         <div className="flex gap-2.5">
-          <button type="submit" className={`${btnPrimary} min-h-[46px] flex-1 text-[16px]`}>
+          <button type="submit" className={`${btnPrimary} min-h-[44px] flex-1 text-[15px]`}>
             <HandCoins size={19} /> আদায় সংরক্ষণ করুন
           </button>
           <button type="button" className={btnGhost} onClick={onClose}>বাতিল</button>
@@ -6163,7 +6163,7 @@ function SignatureForm({ entry, actor, actorName, defaultSignature, boarder, onC
         <div className="flex flex-wrap gap-2">
           <button className={`${btnPrimary} flex-1`} onClick={() => onSave(text.trim())}>স্বাক্ষর সংরক্ষণ করুন</button>
           {entry.signature && (
-            <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-5 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]"
+            <button className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-500 to-red-600 px-3.5 py-2 text-[15px] font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]"
               onClick={() => onSave("")}><Trash2 size={16} /> মুছে ফেলুন</button>
           )}
           <button className={btnGhost} onClick={onClose}>বাতিল</button>
@@ -6279,7 +6279,7 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
           <Printer size={16} />
         </button>
         {!month?.locked && (
-          <button className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 px-4 py-2.5 font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
+          <button className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-rose-500 to-red-600 px-3.5 py-2 text-[15px] font-bold text-white shadow-lg shadow-red-500/25 transition hover:brightness-110 active:scale-[0.98]" onClick={onDelete}>
             <Trash2 size={16} /> মুছুন
           </button>
         )}
@@ -7609,7 +7609,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
               {ACTORS.map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
           </Field>
-          <button className={`${btnAccent} w-full px-6 sm:w-auto`} disabled={busy} onClick={addAdmin}>
+          <button className={`${btnAccent} px-5`} disabled={busy} onClick={addAdmin}>
             <Plus size={17} /> Add
           </button>
         </div>
@@ -7764,7 +7764,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
           <button className={btnAccent} onClick={exportBackup}>
             <Download size={17} /> ব্যাকআপ ডাউনলোড করুন
           </button>
-          <button className="glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => fileRef.current?.click()}>
+          <button className="glass inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-[15px] font-bold text-white transition hover:bg-white/25 active:scale-[0.98]" onClick={() => fileRef.current?.click()}>
             ব্যাকআপ ফিরিয়ে আনুন
           </button>
           <input ref={fileRef} type="file" accept="application/json" className="hidden"
@@ -7859,7 +7859,7 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
               placeholder="আপনার email" />
           </label>
           <button type="submit" disabled={busy}
-            className={`${btnPrimary} min-h-[48px] w-full text-[15px]`}>
+            className={`${btnPrimary} min-h-[44px] w-full text-[15px]`}>
             {busy ? "পাঠানো হচ্ছে…" : resetSent ? "আবার link পাঠান" : "Reset link পাঠান"} <ArrowRight size={17} />
           </button>
           <button type="button" onClick={() => { setResetMode(false); setResetSent(false); }}
@@ -7887,7 +7887,7 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
             placeholder="আপনার password" />
         </label>
         <button type="submit" disabled={busy || !authChecked}
-          className={`${btnPrimary} min-h-[48px] w-full text-[15px]`}>
+          className={`${btnPrimary} min-h-[44px] w-full text-[15px]`}>
           {busy ? "অপেক্ষা করুন…" : "লগইন করুন"} <ArrowRight size={17} />
         </button>
         <button type="button" onClick={() => setResetMode(true)}
@@ -7959,7 +7959,7 @@ function SetPasswordForm({ showToast, onDone }: any) {
             থেকে আবার email দিন।
           </p>
           <button type="button" onClick={onDone}
-            className={`${btnPrimary} min-h-[48px] w-full text-[15px]`}>
+            className={`${btnPrimary} min-h-[44px] w-full text-[15px]`}>
             Login page-এ যান <ArrowRight size={17} />
           </button>
         </div>
@@ -7978,7 +7978,7 @@ function SetPasswordForm({ showToast, onDone }: any) {
             placeholder="একই password আবার" />
         </label>
         <button type="submit" disabled={busy}
-          className={`${btnPrimary} min-h-[46px] w-full text-[15px]`}>
+          className={`${btnPrimary} min-h-[44px] w-full text-[15px]`}>
           {busy ? "অপেক্ষা করুন…" : "Password বসান"} <ArrowRight size={17} />
         </button>
       </form>
@@ -8686,7 +8686,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
                 autoComplete="current-password"
                 onChange={(e) => setPin(e.target.value)} />
             </label>
-            <button type="submit" className={`${btnAccent} min-h-[46px] w-full text-[15px]`}>
+            <button type="submit" className={`${btnAccent} min-h-[44px] w-full`}>
               আমার হিসাব দেখুন <ArrowRight size={17} />
             </button>
             <p className="text-center text-[13px] leading-snug text-slate-500">
@@ -8922,11 +8922,11 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
                         await t.toggle();
                         setMealBusy(false);
                       }}
-                      className={`min-h-[56px] rounded-2xl px-4 py-3 text-left transition active:scale-[0.98] disabled:opacity-50 ${
+                      className={`min-h-[48px] rounded-xl px-3.5 py-2 text-left transition active:scale-[0.98] disabled:opacity-50 ${
                         t.on
                           ? "bg-gradient-to-r from-orange-500 to-amber-600 text-white shadow-lg shadow-orange-500/30"
                           : "border border-slate-300 bg-slate-50 text-slate-500 shadow-sm"}`}>
-                      <span className="block text-[17px] font-bold">{t.label}</span>
+                      <span className="block text-[16px] font-bold">{t.label}</span>
                       <span className="block text-sm font-medium opacity-90">
                         {t.on ? "চালু আছে — বন্ধ করতে চাপুন" : "বন্ধ আছে — চালু করতে চাপুন"}
                       </span>
