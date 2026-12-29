@@ -695,7 +695,9 @@ declare
   audit_entry jsonb;
   v_boarder_id text := public.portal_boarder_id(p_username);
   v_trx text := upper(regexp_replace(trim(coalesce(p_trx_id, '')), '\s+', '', 'g'));
-  v_sender text := trim(coalesce(p_sender_number, ''));
+  -- পাঠানো নম্বর বাংলা সংখ্যায় লিখলেও চলবে — ইংরেজিতে বদলে রাখা হয়
+  v_sender text := translate(trim(coalesce(p_sender_number, '')),
+    '০১২৩৪৫৬৭৮৯', '0123456789');
   v_note text := trim(coalesce(p_note, ''));
 begin
   if p_amount is null or p_amount <= 0 or p_amount > 10000000
@@ -1111,7 +1113,7 @@ begin
     'photo', v_photo,
     'emergency', v_emergency,
     'joinDate', v_join_date,
-    'flatNumber', v_flat,
+    'flatNumber', v_flat_en,
     'roomName', v_room,
     'rent', coalesce((p_data ->> 'rent')::numeric, 0),
     'wifi', coalesce((p_data ->> 'wifi')::boolean, false),
@@ -1130,7 +1132,7 @@ begin
     'at', v_now,
     'actor', v_name,
     'summary', 'নতুন registration request: ' || v_name
-      || ' (ফ্ল্যাট ' || v_flat
+      || ' (ফ্ল্যাট ' || v_flat_en
       || ' · রুম ' || v_room || ')',
     'oldValue', '',
     'newValue', ''
@@ -1200,6 +1202,10 @@ begin
   end if;
 
   select * into existing from public.editors where lower(email) = clean_email;
+  -- নতুন নিয়োগে Name বাধ্যতামূলক
+  if existing.email is null and trim(coalesce(p_name, '')) = '' then
+    raise exception 'bad_name' using errcode = '22023';
+  end if;
   -- শেষ সক্রিয় Admin-কে Moderator করা যাবে না
   if existing.email is not null and existing.is_active
      and existing.role_label = 'Admin' and p_role <> 'Admin' then

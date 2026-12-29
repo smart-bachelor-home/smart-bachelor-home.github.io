@@ -393,6 +393,7 @@ function migrateState(raw: unknown): AppState | null {
       trxId: x.trxId || "", senderNumber: x.senderNumber || "",
       note: x.note || "",
       status: (x.status === "approved" || x.status === "rejected" ? x.status : "pending") as MoneyRequest["status"],
+      seenAt: typeof x.seenAt === "string" && x.seenAt ? x.seenAt : undefined,
       createdAt: x.createdAt || "", updatedAt: x.updatedAt || x.createdAt || "",
       reviewedBy: roleLabel(x.reviewedBy || ""), reviewedAt: x.reviewedAt || "",
       receiptNo: x.receiptNo || "", monthId: x.monthId || "",
@@ -431,6 +432,7 @@ function migrateState(raw: unknown): AppState | null {
         deposit: Number(x.deposit) || 0, remarks: x.remarks || "",
         status: (x.status === "approved" || x.status === "rejected"
           ? x.status : "pending") as RegistrationRequest["status"],
+        seenAt: typeof x.seenAt === "string" && x.seenAt ? x.seenAt : undefined,
         createdAt: x.createdAt || "", updatedAt: x.updatedAt || x.createdAt || "",
         reviewedBy: roleLabel(x.reviewedBy || ""), reviewedAt: x.reviewedAt || "",
         boarderId: x.boarderId || "",
@@ -1253,7 +1255,21 @@ export default function Page() {
   // আর প্রকাশ হয় না — portal-এ username + common PIN দিয়ে ঢুকতে হয়।
   useEffect(() => {
     if (!CLOUD_MODE) return;
-    fetchPublicSettings().then(setPublicSettings).catch(() => {});
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const load = (attempt: number) => {
+      fetchPublicSettings()
+        .then((v) => { if (alive && v) setPublicSettings(v); })
+        .catch(() => {
+          // ব্যর্থ হলেও portal/registration বন্ধ হবে না (PIN যাচাই
+          // database-ই করে) — একটু পরে নিজে আবার চেষ্টা হবে।
+          if (alive && attempt < 3) {
+            timer = setTimeout(() => load(attempt + 1), 4000 * (attempt + 1));
+          }
+        });
+    };
+    load(0);
+    return () => { alive = false; if (timer) clearTimeout(timer); };
   }, [view]);
 
   // Auth session → editor profile → হিসাব load
@@ -1488,6 +1504,13 @@ export default function Page() {
   /** Ensure every active boarder has a ledger entry for the given month. */
   const ensureEntries = (s: AppState, m: BillingMonth): AppState => {
     for (const b of s.boarders.filter((x) => x.status === "active")) {
+      // যোগদানের আগের মাসে entry নয় — হাতে বিগত মাস যোগ করলে
+      // তখনো যোগ না দেওয়া বর্ডার ওই মাসে ঢুকবেন না।
+      const joinMatch = /^(\d{4})-(\d{2})/.exec(b.joinDate || "");
+      if (joinMatch &&
+          Number(joinMatch[1]) * 12 + Number(joinMatch[2]) > monthOrderOf(m)) {
+        continue;
+      }
       if (s.entries.some((e) => e.monthId === m.id && e.boarderId === b.id)) continue;
       // পূর্বের বকেয়া ঠিক আগের মাস থেকে নয়, সবচেয়ে কাছের আগের
       // entry থেকে — মাঝে মাস বাদ গেলেও শৃঙ্খল ভাঙবে না।
@@ -1524,6 +1547,16 @@ export default function Page() {
     // নতুন মাসের ক্ষেত্রেও সঙ্গে সঙ্গে মিলে যাবে।
     accrueAutoMeals(s, todayISO());
     return s;
+  };
+
+  /** আগে তৈরি মাসে গেলে নতুন বর্ডারদের entry তৈরি করে দেওয়া —
+   *  মাস আগে বানানো থাকলে পরে যোগ হওয়া বর্ডার যেন বাদ না পড়েন।
+   *  লক মাসে কিছু যোগ হয় না; entry সবার থাকলে state ছোঁয়া হয় না। */
+  const ensureMonthEntries = (m: BillingMonth | undefined) => {
+    if (!m || m.locked) return;
+    const missing = state.boarders.some((b) => b.status === "active" &&
+      !state.entries.some((e) => e.monthId === m.id && e.boarderId === b.id));
+    if (missing) commit((s) => ensureEntries(s, m));
   };
 
   // ---------- Boarder actions (the one main add option) ----------
@@ -1656,8 +1689,22 @@ export default function Page() {
    *  সরাসরি ছবি যাবে; share না চললে ছবি download হয়ে বর্ডারের
    *  WhatsApp chat খুলবে তৈরি messageসহ, ছবিটা attach করে
    *  পাঠাতে হবে। পাঠানো হলে Admin Log-এ entry যাবে। */
-  const sendDueReminder = async (b: Boarder, entry: BillingEntry) => {
+  const sendDueReminder = async (b: Boarder, passedEntry: BillingEntry) => {
+    // তাগাদা চলতি/সর্বশেষ অতীত মাসের বকেয়া ধরে যাবে — ভবিষ্যৎ
+    // মাস বেছে থাকলেও ওই মাসের হিসাব ধরে তাগাদা যাবে না।
+    const nowD = new Date();
+    const curOrder = nowD.getFullYear() * 12 + (nowD.getMonth() + 1);
+    const monthById = new Map(state.months.map((x) => [x.id, x]));
+    const entry = state.entries
+      .filter((e) => e.boarderId === b.id && monthById.has(e.monthId) &&
+        monthOrderOf(monthById.get(e.monthId)!) <= curOrder)
+      .sort((a, c) => monthOrderOf(monthById.get(c.monthId)!) -
+        monthOrderOf(monthById.get(a.monthId)!))[0] || passedEntry;
     const m = state.months.find((x) => x.id === entry.monthId);
+    if (m && monthOrderOf(m) > curOrder) {
+      showToast("চলতি মাসের হিসাব এখনো শুরু হয়নি — ভবিষ্যৎ মাসের হিসাব ধরে তাগাদা পাঠানো যাবে না।");
+      return;
+    }
     const due = dueOf(entry);
     if (!m || due <= 0) { showToast("এই বর্ডারের এখন বকেয়া নেই।"); return; }
     const mLabel = monthLabel(m.year, m.month);
@@ -1780,10 +1827,15 @@ export default function Page() {
     commit((s) => {
       s.months = s.months.map((m) => (m.id === month.id ? { ...m, ...patch } : m));
       if (patch.wifiAmount !== undefined && patch.wifiAmount !== month.wifiAmount) {
+        const oldWifi = month.wifiAmount;
         s.entries = s.entries.map((e) => {
           if (e.monthId !== month.id) return e;
           const b = s.boarders.find((x) => x.id === e.boarderId);
-          return { ...e, wifiBill: b && b.wifi ? patch.wifiAmount! : 0 };
+          // শুধু সাধারণ অঙ্কে (আগের মাসিক অঙ্কে) থাকা সক্রিয়
+          // বর্ডারের entry বদলাবে — হাতে বসানো আলাদা অঙ্ক,
+          // বিদায়ী ও মুছে যাওয়া বর্ডারের entry ছোঁয়া হবে না।
+          if (!b || b.status !== "active" || !b.wifi || e.wifiBill !== oldWifi) return e;
+          return { ...e, wifiBill: patch.wifiAmount! };
         });
       }
       return s;
@@ -1829,13 +1881,18 @@ export default function Page() {
     if (!month || month.locked) { showToast("এই মাস লক করা আছে।"); return; }
     const b = boarderById(entry.boarderId);
     if (!b) return;
-    const turningOn = service === "wifi" ? !b.wifi : !b.dining;
+    // ডাইনিং badge এই মাসের entry-র কথা বলে — চাপলে এই মাসই
+    // চালু হবে, global অবস্থা উল্টে যাবে না। Global বন্ধ থাকলে
+    // মাস চালুর সঙ্গে global-ও চালু হবে, নইলে auto মিল জমবে না।
+    const turningOn = service === "wifi" ? !b.wifi : entry.diningEnabled === false;
     commit((s) => {
       s.boarders = s.boarders.map((x) =>
         x.id === b.id
-          ? { ...x, [service]: turningOn,
-              ...(service === "dining" && turningOn
-                ? { mealAutoFrom: todayISO() } : {}) }
+          ? service === "dining"
+            ? { ...x, dining: turningOn ? true : x.dining,
+                ...(turningOn && !x.dining
+                  ? { mealAutoFrom: todayISO() } : {}) }
+            : { ...x, [service]: turningOn }
           : x);
       s.entries = s.entries.map((e) =>
         e.id === entry.id
@@ -1859,7 +1916,7 @@ export default function Page() {
     const nextYear = month.month === 12 ? month.year + 1 : month.year;
     const nextMonthNum = month.month === 12 ? 1 : month.month + 1;
     const existing = state.months.find((m) => m.year === nextYear && m.month === nextMonthNum);
-    if (existing) { setMonthId(existing.id); showToast("ওই মাস আগেই তৈরি আছে।"); return; }
+    if (existing) { ensureMonthEntries(existing); setMonthId(existing.id); showToast("ওই মাস আগেই তৈরি আছে।"); return; }
     if (!confirm(
       `${monthLabel(nextYear, nextMonthNum)} শুরু করবেন?\n` +
       `পূর্বের বকেয়া/অগ্রিম নিজে থেকে আসবে। মিল রেট (${money(month.mealRate)}) ও ওয়াইফাই (${money(month.wifiAmount)}) আগের মাসেরটাই বসবে — নতুন মাসে বদলে নিতে পারবেন।\n` +
@@ -1878,7 +1935,7 @@ export default function Page() {
 
   const addMonthManual = (year: number, monthNum: number) => {
     const existing = state.months.find((m) => m.year === year && m.month === monthNum);
-    if (existing) { setMonthId(existing.id); return; }
+    if (existing) { ensureMonthEntries(existing); setMonthId(existing.id); return; }
     const latest = [...state.months].sort((a, b) => monthOrderOf(b) - monthOrderOf(a))[0];
     const nm: BillingMonth = {
       id: uid(), year, month: monthNum,
@@ -1903,7 +1960,10 @@ export default function Page() {
   };
 
   const addPayment = (entry: BillingEntry, amount: number, method: Payment["method"], trxId: string, date: string) => {
-    if (!month || month.locked) { showToast("এই মাস লক করা আছে।"); return; }
+    // আদায় entry-র মাসেই যাবে — বিস্তারিত page থেকে নিলে বেছে
+    // রাখা মাস আলাদা হলেও হিসাব ভুল মাসে যাবে না।
+    const payMonth = state.months.find((m) => m.id === entry.monthId) || month;
+    if (!payMonth || payMonth.locked) { showToast("এই মাস লক করা আছে।"); return; }
     const normTrx = trxId.trim().toUpperCase().replace(/\s+/g, "");
     if (normTrx && state.payments.some((x) => (x.trxId || "").trim().toUpperCase().replace(/\s+/g, "") === normTrx)) {
       showToast("এই Transaction ID দিয়ে আগেই আদায় তোলা হয়েছে — একই ID দুইবার চলবে না।");
@@ -1913,9 +1973,9 @@ export default function Page() {
     commit((s) => {
       s.receiptCounter += 1;
       created = {
-        id: uid(), monthId: month.id, boarderId: entry.boarderId, date,
+        id: uid(), monthId: payMonth.id, boarderId: entry.boarderId, date,
         amount, method, trxId, receivedBy: actorName,
-        receiptNo: `SBH-${month.year}${String(month.month).padStart(2, "0")}-${String(s.receiptCounter).padStart(3, "0")}`,
+        receiptNo: `SBH-${payMonth.year}${String(payMonth.month).padStart(2, "0")}-${String(s.receiptCounter).padStart(3, "0")}`,
       };
       s.payments.push(created);
       return s;
@@ -2071,7 +2131,7 @@ export default function Page() {
       name: req.name, mobile: req.mobile, facebook: req.facebook,
       nid: req.nid, photo: req.photo, emergency: req.emergency,
       joinDate: req.joinDate, leaveDate: "",
-      flatNumber: req.flatNumber, roomName: req.roomName,
+      flatNumber: enDigits(req.flatNumber.trim()), roomName: req.roomName,
       rent: req.rent, wifi: req.wifi, dining: req.dining,
       deposit: req.deposit, status: "active", remarks: req.remarks,
       mealAutoFrom: todayISO(),
@@ -2220,19 +2280,21 @@ export default function Page() {
       a.flatSnapshot.localeCompare(b.flatSnapshot, undefined, { numeric: true }) ||
       a.roomSnapshot.localeCompare(b.roomSnapshot, undefined, { numeric: true }) ||
       (boarderById(a.boarderId)?.name || "").localeCompare(boarderById(b.boarderId)?.name || ""));
-    let sumRent = 0, sumWifi = 0, sumDining = 0, sumTotal = 0, sumPaid = 0, sumDue = 0;
+    let sumRent = 0, sumPrev = 0, sumWifi = 0, sumDining = 0, sumTotal = 0, sumPaid = 0, sumDue = 0;
     const rows = entries.map((e) => {
       const b = boarderById(e.boarderId);
       const dining = diningOf(e);
       const paid = paidOf(e);
       const due = dueOf(e);
       const total = e.previousDue + e.runningRent + e.wifiBill + dining;
-      sumRent += e.runningRent; sumWifi += e.wifiBill; sumDining += dining;
+      sumRent += e.runningRent; sumPrev += e.previousDue; sumWifi += e.wifiBill; sumDining += dining;
       sumTotal += total; sumPaid += paid; sumDue += due;
       return [
         { text: b?.name || "", tone: "strong" as const },
         { text: `ফ্ল্যাট ${e.flatSnapshot}`, sub: `রুম ${e.roomSnapshot}` },
-        { text: money(e.runningRent), sub: e.previousDue ? `আগের বকেয়া ${money(e.previousDue)}` : undefined },
+        { text: money(e.runningRent),
+          sub: e.previousDue < 0 ? `পূর্বের অগ্রিম ${money(e.previousDue)}`
+            : e.previousDue > 0 ? `পূর্বের বকেয়া ${money(e.previousDue)}` : undefined },
         { text: money(e.wifiBill) },
         { text: money(dining), sub: diningBreakdown(e, month.mealRate) },
         { text: money(total), tone: "strong" as const },
@@ -2261,7 +2323,13 @@ export default function Page() {
       rows,
       totalRow: [
         { text: "মোট" }, { text: "" },
-        { text: money(sumRent) }, { text: money(sumWifi) },
+        // ভাড়ার মোটে পূর্বের বকেয়া/অগ্রিমসহ — তাহলে মোট column
+        // (পূর্বের + ভাড়া + ওয়াইফাই + ডাইনিং) অঙ্কে মিলবে
+        { text: money(sumRent + sumPrev),
+          sub: sumPrev < 0 ? `ভাড়া ${money(sumRent)} · পূর্বের অগ্রিম ${money(sumPrev)}`
+            : sumPrev > 0 ? `ভাড়া ${money(sumRent)} · পূর্বের বকেয়া ${money(sumPrev)}`
+            : `ভাড়া ${money(sumRent)}` },
+        { text: money(sumWifi) },
         { text: money(sumDining) }, { text: money(sumTotal) },
         { text: money(sumPaid) },
         sumDue > 0
@@ -2295,7 +2363,7 @@ export default function Page() {
       const amt = (n: number) => bnNum(Math.abs(n).toLocaleString("en-IN"));
       return `<tr><td>${bnNum(i + 1)}</td><td>${esc(b?.name || "")}<br><small>${esc(b?.code || "")}</small></td>
         <td>ফ্ল্যাট ${esc(e.flatSnapshot)}<br><small>রুম ${esc(e.roomSnapshot)}</small></td>
-        <td>${amt(e.previousDue)}</td><td>${amt(e.runningRent)}</td><td>${amt(e.wifiBill)}</td>
+        <td>${e.previousDue < 0 ? `অগ্রিম ${amt(e.previousDue)}` : amt(e.previousDue)}</td><td>${amt(e.runningRent)}</td><td>${amt(e.wifiBill)}</td>
         <td>${bnNum(e.mealCount)}</td><td>${amt(diningOf(e))}</td><td>${amt(paidOf(e))}</td>
         <td>${due < 0 ? `অগ্রিম ${amt(due)}` : amt(due)}</td><td>${esc(e.remarks)}</td>
         <td>${e.signature ? `<span class="sig">${esc(e.signature)}</span><br><small>${esc(e.signerRole)} · ${fmtDate(e.signedAt.slice(0, 10))}</small>` : ""}</td></tr>`;
@@ -2313,11 +2381,11 @@ export default function Page() {
       </style></head><body>
       <h1>স্মার্ট ব্যাচেলর হোম</h1>
       <p class="sub">মাসিক হিসাব — ${monthLabel(month.year, month.month)}${state.settings.address ? " · " + esc(state.settings.address) : ""}</p>
-      <table><thead><tr><th>ক্রম</th><th>নাম</th><th>ফ্ল্যাট / রুম</th><th>পূর্বের বকেয়া</th>
+      <table><thead><tr><th>ক্রম</th><th>নাম</th><th>ফ্ল্যাট / রুম</th><th>পূর্বের বকেয়া / অগ্রিম</th>
       <th>রানিং মাস</th><th>ওয়াইফাই বিল</th><th>মিল সংখ্যা</th><th>ডাইনিং চার্জ</th>
-      <th>আদায় পরিমাণ</th><th>বর্তমান বকেয়া</th><th>মন্তব্য</th><th>স্বাক্ষর</th></tr></thead>
+      <th>আদায় পরিমাণ</th><th>বর্তমান বকেয়া / অগ্রিম</th><th>মন্তব্য</th><th>স্বাক্ষর</th></tr></thead>
       <tbody>${rows}</tbody>
-      <tfoot><tr><td colspan="3">মোট</td><td>${bnNum(Math.abs(totals.previous).toLocaleString("en-IN"))}</td><td>${bnNum(Math.abs(totals.running).toLocaleString("en-IN"))}</td>
+      <tfoot><tr><td colspan="3">মোট</td><td>${totals.previous < 0 ? `অগ্রিম ${bnNum(Math.abs(totals.previous).toLocaleString("en-IN"))}` : bnNum(Math.abs(totals.previous).toLocaleString("en-IN"))}</td><td>${bnNum(Math.abs(totals.running).toLocaleString("en-IN"))}</td>
       <td>${bnNum(Math.abs(totals.wifi).toLocaleString("en-IN"))}</td><td>${bnNum(totals.meals)}</td><td>${bnNum(Math.abs(totals.dining).toLocaleString("en-IN"))}</td>
       <td>${bnNum(Math.abs(totals.paid).toLocaleString("en-IN"))}</td><td>${totals.due < 0 ? `অগ্রিম ${bnNum(Math.abs(totals.due).toLocaleString("en-IN"))}` : bnNum(Math.abs(totals.due).toLocaleString("en-IN"))}</td><td colspan="2"></td></tr></tfoot></table>
       <script>window.onload=()=>window.print()<\/script></body></html>`);
@@ -2373,7 +2441,7 @@ export default function Page() {
   // চিঠি বক্স খুললে অপেক্ষমাণ চিঠিগুলো দেখা (seen) হয়ে যায় —
   // badge সঙ্গে সঙ্গে সরে যাবে, নতুন চিঠি এলে আবার badge আসবে।
   useEffect(() => {
-    if (tab !== "tickets" || !actor) return;
+    if (view !== "editor" || tab !== "tickets" || !actor) return;
     const unseen = state.tickets.some((x) => x.status === "pending" && !x.seenAt) ||
       (state.moneyRequests || []).some((x) => x.status === "pending" && !x.seenAt) ||
       (state.registrationRequests || []).some((x) => x.status === "pending" && !x.seenAt);
@@ -2389,7 +2457,7 @@ export default function Page() {
       return st;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, actor, state.tickets, state.moneyRequests, state.registrationRequests]);
+  }, [view, tab, actor, state.tickets, state.moneyRequests, state.registrationRequests]);
   const saveStatus = !CLOUD_MODE ? null : {
     label: cloudStatus === "saving" ? "অনলাইনে সংরক্ষণ হচ্ছে…"
       : cloudStatus === "loading" ? "লোড হচ্ছে…"
@@ -2428,7 +2496,7 @@ export default function Page() {
       <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
       <span aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-emerald-400/25 blur-3xl" />
       <span aria-hidden className="pointer-events-none absolute -left-10 -bottom-24 h-48 w-48 rounded-full bg-amber-400/20 blur-3xl" />
-      <div className="relative mx-auto flex max-w-6xl items-center justify-between gap-3 px-3 py-2 md:px-4 md:py-3">
+      <div className="relative mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-3 px-3 md:h-[68px] md:px-4">
         <button onClick={() => { setView("home"); setMenuOpen(false); }} className="flex min-w-0 items-center gap-2.5 text-left md:gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 shadow-lg shadow-orange-500/40 ring-2 ring-white/30 md:h-11 md:w-11 md:rounded-2xl [&_svg]:h-5 [&_svg]:w-5 md:[&_svg]:h-6 md:[&_svg]:w-6">
             <Building2 size={24} />
@@ -2939,7 +3007,7 @@ export default function Page() {
           <PortalView
             state={portalState} boarderId={portalBoarderId}
             cloudMode={CLOUD_MODE}
-            pinSet={CLOUD_MODE ? Boolean(publicSettings?.pinSet || portalCloudState) : Boolean(state.settings.pin)}
+            pinSet={CLOUD_MODE ? (portalCloudState ? true : publicSettings ? publicSettings.pinSet : null) : Boolean(state.settings.pin)}
             onCloudLogin={cloudPortalLogin}
             onLogin={(id: string) => {
               setPortalBoarderId(id);
@@ -3467,16 +3535,18 @@ export default function Page() {
             onAddBoarder={() => setBoarderModal("new")}
             onOpenBoarder={(b: Boarder) => setDetailBoarderId(b.id)}
             onDueReminder={sendDueReminder}
+            onEnsureMonth={(id: string) => ensureMonthEntries(state.months.find((m) => m.id === id))}
             goTab={(t: Tab) => setTab(t)} showToast={showToast}
           />
         )}
         {tab === "flats" && (
           <FlatsView
             state={state} arrangement={arrangement} showToast={showToast}
+            onEnsureMonth={(id: string) => ensureMonthEntries(state.months.find((m) => m.id === id))}
             paidOf={paidOf} dueOf={dueOf}
             onAddBoarder={() => setBoarderModal("new")}
             onEditBoarder={(b: Boarder) => setBoarderModal(b)}
-            goLedgerFlat={(flat: string) => { setLedgerFlat(flat); setLedgerFloor("all"); setTab("ledger"); }}
+            goLedgerFlat={(flat: string, monthId?: string) => { setLedgerFlat(flat); setLedgerFloor("all"); if (monthId) { ensureMonthEntries(state.months.find((m) => m.id === monthId)); setMonthId(monthId); } setTab("ledger"); }}
           />
         )}
         {tab === "ledger" && !month && (
@@ -3493,7 +3563,7 @@ export default function Page() {
             floors={floors} flatNumbers={flatNumbers}
             ledgerFloor={ledgerFloor} setLedgerFloor={setLedgerFloor}
             ledgerFlat={ledgerFlat} setLedgerFlat={setLedgerFlat}
-            setMonthId={setMonthId} boarderById={boarderById}
+            setMonthId={(id: string) => { ensureMonthEntries(state.months.find((m) => m.id === id)); setMonthId(id); }} boarderById={boarderById}
             paidOf={paidOf} diningOf={diningOf} dueOf={dueOf}
             onUpdateEntry={updateEntry}
             onSaveSettings={saveMonthSettings} onToggleService={toggleBoarderService}
@@ -3573,7 +3643,10 @@ export default function Page() {
             onUpdate={(t: Ticket, status: Ticket["status"], note: string) => {
               commit((s) => {
                 s.tickets = s.tickets.map((x) => x.id === t.id
-                  ? { ...x, status, editorNote: note, updatedAt: new Date().toISOString() } : x);
+                  ? { ...x, status, editorNote: note, updatedAt: new Date().toISOString(),
+                      // আবার অপেক্ষমাণ করলে না-দেখা হয়ে badge ফিরবে
+                      seenAt: status === "pending" && x.status !== "pending"
+                        ? undefined : x.seenAt } : x);
                 return s;
               }, { summary: `অভিযোগের অবস্থা: ${boarderById(t.boarderId)?.name || ""} → ${status === "pending" ? "অপেক্ষমাণ" : status === "ongoing" ? "চলমান" : "সমাধান হয়েছে"}` });
               showToast("অবস্থা হালনাগাদ হয়েছে।");
@@ -3594,7 +3667,7 @@ export default function Page() {
                 options={calendarMonthOptions(state.audit.map((a) => a.at))} />
               <button className={btnGhost} onClick={async () => {
                 try {
-                  await downloadSheetPdf(`admin-log-${auditMonth === "all" ? todayISO().slice(0, 7) : auditMonth}.pdf`, {
+                  await downloadSheetPdf(`admin-log-${auditMonth === "all" ? "সব-মাস" : auditMonth}.pdf`, {
                     title: "Admin Log",
                     subtitle: `${auditMonth === "all" ? "সব মাস" : calMonthLabel(auditMonth)} · মোট ${bnNum(auditRows.length)}টি · ${fmtDate(todayISO())}`,
                     columns: [
@@ -3659,23 +3732,32 @@ export default function Page() {
                   await setPortalPin(patch.pin);
                 } catch {
                   showToast("PIN সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।");
-                  return;
+                  return false;
                 }
                 commit((s) => {
                   s.settings = { ...s.settings, pin: "", pinSet: true };
                   return s;
                 }, { summary });
                 showToast("বর্ডার পোর্টালের PIN সেট হয়েছে।");
-                return;
+                return true;
               }
               commit((s) => { s.settings = { ...s.settings, ...patch }; return s; }, { summary });
               showToast("সেটিংস সংরক্ষিত হয়েছে।");
+              return true;
             }}
             onBackupDone={() => {
               const at = new Date().toISOString();
               try { localStorage.setItem(BACKUP_AT_KEY, at); } catch { /* ignore */ }
             }}
             onImport={(imported: AppState) => {
+              if (CLOUD_MODE) {
+                // Cloud-এ PIN database-এ থাকে — backup ফাইলের PIN
+                // ঢুকবে না, বর্তমান pinSet অবস্থাই থাকবে।
+                imported.settings = {
+                  ...imported.settings, pin: "",
+                  pinSet: Boolean(state.settings.pinSet || state.settings.pin),
+                };
+              }
               const withAudit: AppState = {
                 ...imported,
                 audit: [{
@@ -3773,7 +3855,7 @@ export default function Page() {
 
 /** Admin main page: serial boarder list — flat number → room (A/B/C) → name,
  *  with ক্রমিক নং and this month's account summary. Click a boarder for detail. */
-function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, dueOf, onAddBoarder, onOpenBoarder, onDueReminder, goTab, showToast }: any) {
+function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, dueOf, onAddBoarder, onOpenBoarder, onDueReminder, onEnsureMonth, goTab, showToast }: any) {
   // মাস সিলেক্টর: default সর্বশেষ মাস; বিগত মাস বাছলে আদায়/বকেয়া
   // ওই মাসের হিসাব অনুযায়ী দেখাবে (screen ও PDF দুটোতেই)।
   // মাসিক হিসাব page-এর মাস থেকে আলাদা — এখানে মাস বদলালে
@@ -3823,12 +3905,13 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
       .filter((e: BillingEntry) => e.boarderId === boarderId && monthById.has(e.monthId))
       .sort((a: BillingEntry, b: BillingEntry) =>
         monthOrderOf(monthById.get(b.monthId)!) - monthOrderOf(monthById.get(a.monthId)!))[0];
+  const qDigits = enDigits(q);
   const matchesSearch = (b: Boarder) => !q ||
-    b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q) ||
+    b.name.toLowerCase().includes(q) || enDigits(b.code.toLowerCase()).includes(qDigits) ||
     normalizeUsername(usernames.get(b.id) || "").includes(normalizeUsername(search)) ||
-    b.mobile.includes(q) || (b.nid || "").includes(q) ||
+    enDigits(b.mobile).includes(qDigits) || enDigits(b.nid || "").includes(qDigits) ||
     (b.facebook || "").toLowerCase().includes(q) ||
-    b.flatNumber.includes(q) || b.roomName.toLowerCase() === q;
+    enDigits(b.flatNumber).includes(qDigits) || b.roomName.toLowerCase() === q;
   const sortedBoarders = [...state.boarders].sort(compareBoarderSerial);
   const activeList = sortedBoarders.filter((b: Boarder) => {
     if (b.status !== "active" || !matchesSearch(b)) return false;
@@ -4325,7 +4408,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
           sub={<>{selMonthLabel}-এর হিসাব</>} />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={selMonthId || month?.id || `cal:${selMonthKey}`}
-            onChange={setSelMonthId}
+            onChange={(v: string) => { setSelMonthId(v); if (!v.startsWith("cal:")) onEnsureMonth?.(v); }}
             options={billingViewMonthOptions(state.months)} />
           <button className={btnGhost} onClick={downloadBoardersPdf}>
             <FileText size={17} /> PDF ডাউনলোড
@@ -4779,9 +4862,18 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
     .filter((p: Payment) => p.boarderId === b.id)
     .sort((a: Payment, c: Payment) => c.date.localeCompare(a.date));
   const totalPaid = myPayments.reduce((s: number, p: Payment) => s + p.amount, 0);
-  const currentEntry = month
-    ? myEntries.find((e: BillingEntry) => e.monthId === month.id) : undefined;
-  const currentDue = myEntries.length ? dueOf(myEntries[0]) : 0;
+  // বর্তমান বকেয়া চলতি/সর্বশেষ অতীত মাস থেকে — ভবিষ্যৎ মাস
+  // আগে তৈরি থাকলেও ওই মাসের হিসাব বর্তমান বলে দেখাবে না।
+  const nowD = new Date();
+  const curOrder = nowD.getFullYear() * 12 + (nowD.getMonth() + 1);
+  const monthOfEntry = (e: BillingEntry) =>
+    state.months.find((m: BillingMonth) => m.id === e.monthId);
+  const currentEntry = myEntries.find((e: BillingEntry) => {
+    const m = monthOfEntry(e);
+    return m && monthOrderOf(m) <= curOrder;
+  });
+  const currentMonthObj = currentEntry ? monthOfEntry(currentEntry) : undefined;
+  const currentDue = currentEntry ? dueOf(currentEntry) : 0;
   const username = boarderUsernames(state.boarders).get(b.id) || boarderUsernameBase(b);
   const usernameHasSuffix = username !== boarderUsernameBase(b);
 
@@ -4858,13 +4950,13 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {currentEntry && month && !month.locked && b.status === "active" && (
+          {currentEntry && currentMonthObj && !currentMonthObj.locked && b.status === "active" && (
             <button className={btnPrimary} onClick={() => onPayment(currentEntry)}>
               + আদায় নিন
             </button>
           )}
-          {myEntries.length > 0 && currentDue > 0 && (
-            <DueReminderButton onSend={() => onDueReminder(b, myEntries[0])} />
+          {currentEntry && currentDue > 0 && (
+            <DueReminderButton onSend={() => onDueReminder(b, currentEntry)} />
           )}
           <button className={btnGhost} onClick={() => onEdit(b)}>
             <Pencil size={16} /> তথ্য বদলান
@@ -4934,7 +5026,7 @@ function BoarderDetail({ boarder, state, actor, month, paidOf, diningOf, dueOf, 
 
 /** Read-only arrangement: floor (countdown) → flat → room (A/B/C) → boarders.
  *  Structure is derived from boarders; the only add action is বর্ডার যোগ করুন. */
-function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFlat, showToast, paidOf, dueOf }: any) {
+function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFlat, showToast, paidOf, dueOf, onEnsureMonth }: any) {
   // মাস সিলেক্টর: বেছে নেওয়া মাসের আদায়/বকেয়া প্রতি বর্ডারের পাশে
   // ও PDF-এ দেখাবে; default সর্বশেষ মাস।
   const [selMonthId, setSelMonthId] = useState("");
@@ -5039,7 +5131,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
           sub={<>আদায়/বকেয়া {selMonthLabel}-এর</>} />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={selMonthId || month?.id || `cal:${selMonthKey}`}
-            onChange={setSelMonthId}
+            onChange={(v: string) => { setSelMonthId(v); if (!v.startsWith("cal:")) onEnsureMonth?.(v); }}
             options={billingViewMonthOptions(state.months)} />
           <button className={btnGhost} onClick={downloadFlatsPdf}>
             <FileText size={17} /> PDF ডাউনলোড
@@ -5054,8 +5146,11 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
         </div>
       )}
       {arrangement.length === 0 ? (
-        <EmptyState icon={Building2} title="এখনো কোনো বর্ডার নেই"
-          text="বর্ডার যোগ করলেই এখানে সাজিয়ে দেখা যাবে।">
+        <EmptyState icon={Building2}
+          title={leftBoarders.length ? "এখন কোনো সক্রিয় বর্ডার নেই" : "এখনো কোনো বর্ডার নেই"}
+          text={leftBoarders.length
+            ? "সব বর্ডার চেক-আউট করেছেন — তাঁরা নিচে “বিদায়ী বর্ডার” section-এ আছেন। নতুন বর্ডার যোগ করলেই এখানে সাজিয়ে দেখা যাবে।"
+            : "বর্ডার যোগ করলেই এখানে সাজিয়ে দেখা যাবে।"}>
           <button className={`${btnAccent} mt-5 px-5`} onClick={onAddBoarder}>
             <Plus size={19} /> বর্ডার যোগ করুন
           </button>
@@ -5083,7 +5178,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
                       ফ্ল্যাট {flat.flatNumber}
                     </span>
                     <button className="glass relative inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold transition hover:bg-white/25 active:scale-[0.97]"
-                      onClick={() => goLedgerFlat(flat.flatNumber)}>
+                      onClick={() => goLedgerFlat(flat.flatNumber, month?.id)}>
                       <ClipboardList size={15} /> এই ফ্ল্যাটের হিসাব
                     </button>
                   </div>
@@ -5110,7 +5205,7 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
                                 </span>
                               </span>
                               <span className="rounded-full bg-teal-700 px-3 py-1 text-sm font-bold text-white shadow-sm">
-                                ভাড়া {money(b.rent)}
+                                ভাড়া {money(entryOf(b.id)?.runningRent ?? b.rent)}
                               </span>
                               {(() => {
                                 const e = entryOf(b.id);
@@ -5205,9 +5300,12 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
     const q = search.trim().toLowerCase();
     if (!q) return true;
     const b = boarderById(e.boarderId);
+    const qd = enDigits(q);
     return (b?.name || "").toLowerCase().includes(q) ||
-      (b?.code || "").toLowerCase().includes(q) ||
-      (b?.mobile || "").includes(q) || e.flatSnapshot.includes(q);
+      enDigits((b?.code || "").toLowerCase()).includes(qd) ||
+      enDigits(b?.mobile || "").includes(qd) ||
+      enDigits(b?.nid || "").includes(qd) ||
+      enDigits(e.flatSnapshot).includes(qd);
   });
   const [mealRate, setMealRate] = useState(String(month.mealRate));
   const [wifiAmount, setWifiAmount] = useState(String(month.wifiAmount));
@@ -5246,7 +5344,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
     if (!b) return null;
     const off: { service: "wifi" | "dining"; label: string }[] = [];
     if (!b.wifi) off.push({ service: "wifi", label: "ওয়াইফাই বন্ধ আছে" });
-    if (e.diningEnabled === false || !b.dining) off.push({ service: "dining", label: "ডাইনিং বন্ধ আছে" });
+    if (e.diningEnabled === false) off.push({ service: "dining", label: "এই মাসে ডাইনিং বন্ধ আছে" });
     if (!off.length && !(e.mealCount > 0 && month.mealRate === 0)) return null;
     return (
       <span className="mt-1.5 flex flex-wrap gap-1.5">
@@ -5755,12 +5853,12 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
   const clearErr = (key: string) =>
     setErrors((prev) => (prev[key] ? { ...prev, [key]: "" } : prev));
   const cls = (key: string) => (errors[key] ? inputErrClsCompact : inputClsCompact);
-  const floor = floorOf(flatNumber);
+  const floor = floorOf(enDigits(flatNumber));
   const knownFlats = [...new Set(state.boarders.map((b) => b.flatNumber).filter(Boolean))]
     .sort((a, b) => floorOf(b) - floorOf(a) || a.localeCompare(b, undefined, { numeric: true }));
   const roomMates = state.boarders.filter((b) =>
     b.status === "active" && b.id !== initial?.id &&
-    b.flatNumber === flatNumber.trim() &&
+    enDigits(b.flatNumber) === enDigits(flatNumber.trim()) &&
     b.roomName === normalizeRoomName(roomName));
 
   const form = (
@@ -5840,7 +5938,8 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
           emergency: strictRegistration ? emergency.trim() : emergency,
           joinDate,
           leaveDate: initial?.leaveDate || "",
-          flatNumber: flatNumber.trim() || flatNumber,
+          // ফ্ল্যাট নম্বর বাংলা সংখ্যায় লিখলেও ইংরেজি সংখ্যায় সংরক্ষণ
+          flatNumber: enDigits(flatNumber.trim()) || flatNumber,
           roomName: normalizeRoomName(roomName) || roomName,
           rent: Math.max(0, Number(rent) || 0), wifi, dining,
           deposit: Math.max(0, Number(deposit) || 0),
@@ -5862,7 +5961,7 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
           {strictRegistration ? (
             <span>সব ঘরে <b>আসল তথ্য</b> দিতে হবে (<span className="text-red-600">*</span>) — কোনো ঘর skip করা যাবে না, - বা + দিলে চলবে না। শুধু <b>ছবি ঐচ্ছিক</b>, ছবি না দিলেও চলবে।</span>
           ) : (
-            <span>সব ঘর পূরণ করা বাধ্যতামূলক (<span className="text-red-600">*</span>) — খালি ঘর লাল দেখাবে, save হবে না। কোনো তথ্য না থাকলে ওই ঘরে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে।</span>
+            <span>সব ঘর পূরণ করা বাধ্যতামূলক (<span className="text-red-600">*</span>) — খালি ঘর লাল দেখাবে, save হবে না। লেখার ঘরে তথ্য না থাকলে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে; ভাড়া/জামানতের ঘরে না থাকলে ০ আর তারিখের ঘরে আসল তারিখ বসাতে হবে।</span>
           )}
         </p>
         {Object.values(errors).some(Boolean) && (
@@ -6922,12 +7021,13 @@ function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
   // মাস ছাঁকনি: default সব মাস; মাস বাছলে শুধু ওই মাসের নোটিশ
   // (screen ও PDF দুটোতেই)।
   const [monthFilter, setMonthFilter] = useState("all");
-  const notices = monthFilter === "all"
-    ? state.notices
-    : state.notices.filter((n: any) => calMonthKey(n.createdAt) === monthFilter);
+  const notices = (monthFilter === "all"
+    ? [...state.notices]
+    : state.notices.filter((n: any) => calMonthKey(n.createdAt) === monthFilter)
+  ).sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const downloadNoticesPdf = async () => {
     try {
-      await downloadSheetPdf(`নোটিশ-তালিকা-${monthFilter === "all" ? todayISO().slice(0, 7) : monthFilter}.pdf`, {
+      await downloadSheetPdf(`নোটিশ-তালিকা-${monthFilter === "all" ? "সব-মাস" : monthFilter}.pdf`, {
         title: "নোটিশ",
         subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · মোট ${bnNum(notices.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
@@ -7036,7 +7136,7 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
   const usernames = boarderUsernames(state.boarders);
   const downloadTicketsPdf = async () => {
     try {
-      await downloadSheetPdf(`চিঠি-বক্স-তালিকা-${monthFilter === "all" ? todayISO().slice(0, 7) : monthFilter}.pdf`, {
+      await downloadSheetPdf(`চিঠি-বক্স-তালিকা-${monthFilter === "all" ? "সব-মাস" : monthFilter}.pdf`, {
         title: "চিঠি বক্স",
         subtitle: `${monthFilter === "all" ? "সব মাস" : calMonthLabel(monthFilter)} · অভিযোগ ${bnNum(tickets.length)}টি · Send Money Request ${bnNum(moneyRequests.length)}টি · Registration ${bnNum(registrationRequests.length)}টি · ${fmtDate(todayISO())}`,
         columns: [
@@ -7396,23 +7496,37 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
     if (m.includes("last_admin"))
       return "শেষ সক্রিয় Admin-কে বন্ধ করা বা Moderator করা যাবে না — আগে আরেকজনকে Admin করুন।";
     if (m.includes("bad_email")) return "Email ঠিকমতো লিখুন।";
+    if (m.includes("bad_name")) return "নতুন সদস্যের Name বসান — Name ছাড়া নিয়োগ হবে না।";
     if (m.includes("not_admin")) return "শুধু Admin নিয়োগ/ভূমিকা বদল/বন্ধ করতে পারবেন।";
     return "সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।";
   };
 
   const addAdmin = async () => {
     const email = newEmail.trim().toLowerCase();
+    if (!newName.trim()) {
+      showToast("নতুন সদস্যের Name বসান — Name ছাড়া নিয়োগ হবে না।"); return;
+    }
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
       showToast("নতুন সদস্যের email ঠিকমতো লিখুন।"); return;
     }
     if (newPassword.length < 6) {
       showToast("তাঁর জন্য কমপক্ষে ৬ অক্ষরের password বসান।"); return;
     }
-    if ((editors || []).some((r) => r.email.toLowerCase() === email)) {
+    // Allowlist-এর সর্বশেষ তালিকা ধরে যাচাই — আগেই সদস্য থাকলে
+    // এখানেই থামবে, তাঁর password কখনো বদলাবে না।
+    let freshEditors: EditorRecord[];
+    try {
+      freshEditors = await listEditors();
+      setEditors(freshEditors);
+    } catch {
+      showToast("Admin/Moderator তালিকা যাচাই করা যায়নি। Internet সংযোগ দেখে আবার চেষ্টা করুন। নিয়োগ হয়নি।");
+      return;
+    }
+    if (freshEditors.some((r) => r.email.toLowerCase() === email)) {
       showToast("এই email আগেই তালিকায় আছে — উপরের তালিকা থেকে ভূমিকা বদল বা চালু/বন্ধ করুন। Password বদলাতে তিনি login পেজে “Password ভুলে গেছেন? Reset করুন” ব্যবহার করবেন।");
       return;
     }
-    if (!confirm(`${email}-কে ${newRole} হিসেবে যোগ করবেন?\n\nআপনার বসানো password দিয়েই তাঁর account তৈরি হবে — email আর password-টা তাঁকে বুঝিয়ে দিতে হবে।`)) return;
+    if (!confirm(`${email}-কে ${newRole} হিসেবে যোগ করবেন?\n\nAccount না থাকলে আপনার বসানো password দিয়েই account তৈরি হবে। আগেই account থাকলে password বদলাবে না — আগের password দিয়েই login হবে। Email আর password তাঁকে বুঝিয়ে দিতে হবে।`)) return;
     setBusy(true);
     // Account first, allowlist second: if the appointment then fails, the
     // account alone grants nothing and pressing Add again finishes
@@ -7436,12 +7550,9 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       setBusy(false);
       return;
     }
-    if (account === "already-registered") {
-      showToast("এই email-এ আগেই account আছে — নিরাপত্তার জন্য নিয়োগ থামানো হলো। Account-টা সত্যিই তাঁর নিজের কিনা নিশ্চিত হয়ে, তিনি login পেজে “Password ভুলে গেছেন? Reset করুন” দিয়ে নিজের password বসানোর পর আবার চেষ্টা করুন।");
-      setNewPassword("");
-      setBusy(false);
-      return;
-    }
+    // Account আগেই আছে কিন্তু allowlist-এ নেই (আগের চেষ্টায়
+    // account তৈরি হয়ে নিয়োগ আটকে থাকতে পারে) — থামা নয়,
+    // নিয়োগ শেষ করা হবে। Password বদলাবে না, আগেরটাই চলবে।
     try {
       await upsertEditor(email, newName.trim(), newRole);
     } catch (e) {
@@ -7567,7 +7678,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       <div className="mt-5 rounded-2xl border border-dashed border-teal-300 bg-teal-50/60 p-4">
         <h3 className="mb-3 font-bold text-slate-900">Admin যোগ করুন</h3>
         <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1.1fr_1.35fr_1.1fr_0.85fr_auto]">
-          <Field label="Name">
+          <Field label="Name" required>
             <input className={inputCls} value={newName} placeholder="Name"
               onChange={(e) => setNewName(e.target.value)} />
           </Field>
@@ -7602,6 +7713,16 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
   const [totalSeats, setTotalSeats] = useState(state.settings.totalSeats ? String(state.settings.totalSeats) : "");
   const [pin, setPin] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  // Import/merge-এ settings বদলালে form-ও sync হবে — পুরোনো মান
+  // দিয়ে save করে নতুন মান overwrite করা যাবে না। নিজে টাইপ
+  // করলে state.settings বদলায় না, তাই টাইপ করা লেখা মুছবে না।
+  useEffect(() => {
+    setAddress(state.settings.address);
+    setPhone(state.settings.phone);
+    setWhatsapp(state.settings.whatsapp);
+    setTotalSeats(state.settings.totalSeats ? String(state.settings.totalSeats) : "");
+  }, [state.settings.address, state.settings.phone,
+      state.settings.whatsapp, state.settings.totalSeats]);
 
   const exportBackup = () => {
     const blob = new Blob([JSON.stringify(cloudMode ? stateForCloud(state) : state, null, 2)], { type: "application/json" });
@@ -7698,10 +7819,12 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
             <input className={inputCls} type="password" inputMode="numeric" value={pin}
               onChange={(e) => setPin(e.target.value)} placeholder="কমপক্ষে ৪ সংখ্যা" />
           </Field>
-          <button className={btnPrimary} onClick={() => {
-            if (!/^\d{4,8}$/.test(pin.trim())) { showToast("PIN ৪ থেকে ৮টি সংখ্যার হতে হবে।"); return; }
-            onSave({ pin: pin.trim() }, "বর্ডার পোর্টালের PIN বদলানো হয়েছে");
-            setPin("");
+          <button className={btnPrimary} onClick={async () => {
+            const cleanPin = enDigits(pin.trim());
+            if (!/^\d{4,8}$/.test(cleanPin)) { showToast("PIN ৪ থেকে ৮টি সংখ্যার হতে হবে।"); return; }
+            // Save ব্যর্থ হলে input-এর PIN মুছবে না — আবার চেষ্টা করা যাবে
+            const ok = await onSave({ pin: cleanPin }, "বর্ডার পোর্টালের PIN বদলানো হয়েছে");
+            if (ok !== false) setPin("");
           }}>
             PIN সেট করুন
           </button>
@@ -8051,7 +8174,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
           heading: "প্রথম পেজে যা পাবেন",
           steps: [
             "বাসার সুবিধাগুলো — থাকা, ডাইনিং আর ওয়াইফাইয়ের তথ্য প্রথম পেজেই সাজানো আছে।",
-            "খালি সিট: কয়টা সিট খালি আছে তা প্রথম পেজে দেখা যাবে। সিট খালি না থাকলে তাও লেখা থাকবে।",
+            "খালি সিট: মোট সিট সংখ্যা বসানো থাকলে কয়টা সিট খালি আছে তা প্রথম পেজে দেখা যাবে; সিট খালি না থাকলে তাও লেখা থাকবে। মোট সিট বসানো না থাকলে সংখ্যা দেখাবে না — খালি সিট আছে কিনা জানতে যোগাযোগ করতে বলা হবে।",
             "যোগাযোগ: ঠিকানা, ফোন নম্বর আর WhatsApp বাটন থাকলে সেখান থেকে সরাসরি কল বা মেসেজ করা যাবে।",
             "এই গাইডলাইন বুক login ছাড়াই পড়া যাবে, দরকার হলে ওপরের “Print করুন” বাটনে ছাপিয়েও রাখা যাবে।",
             "Android/mobile-এ ওপরের ডানদিকের তিন দাগের (☰) বাটনে চাপ দিলে মেনু খুলবে — প্রথম পেজ, বর্ডার পোর্টাল, অ্যাডমিন লগইন আর গাইডলাইন বুক, সব ওখান থেকেই যাওয়া যাবে।",
@@ -8069,7 +8192,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
             "Username তৈরি হয় নামের শেষ অংশ + ফ্ল্যাট নম্বর + রুম মিলিয়ে।",
             "যেমন রহিম উদ্দিন, ফ্ল্যাট 603, রুম B হলে username হবে উদ্দিন603B।",
             "ইংরেজি নামেও একই নিয়ম — Rahim Uddin হলে Uddin603B। নামের শেষ অংশ সংখ্যা হলে username-ও সংখ্যা দিয়েই শুরু হতে পারে।",
-            "একই username দুজনের হয়ে গেলে পরের জনের username-এর শেষে ২, ৩ এভাবে সংখ্যা বসে। নিজের username ঠিক কোনটা, তা অফিস থেকে জেনে নিন।",
+            "একই username দুজনের হয়ে গেলে পরের জনের username-এর শেষে ইংরেজি সংখ্যা 2, 3 এভাবে বসে (যেমন উদ্দিন603B2)। নিজের username ঠিক কোনটা, তা অফিস থেকে জেনে নিন।",
             "লেখার সময় বড়-ছোট হাতের অক্ষর, মাঝখানের ফাঁকা জায়গা আর বাংলা সংখ্যা নিয়ে চিন্তা নেই — যেভাবেই লিখুন, মিলিয়ে নেওয়া হবে।",
           ],
         },
@@ -8143,7 +8266,7 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
           heading: "Send Money Request — বিকাশ/নগদে টাকা পাঠানো",
           steps: [
             "আগে অফিসের বিকাশ/নগদ নম্বরে টাকা পাঠান, তারপর পোর্টালে ঢুকে “Send Money Request” অংশে যান।",
-            "টাকার পরিমাণ, মাধ্যম (বিকাশ বা নগদ), transaction ID আর যে নম্বর থেকে পাঠিয়েছেন সেই নম্বর বসান। Transaction ID বিকাশ/নগদের confirmation message-এ পাবেন। চাইলে ছোট মন্তব্যও লিখতে পারবেন (যেমন এই মাসের ভাড়া)।",
+            "টাকার পরিমাণ, মাধ্যম (বিকাশ বা নগদ), transaction ID আর যে নম্বর থেকে পাঠিয়েছেন সেই নম্বর বসান (পাঠানো নম্বর বাংলা সংখ্যায় লিখলেও চলবে)। Transaction ID বিকাশ/নগদের confirmation message-এ পাবেন। চাইলে ছোট মন্তব্যও লিখতে পারবেন (যেমন এই মাসের ভাড়া)।",
             "“Send Money Request পাঠান” চাপলেই Admin-দের কাছে খবর পৌঁছে যাবে।",
             "Admin transaction ID মিলিয়ে approve করলেই টাকাটা আপনার হিসাবে যোগ হবে ও রশিদ তৈরি হবে — পোর্টালের পরিশোধের তালিকায় তা দেখা যাবে।",
             "নিজের পাঠানো request-এর অবস্থা ওই অংশেই দেখা যাবে — অপেক্ষমাণ, অনুমোদিত নাকি বাতিল।",
@@ -8241,7 +8364,7 @@ function AdminGuideline() {
             "“বর্ডার তালিকা” page থেকে “বর্ডার যোগ করুন” চাপুন।",
             "বর্ডারের ছবি দিতে চাইলে ব্যক্তিগত তথ্যের ওপরে “ছবি বেছে নিন” চেপে phone/laptop থেকে ছবি বেছে নিন — ছবি নিজে থেকে ছোট করে রাখা হয় (হিসাব ভারী হয় না), তালিকার কার্ডে, বিস্তারিত page-এ আর বর্ডারের নিজের পোর্টালে গোল আকারে দেখা যাবে। ছবি ঐচ্ছিক — না দিলে নামের প্রথম অক্ষর দেখাবে। পরে “তথ্য বদলান” থেকে ছবি বদলানো বা মোছা যাবে।",
             "নাম, WhatsApp নম্বর, Facebook link, NID নম্বর, জরুরি যোগাযোগ, যোগদানের তারিখ বসান। NID নম্বরটা রেখে দেওয়া হয়, যাতে পরে দরকার হলে লোকটাকে ধরা যায় — তা বর্ডারের বিস্তারিত page-এ দেখা যাবে।",
-            "সব ঘর পূরণ করা বাধ্যতামূলক (*) — কোনো ঘর খালি রেখে save করতে চাইলে save হবে না, খালি ঘর লাল দেখাবে। কোনো তথ্য না থাকলে ওই ঘরে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে। তথ্য বদলানোর সময়ও একই নিয়ম — পুরনো খালি ঘর থাকলে save-এর আগে পূরণ বা চিহ্ন দিতে হবে।",
+            "সব ঘর পূরণ করা বাধ্যতামূলক (*) — কোনো ঘর খালি রেখে save করতে চাইলে save হবে না, খালি ঘর লাল দেখাবে। লেখার ঘরে (নাম, মোবাইল, Facebook, NID, ফ্ল্যাট, রুম, জরুরি যোগাযোগ, মন্তব্য) তথ্য না থাকলে যেকোনো একটা চিহ্ন (যেমন - বা +) দিয়ে skip করা যাবে; কিন্তু ভাড়া ও জামানত সংখ্যার ঘর বলে ওখানে চিহ্ন চলবে না — না থাকলে ০ বসাতে হবে, আর যোগদানের তারিখের ঘরে আসল তারিখই বসাতে হবে। তথ্য বদলানোর সময়ও একই নিয়ম — পুরনো খালি ঘর থাকলে save-এর আগে পূরণ বা চিহ্ন দিতে হবে। ফ্ল্যাট নম্বর বাংলা সংখ্যায় লিখলেও ইংরেজি সংখ্যায় সংরক্ষণ হবে।",
             "ফ্ল্যাট নম্বর (যেমন 603) আর রুম (A/B/C) বসান — তলা ফ্ল্যাট নম্বর থেকেই বোঝা যাবে, তালিকা তলা → ফ্ল্যাট → রুম অনুযায়ী নিজে সাজিয়ে যাবে।",
             "তাঁর নিজের ভাড়া বসান — একই রুমে থাকলেও প্রত্যেকের ভাড়া আলাদা হতে পারে।",
             "ওয়াইফাই ও ডাইনিং চালু থাকবে কিনা ঠিক করুন, জামানত থাকলে বসান, তারপর save করুন।",
@@ -8316,7 +8439,7 @@ function AdminGuideline() {
         {
           heading: "বিগত মাসের হিসাব দেখা (মাস সিলেক্টর)",
           steps: [
-            "হিসাবের প্রত্যেক page-এর ওপরে “মাস” dropdown আছে — মাস বাছলেই ওই মাসের হিসাব দেখাবে। সিলেক্টরে বিগত ১২ মাস, চলতি মাস আর সামনের ২৪ মাস (২০২৭, ২০২৮ পর্যন্ত) সবসময় থাকে — চলতি মাসটা সবার আগে। যে মাসে হিসাব নেই, সেটা বাছলে “অমুক মাসের কোনো হিসাব নেই” বার্তা আসবে আর ওপরের সংখ্যাগুলো (মোট বর্ডার, ফ্ল্যাট, বকেয়া, আদায়) ০ দেখাবে; ওই মাসের হিসাব শুরু করতে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন।",
+            "বর্ডার তালিকা, ফ্ল্যাট/রুম, মিল লিস্ট আর খরচ page-এর ওপরে “মাস” dropdown আছে — সিলেক্টরে বিগত ১২ মাস, চলতি মাস আর সামনের ২৪ মাস সবসময় থাকে, চলতি মাসটা সবার আগে। যে মাসে হিসাব নেই, সেটা বাছলে “অমুক মাসের কোনো হিসাব নেই” বার্তা আসবে আর ওপরের সংখ্যাগুলো (মোট বর্ডার, ফ্ল্যাট, বকেয়া, আদায়) ০ দেখাবে। ব্যতিক্রম: “মাসিক হিসাব” page-এর মাস সিলেক্টরে শুধু তৈরি হওয়া মাসগুলোই থাকে (হিসাব নেই এমন মাস ওখানে আসে না); আর “চিঠি বক্স”, “নোটিশ” ও “Admin Log”-এ “সব মাস”-ই default, মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে।",
             "“বর্ডার তালিকা” আর “ফ্ল্যাট/রুম অনুযায়ী” page-এ মাস বদলালে প্রতি বর্ডারের আদায় আর বকেয়া/অগ্রিম ওই মাসের হিসাব অনুযায়ী দেখাবে। Default সর্বশেষ মাস।",
             "“খরচ” page-এ মাস বাছলে ওই মাসের খরচ, মোট আদায় আর বাকি (আয় − খরচ) দেখাবে। “মিল লিস্ট” page-এ মাস বাছলে ওই মাসের তারিখ অনুযায়ী মিলের লিস্ট দেখাবে। “চিঠি বক্স”, “নোটিশ” আর “Admin Log” page-এ মাস বাছলে শুধু ওই মাসেরগুলো দেখাবে; “সব মাস” বাছলে সব একসঙ্গে। চিঠি বক্সে default “সব মাস”, যাতে অপেক্ষমাণ চিঠি আড়ালে না পড়ে।",
             "PDF download-ও বেছে নেওয়া মাসেরই হবে — file-এর নামেও ওই মাস থাকবে।",
@@ -8327,7 +8450,7 @@ function AdminGuideline() {
           heading: "প্রত্যেক বর্ডারের হিসাব ঠিক করা",
           steps: [
             "মিল auto চালু থাকে (দুপুর+রাত) বলে মিল সংখ্যা নিজে থেকেই জমে — হাতে বসাতে হবে না। অতিরিক্ত/guest মিল বা ভুল ঠিক করতে তালিকার সারিতে মিল সংখ্যা হাতে বদলে দিন, ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে; পরের auto মিলে হাতে বসানো অঙ্ক মুছবে না।",
-            "কারো ডাইনিং বা ওয়াইফাই বন্ধ থাকলে সেই সারি থেকেই বন্ধ করে দিন, তাহলে ওই খাতে টাকা যোগ হবে না।",
+            "কোনো মাসে কারো ডাইনিং বন্ধ থাকলে সারিতে “এই মাসে ডাইনিং বন্ধ আছে — চালু করুন” badge আসবে; চাপ দিলে ওই মাসের ডাইনিংই চালু হবে। ওয়াইফাই বন্ধ থাকলেও সারি থেকেই চালু করা যাবে। মাসের ওয়াইফাই অঙ্ক বদলালে হাতে বসানো আলাদা ওয়াইফাই অঙ্ক, বিদায়ী বা মুছে যাওয়া বর্ডারের হিসাব বদলাবে না — শুধু সাধারণ অঙ্কে থাকা সক্রিয় বর্ডারদেরটাই বদলাবে।",
             "পূর্বের বকেয়া আগের মাসের হিসাব থেকে নিজে আসে — হাতে বদলানো যায় না। মাঝে মাস বাদ গেলেও বা পুরনো মাস পরে যোগ হলেও শৃঙ্খল নিজে মিলে যাবে। শুধু প্রথম মাসের শুরুর বকেয়া হাতে বসানো যাবে। মন্তব্য বদলানো যাবে।",
             "তলা বা ফ্ল্যাট অনুযায়ী ছেঁকে শুধু সেই অংশের হিসাবও দেখা যাবে।",
             "Page-এর ওপরে মোট ধার্য, মোট আদায় আর মোট বকেয়া এক নজরে থাকবে।",
@@ -8359,7 +8482,7 @@ function AdminGuideline() {
         {
           heading: "বকেয়া তাগাদা (WhatsApp photo card)",
           steps: [
-            "যাঁর বকেয়া আছে, বর্ডার তালিকার কার্ডে, table-এ আর তাঁর বিস্তারিত page-এ সবুজ “তাগাদা পাঠান” বাটন থাকবে। বকেয়া না থাকলে বাটন দেখাবে না। তালিকায় মাস বদলে বিগত মাস বাছলে তাগাদা ওই মাসের হিসাব ধরেই যাবে; বিদায়ী বর্ডারের ক্ষেত্রে সর্বশেষ মাসের বকেয়া ধরে যাবে।",
+            "যাঁর বকেয়া আছে, বর্ডার তালিকার কার্ডে, table-এ আর তাঁর বিস্তারিত page-এ সবুজ “তাগাদা পাঠান” বাটন থাকবে। বকেয়া না থাকলে বাটন দেখাবে না। তাগাদা সবসময় চলতি বা সর্বশেষ অতীত মাসের বকেয়া ধরে যাবে — তালিকায় ভবিষ্যৎ মাস বেছে থাকলেও ওই মাসের হিসাব ধরে যাবে না; বিদায়ী বর্ডারের ক্ষেত্রেও সর্বশেষ অতীত মাসের বকেয়া ধরে যাবে। বর্ডারের বিস্তারিত page আর পোর্টালেও বর্তমান বকেয়া একই নিয়মে চলতি/সর্বশেষ অতীত মাস থেকেই দেখাবে।",
             "বাটনে চাপ দিলেই সুন্দর photo card তৈরি হবে — স্মার্ট ব্যাচেলর হোমের নাম, বর্ডারের নাম, ফ্ল্যাট/রুম, মাস, বড় করে বকেয়ার পরিমাণ, ভাড়া/ওয়াইফাই/ডাইনিং/আদায়ের ছোট হিসাব, ভদ্র ভাষায় পরিশোধের অনুরোধ, আর সেটিংসে থাকলে যোগাযোগের নম্বর ও ঠিকানা।",
             "ফোনে share sheet খুলবে — WhatsApp বেছে নিলেই কার্ডের ছবি সরাসরি যাবে, সঙ্গে তৈরি message-ও থাকবে। যেখানে ছবি share চলে না (যেমন laptop), সেখানে কার্ডের ছবি download হবে আর বর্ডারের WhatsApp chat খুলবে তৈরি messageসহ — download হওয়া ছবিটা attach করে পাঠিয়ে দিন।",
             "বর্ডারের WhatsApp নম্বর দেওয়া না থাকলে শুধু কার্ডের ছবি download হবে — তথ্য বদলান থেকে নম্বর যোগ করলে সরাসরি তাঁর chat খুলবে।",
@@ -8428,7 +8551,7 @@ function AdminGuideline() {
         {
           heading: "নোটিশ দেওয়া",
           steps: [
-            "“নোটিশ” tab থেকে শিরোনাম আর বিস্তারিত লিখে প্রকাশ করুন।",
+            "“নোটিশ” tab থেকে শিরোনাম লিখে প্রকাশ করুন — বিস্তারিত লেখা ঐচ্ছিক, শুধু শিরোনাম দিয়েও নোটিশ প্রকাশ করা যাবে। নোটিশগুলো তারিখ অনুযায়ী নতুনটা সবার ওপরে সাজানো থাকে।",
             "প্রকাশ হলেই সব বর্ডার পোর্টালে নোটিশটা দেখতে পাবেন।",
             "মেয়াদ শেষ হলে নোটিশ মুছে ফেলুন।",
           ],
@@ -8436,7 +8559,7 @@ function AdminGuideline() {
         {
           heading: "অভিযোগের জবাব দেওয়া",
           steps: [
-            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “চিঠি বক্স” tab-এ আসবে; অপেক্ষমাণ ও এখনো না-দেখা অভিযোগ, Send Money Request আর registration request মিলিয়ে সংখ্যা tab-এর পাশে badge-এ দেখা যাবে। চিঠি বক্স খুলে দেখলেই badge সরে যাবে; নতুন চিঠি এলে আবার badge আসবে।",
+            "বর্ডাররা পোর্টাল থেকে অভিযোগ পাঠালে “চিঠি বক্স” tab-এ আসবে; badge-এ শুধু অপেক্ষমাণ ও এখনো না-দেখা অভিযোগ, Send Money Request আর registration request-এর সংখ্যা দেখা যাবে — দেখা হয়ে গেলে বা সিদ্ধান্ত হয়ে গেলে তা badge-এ থাকবে না। Admin panel-এ চিঠি বক্স খুলে দেখলেই ওই চিঠিগুলো দেখা হয়ে badge সরে যাবে; নতুন চিঠি এলে আবার badge আসবে, আর সমাধান/চলমান অভিযোগ আবার “অপেক্ষমাণ” করলেও badge ফিরে আসবে।",
             "অভিযোগ খুলে অবস্থা বদলান — অপেক্ষমাণ, চলমান বা সমাধান হয়েছে।",
             "অফিসের মন্তব্য লিখে দিলে বর্ডার পোর্টালে তা দেখতে পাবেন।",
           ],
@@ -8492,11 +8615,11 @@ function AdminGuideline() {
         {
           heading: "PDF download",
           steps: [
-            "প্রত্যেক page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, মিল লিস্ট, খরচ, নোটিশ, চিঠি বক্স, Admin Log। মিল লিস্টের PDF landscape আকারে তারিখের সব columnসহ আসবে — PDF বাটন আর মোট মিল/ডাইনিং চার্জের card মিল table-এর নিচে থাকবে, উপরে শুধু মাস আর মিল রেট।",
+            "বেশিরভাগ page-এর ওপরে “PDF ডাউনলোড” বাটন আছে — বর্ডার তালিকা, ফ্ল্যাট/রুম, মাসিক হিসাব, খরচ, নোটিশ, চিঠি বক্স, Admin Log। ব্যতিক্রম মিল লিস্ট: ওই page-এর PDF বাটন আর মোট মিল/ডাইনিং চার্জের card মিল table-এর নিচে থাকে, ওপরে শুধু মাস আর মিল রেট; PDF-টা landscape আকারে তারিখের সব columnসহ আসে। “সব মাস” বেছে নোটিশ, চিঠি বক্স বা Admin Log-এর PDF নামালে file-এর নামেও “সব-মাস” লেখা থাকবে।",
             "PDF-এ শুধু প্রয়োজনীয় তথ্য সাজানো থাকবে; তথ্য বেশি হলে একাধিক পেজ হবে, প্রতি পেজে শিরোনাম আর পেজ নম্বর থাকবে। ফোনেও খুলবে, print-ও করা যাবে।",
             "বর্ডার তালিকার PDF-এ প্রতি বর্ডারের বেছে নেওয়া মাসের আদায় আর বকেয়া/অগ্রিম থাকবে — বকেয়া/অগ্রিমে শুধু টাকার অঙ্ক, লাল অঙ্ক মানেই বকেয়া, সবুজ অঙ্ক মানেই অগ্রিম, পরিশোধিত হলে “পরিশোধিত” লেখা থাকবে। শেষে মোট সারিতে মোট বর্ডার কয়জন, মোট আদায় আর মোট বকেয়া থাকবে। বিগত মাসের PDF লাগলে আগে ওপরে মাস বেছে তারপর download করুন।",
             "মাসিক হিসাব page থেকে ওই মাসের সম্পূর্ণ হিসাবের PDF download বা share করা যাবে — ছাঁকনি দেওয়া থাকলেও পুরো মাসের হিসাবই যাবে।",
-            "মাস শেষে client-কে পাঠানোর জন্য “বর্ডার তালিকা” page-এর ওপরে “মাস-শেষ Summary PDF” বাটন আছে — আগে ওপরে মাস বেছে নিন, তারপর বাটনে চাপ দিলে ওই মাসের এক PDF নামবে: আয় (মোট আদায়), মোট খরচ, বাকি (আয় − খরচ), মোট বকেয়া ও কয়জনের, মোট অগ্রিম, মোট বর্ডার, ফ্ল্যাট, খালি সিট, আদায়ের মাধ্যম ভাগ (ক্যাশ, বিকাশ, নগদ), খরচের খাত ভাগ, আর বকেয়াদার তালিকা বড় থেকে ছোট সাজানো। বকেয়া লাল, অগ্রিম সবুজ অঙ্কে থাকবে। যে মাসে হিসাব শুরু হয়নি, সেই মাসের summary-তে সংখ্যাগুলো ০ আর “হিসাব নেই” লেখা থাকবে।",
+            "মাস শেষে client-কে পাঠানোর জন্য “বর্ডার তালিকা” page-এর ওপরে “মাস-শেষ Summary PDF” বাটন আছে — আগে ওপরে মাস বেছে নিন, তারপর বাটনে চাপ দিলে ওই মাসের এক PDF নামবে: আয় (মোট আদায়), মোট খরচ, বাকি (আয় − খরচ), মোট বকেয়া ও কয়জনের, মোট অগ্রিম, মোট বর্ডার, ফ্ল্যাট, খালি সিট, আদায়ের মাধ্যম ভাগ (ক্যাশ, বিকাশ, নগদ), খরচের খাত ভাগ, আর বকেয়াদার তালিকা বড় থেকে ছোট সাজানো। বকেয়া লাল, অগ্রিম সবুজ অঙ্কে থাকবে। যে মাসে হিসাব শুরু হয়নি, সেই মাসের summary-তে হিসাবের সংখ্যাগুলো ০ আর “হিসাব নেই” লেখা থাকবে — তবে ওই মাসে খরচ তোলা থাকলে মোট খরচ, খরচের খাত ভাগ আর বাকি (আয় − খরচ) খরচ page-এর মতোই দেখাবে।",
           ],
         },
         {
@@ -8540,9 +8663,9 @@ function AdminGuideline() {
           heading: "নতুন Admin/Moderator যোগ করা",
           steps: [
             "সেটিংস → অ্যাডমিন ব্যবস্থাপনা → “Admin যোগ করুন” box-এ যান।",
-            "Name, Email, Login Password আর Role (Admin বা Moderator) বসিয়ে “Add” চাপুন। Password কমপক্ষে ৬ অক্ষর, আপনিই বসিয়ে দেবেন।",
+            "Name, Email, Login Password আর Role (Admin বা Moderator) বসিয়ে “Add” চাপুন। Name বাধ্যতামূলক — নাম ছাড়া নিয়োগ হবে না। Password কমপক্ষে ৬ অক্ষর, আপনিই বসিয়ে দেবেন।",
             "তারপর email আর password তাঁকে বুঝিয়ে দিন — তিনি শুধু login করবেন, নিজে account খুলতে হবে না।",
-            "ওই email-এ আগেই account থাকলে নিরাপত্তার জন্য নিয়োগ থেমে যাবে — ভূমিকাও যোগ হবে না, password-ও বদলাবে না, screen-এ তা জানিয়ে দেওয়া হবে। তখন account-টা সত্যিই তাঁর নিজের কিনা নিশ্চিত হয়ে, তিনি login page-এ “Password ভুলে গেছেন? Reset করুন” দিয়ে নিজের password বসানোর পর আবার নিয়োগের চেষ্টা করুন।",
+            "ওই email-এ আগেই account থাকলে (যেমন আগের চেষ্টায় account তৈরি হয়ে নিয়োগ আটকে ছিল) “Add” আবার চাপলেই নিয়োগ শেষ হয়ে যাবে — তবে password বদলাবে না, আগের password দিয়েই login হবে; password ভুলে গেলে তিনি login page-এ “Password ভুলে গেছেন? Reset করুন” দিয়ে নিজে বসিয়ে নেবেন। আর email-টা আগেই Admin/Moderator তালিকায় থাকলে নিয়োগ থেমে যাবে — তখন তালিকা থেকে ভূমিকা বদল বা চালু/বন্ধ করুন, বিদ্যমান সদস্যের password এখান থেকে কখনো বদলাবে না।",
           ],
         },
         {
@@ -8612,7 +8735,10 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const [ticketBusy, setTicketBusy] = useState(false);
   const me: Boarder | undefined = state.boarders.find((b: Boarder) => b.id === boarderId);
 
-  if (cloudMode ? !pinSet && !me : !state.settings.pin) {
+  // pinSet null = public তথ্য এখনো আসেনি/আসতে ব্যর্থ — তখনও
+  // login form খোলা থাকবে, PIN যাচাই database-ই করবে। শুধু
+  // নিশ্চিতভাবে PIN সেট না থাকলেই (false) পোর্টাল বন্ধ দেখাবে।
+  if (cloudMode ? pinSet === false && !me : !state.settings.pin) {
     return (
       <EmptyState icon={KeyRound} title="বর্ডার পোর্টাল"
         text="পোর্টাল এখনো চালু হয়নি। অনুগ্রহ করে অফিসে যোগাযোগ করুন।" />
@@ -8696,7 +8822,14 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
     .filter((p: Payment) => p.boarderId === me.id)
     .sort((a: Payment, b: Payment) => b.date.localeCompare(a.date));
   const totalPaid = myPayments.reduce((s: number, p: Payment) => s + p.amount, 0);
-  const currentDue = myEntries.length ? dueOf(myEntries[0]) : 0;
+  // বর্তমান বকেয়া চলতি/সর্বশেষ অতীত মাস থেকে, ভবিষ্যৎ মাস থেকে নয়
+  const portalNow = new Date();
+  const portalCurOrder = portalNow.getFullYear() * 12 + (portalNow.getMonth() + 1);
+  const currentEntry = myEntries.find((e: BillingEntry) => {
+    const m = state.months.find((x: BillingMonth) => x.id === e.monthId);
+    return m && monthOrderOf(m) <= portalCurOrder;
+  });
+  const currentDue = currentEntry ? dueOf(currentEntry) : 0;
   const myFloor = floorOf(me.flatNumber);
   const myTickets = state.tickets.filter((t: Ticket) => t.boarderId === me.id);
   const myMoneyRequests = ((state.moneyRequests || []) as MoneyRequest[])
@@ -8731,7 +8864,14 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
     let total = thisMonthMeals
       .filter((x) => x.date <= today)
       .reduce((sum, x) => sum + x.count, 0);
-    if (me.dining && today >= AUTO_MEAL_START) {
+    // লক মাসে বা এই মাসে ডাইনিং বন্ধ থাকলে entry-না-থাকা দিনে
+    // ভুয়া ২ মিল যোগ হবে না
+    const mm = state.months.find(
+      (m: BillingMonth) => m.year === todayY && m.month === todayM);
+    const meEntry = mm ? state.entries.find((e: BillingEntry) =>
+      e.monthId === mm.id && e.boarderId === me.id) : undefined;
+    if (me.dining && meEntry?.diningEnabled !== false &&
+        !mm?.locked && today >= AUTO_MEAL_START) {
       const join = /^\d{4}-\d{2}-\d{2}$/.test(me.joinDate || "")
         ? me.joinDate : "";
       const autoFrom = /^\d{4}-\d{2}-\d{2}$/.test(me.mealAutoFrom || "")
@@ -8804,8 +8944,8 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
           glow={currentDue > 0 ? "bg-rose-300/30" : "bg-emerald-300/30"} />
       </div>
 
-      {myEntries.length > 0 && (() => {
-        const e = myEntries[0];
+      {currentEntry && (() => {
+        const e = currentEntry;
         const m = state.months.find((x: BillingMonth) => x.id === e.monthId);
         const due = dueOf(e);
         return (
@@ -8999,9 +9139,9 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
               .replace(/[^0-9.]/g, "")) || 0);
           if (amount <= 0) { showToast("টাকার পরিমাণ ঠিকমতো বসান।"); return; }
           if (mrTrxId.trim().length < 4) { showToast("Transaction ID ঠিকমতো বসান — বিকাশ/নগদের message-এ ID-টা পাবেন।"); return; }
-          if (mrSender.replace(/\D/g, "").length < 6) { showToast("যে নম্বর থেকে টাকা পাঠিয়েছেন সেই নম্বরটা বসান।"); return; }
+          if (digitsOf(mrSender).length < 6) { showToast("যে নম্বর থেকে টাকা পাঠিয়েছেন সেই নম্বরটা বসান।"); return; }
           setMrBusy(true);
-          const ok = await onMoneyRequest(amount, mrMethod, mrTrxId.trim(), mrSender.trim(), mrNote.trim());
+          const ok = await onMoneyRequest(amount, mrMethod, mrTrxId.trim(), enDigits(mrSender.trim()), mrNote.trim());
           setMrBusy(false);
           if (ok) { setMrAmount(""); setMrTrxId(""); setMrSender(""); setMrNote(""); }
         }}>
@@ -9112,7 +9252,9 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             <p className="text-slate-600">এখন কোনো নোটিশ নেই। অফিস থেকে ঘোষণা দিলে এখানে দেখা যাবে।</p>
           ) : (
           <div className="space-y-3">
-            {state.notices.map((n: any) => (
+            {[...state.notices]
+              .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)))
+              .map((n: any) => (
               <div key={n.id} className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 p-4 pl-5 ring-1 ring-amber-100">
                 <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-amber-400 to-orange-600" />
                 <b className="text-slate-900">{n.title}</b>
