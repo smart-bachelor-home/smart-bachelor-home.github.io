@@ -8800,11 +8800,9 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
         ) : (
           <>
             <p className="mb-4 text-[15px] leading-relaxed text-slate-600">
-              মিল <b className="text-slate-900">auto চালু</b> থাকে — প্রতিদিন দুপুর + রাত
-              নিজে থেকে হিসাবে জমে, প্রতিদিন মিল দিতে হবে না। যেদিন খাবেন না,
-              তারিখ বেছে শুধু সেই দিনের দুপুর বা রাত বন্ধ করে দিন; আবার চালুও
-              করতে পারবেন। বিগত তারিখের মিল বদলানো যায় না — ভুল থাকলে অফিসে জানান
-              {mealMonth ? <>। ডাইনিং চার্জ = মিল × {money(mealMonth.mealRate)}</> : ""}।
+              মিল <b className="text-slate-900">auto চালু</b> থাকে — প্রতিদিন দুপুর+রাত নিজে থেকে জমে।
+              <br />
+              যেদিন খাবেন না, তারিখ বেছে শুধু সেই বেলার মিল বন্ধ করে দিন।
             </p>
             <label className="mb-3 block max-w-xs">
               <span className={labelClsCompact}>কোন তারিখের মিল?</span>
