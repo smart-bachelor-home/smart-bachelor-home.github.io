@@ -3174,7 +3174,7 @@ export default function Page() {
                 </div>
               </div>
               <p className="relative mt-3 rounded-xl bg-white/10 px-3.5 py-2 text-[13px] font-medium leading-relaxed text-teal-50 ring-1 ring-white/20">
-                এখানে পাসওয়ার্ড নেই, তথ্য এই ব্রাউজারেই থাকে। নিয়মিত ব্যাকআপ নিন।
+                এখানে পাসওয়ার্ড নেই। মাঝে মাঝে ব্যাকআপ নিয়ে রাখুন।
               </p>
             </div>
             <div className="stagger space-y-2.5 p-5">
@@ -4406,7 +4406,7 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
             {lastBackupAt
               ? `শেষ ব্যাকআপ নিয়েছেন ${fmtDate(lastBackupAt.slice(0, 10))}।`
               : "এখনো কোনো ব্যাকআপ নেওয়া হয়নি।"}{" "}
-            তথ্য এই ব্রাউজারেই থাকে — ব্রাউজার মুছে গেলে হিসাব হারিয়ে যাবে।
+            মাঝে মাঝে ব্যাকআপ নিয়ে রাখলে হিসাবের একটা কপি নিজের কাছে থাকে।
             </span>
           </p>
           <button className={btnPrimary} onClick={() => goTab("settings")}>
