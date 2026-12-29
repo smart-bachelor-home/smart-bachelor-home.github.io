@@ -630,9 +630,9 @@ const btnAccent =
 const btnGhost =
   "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 sm:px-5 font-bold text-slate-700 shadow-sm transition hover:border-teal-300 hover:text-teal-800 hover:shadow active:scale-[0.98] disabled:opacity-50";
 const cardCls =
-  "rounded-3xl border border-white/70 bg-white/95 p-4 shadow-[0_12px_40px_-18px_rgba(8,47,73,0.30)] ring-1 ring-slate-900/[0.04] sm:p-6";
+  "rounded-2xl border border-white/70 bg-white/95 p-3.5 shadow-[0_10px_32px_-18px_rgba(8,47,73,0.30)] ring-1 ring-slate-900/[0.04] sm:p-5";
 const tableWrapCls =
-  "overflow-x-auto rounded-3xl border border-white/70 bg-white shadow-[0_16px_44px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]";
+  "overflow-x-auto rounded-2xl border border-white/70 bg-white shadow-[0_12px_36px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04]";
 const theadCls =
   "bg-gradient-to-r from-[#0a2e4a] via-[#0b4a56] to-[#0e7c6b] text-left text-white";
 
@@ -728,7 +728,7 @@ function StatCard({ icon: Icon, label, value, sub, tile, glow, onClick, classNam
       </div>
     </>
   );
-  const cls = `card-lift relative overflow-hidden rounded-2xl border border-white/70 bg-white/95 p-3 shadow-[0_12px_36px_-18px_rgba(8,47,73,0.32)] ring-1 ring-slate-900/[0.04] sm:rounded-3xl sm:p-5 ${className}`;
+  const cls = `card-lift relative overflow-hidden rounded-2xl border border-white/70 bg-white/95 p-3 shadow-[0_10px_30px_-18px_rgba(8,47,73,0.32)] ring-1 ring-slate-900/[0.04] sm:p-4 ${className}`;
   return onClick ? (
     <button type="button" onClick={onClick} aria-label={`${label} — লিস্ট দেখুন`}
       className={`group w-full cursor-pointer text-left transition hover:ring-teal-600/30 active:scale-[0.98] ${cls}`}>
@@ -743,12 +743,12 @@ function StatCard({ icon: Icon, label, value, sub, tile, glow, onClick, classNam
 function PageTitle({ icon: Icon, title, sub, chip = "from-teal-600 to-emerald-600" }: any) {
   return (
     <div className="flex items-start gap-2.5 sm:gap-3.5">
-      <span className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${chip} text-white shadow-lg shadow-teal-700/25 sm:h-12 sm:w-12 sm:rounded-2xl [&_svg]:h-5 [&_svg]:w-5 sm:[&_svg]:h-6 sm:[&_svg]:w-6`}>
+      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${chip} text-white shadow-md shadow-teal-700/25 sm:h-11 sm:w-11 [&_svg]:h-5 [&_svg]:w-5 sm:[&_svg]:h-[22px] sm:[&_svg]:w-[22px]`}>
         <Icon size={24} />
       </span>
       <div className="min-w-0">
-        <h1 className="text-[21px] font-bold leading-tight tracking-tight text-slate-900 sm:text-3xl">{title}</h1>
-        {sub && <div className="mt-0.5 text-sm leading-snug text-slate-600 sm:text-[15px]">{sub}</div>}
+        <h1 className="text-[20px] font-bold leading-tight tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
+        {sub && <div className="mt-0.5 text-[13px] leading-snug text-slate-500 sm:text-sm">{sub}</div>}
       </div>
     </div>
   );
@@ -757,7 +757,7 @@ function PageTitle({ icon: Icon, title, sub, chip = "from-teal-600 to-emerald-60
 /** Friendly empty state. */
 function EmptyState({ icon: Icon, title, text, children }: any) {
   return (
-    <div className={`${cardCls} animate-rise py-8 text-center sm:py-12`}>
+    <div className={`${cardCls} animate-rise py-6 text-center sm:py-8`}>
       <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-[18px] bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-xl shadow-emerald-600/30 sm:h-[72px] sm:w-[72px] sm:rounded-[22px] [&_svg]:h-7 [&_svg]:w-7 sm:[&_svg]:h-[34px] sm:[&_svg]:w-[34px]">
         <Icon size={34} />
       </span>
@@ -2604,10 +2604,10 @@ export default function Page() {
   // ---------- Public landing ----------
   if (view === "home") {
     const facilities = [
-      { icon: BedDouble, title: "আরামে থাকা", text: "পরিপাটি রুমে নিজের মতো করে গুছিয়ে থাকুন — দিনের শেষে শান্তিতে ফেরার ঠিকানা।", tile: "from-teal-500 to-emerald-600", glow: "bg-emerald-400/25" },
-      { icon: UtensilsCrossed, title: "ডাইনিং ব্যবস্থা", text: "প্রতিদিনের খাবারের হিসাব মিল অনুযায়ী — যত মিল, তত হিসাব, একদম স্বচ্ছ।", tile: "from-amber-500 to-orange-600", glow: "bg-orange-400/25" },
-      { icon: Wifi, title: "ওয়াইফাই সংযোগ", text: "পড়াশোনা, কাজ আর যোগাযোগের জন্য ইন্টারনেট সংযোগের সুবিধা।", tile: "from-sky-500 to-blue-600", glow: "bg-sky-400/25" },
-      { icon: ShieldCheck, title: "যত্ন ও পরিচ্ছন্নতা", text: "পরিচ্ছন্ন পরিবেশ আর যত্নে পরিচালিত আবাসন — হিসাব থেকে নোটিশ, সব সাজানো।", tile: "from-violet-500 to-purple-600", glow: "bg-violet-400/25" },
+      { icon: BedDouble, title: "আরামে থাকা", text: "পরিপাটি রুমে গুছিয়ে থাকুন।", tile: "from-teal-500 to-emerald-600", glow: "bg-emerald-400/25" },
+      { icon: UtensilsCrossed, title: "ডাইনিং ব্যবস্থা", text: "যত মিল, তত হিসাব — স্বচ্ছ।", tile: "from-amber-500 to-orange-600", glow: "bg-orange-400/25" },
+      { icon: Wifi, title: "ওয়াইফাই সংযোগ", text: "পড়াশোনা ও কাজের জন্য ইন্টারনেট।", tile: "from-sky-500 to-blue-600", glow: "bg-sky-400/25" },
+      { icon: ShieldCheck, title: "যত্ন ও পরিচ্ছন্নতা", text: "পরিচ্ছন্ন, যত্নে পরিচালিত আবাসন।", tile: "from-violet-500 to-purple-600", glow: "bg-violet-400/25" },
     ];
     const pubSettings = CLOUD_MODE && publicSettings && !actor
       ? { ...state.settings, ...publicSettings }
@@ -2624,7 +2624,7 @@ export default function Page() {
         {header}{storageBanner}
         <main className="mx-auto max-w-6xl px-3 pb-10 sm:px-4 sm:pb-16">
           {/* Hero */}
-          <section className="animate-rise relative mt-3 overflow-hidden rounded-[24px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-4 py-6 text-center text-white shadow-[0_28px_60px_-24px_rgba(6,60,60,0.65)] sm:mt-5 sm:rounded-[30px] sm:px-10 sm:py-16">
+          <section className="animate-rise relative mt-3 overflow-hidden rounded-[24px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-4 py-6 text-center text-white shadow-[0_28px_60px_-24px_rgba(6,60,60,0.65)] sm:mt-5 sm:rounded-[30px] sm:px-10 sm:py-10">
             <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-50" />
             <span aria-hidden className="animate-float pointer-events-none absolute -left-14 -top-14 h-52 w-52 rounded-full bg-teal-300/25 blur-3xl" />
             <span aria-hidden className="animate-float pointer-events-none absolute -bottom-20 -right-10 h-64 w-64 rounded-full bg-amber-400/30 blur-3xl" />
@@ -2633,11 +2633,11 @@ export default function Page() {
               <span className="glass inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-teal-50 sm:px-3.5 sm:py-1.5 sm:text-[13px]">
                 <Sparkles size={15} className="text-amber-300" /> পরিচালিত ব্যাচেলর আবাসন
               </span>
-              <h1 className="mx-auto mt-3 max-w-2xl text-[27px] font-bold leading-[1.18] tracking-tight sm:mt-5 sm:text-5xl sm:leading-[1.15]">
+              <h1 className="mx-auto mt-3 max-w-2xl text-[27px] font-bold leading-[1.18] tracking-tight sm:mt-4 sm:text-4xl sm:leading-[1.15]">
                 স্মার্ট ব্যাচেলর হোমে <span className="bg-gradient-to-r from-amber-300 to-orange-300 bg-clip-text text-transparent">স্বাগতম</span>
               </h1>
               <p className="mx-auto mt-2.5 max-w-2xl text-[15px] leading-relaxed text-teal-50/95 sm:mt-4 sm:text-[17px]">
-                থাকা, ডাইনিং আর ওয়াইফাই — সব এক ঠিকানায়। নিজের হিসাব দেখুন পোর্টালেই, যেকোনো সময়, যেকোনো জায়গা থেকে।
+                থাকা, ডাইনিং আর ওয়াইফাই — সব এক ঠিকানায়।
               </p>
               <div className="mt-5 grid grid-cols-2 gap-2.5 sm:mt-8 sm:flex sm:flex-wrap sm:justify-center sm:gap-3">
                 <button className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-3 text-[16px] font-bold text-white shadow-xl shadow-orange-600/35 transition hover:brightness-110 active:scale-[0.98] sm:px-7" onClick={() => setView("portal")}>
@@ -2650,24 +2650,13 @@ export default function Page() {
                   <BookOpen size={19} /> গাইডলাইন বুক
                 </button>
               </div>
-              <div className="mx-auto mt-5 grid max-w-lg grid-cols-3 gap-2 text-center sm:mt-9 sm:gap-3">
-                {[
-                  { icon: BedDouble, label: "থাকা" },
-                  { icon: UtensilsCrossed, label: "ডাইনিং" },
-                  { icon: Wifi, label: "ওয়াইফাই" },
-                ].map((x) => (
-                  <span key={x.label} className="glass flex items-center justify-center gap-1.5 rounded-2xl px-2 py-2 text-sm font-bold sm:py-2.5">
-                    <x.icon size={16} className="text-amber-300" /> {x.label}
-                  </span>
-                ))}
-              </div>
             </div>
           </section>
 
           {/* Facilities */}
           <section className="stagger mt-3.5 grid grid-cols-2 gap-2.5 sm:mt-6 sm:gap-4 lg:grid-cols-4">
             {facilities.map((f) => (
-              <div key={f.title} className="card-lift relative overflow-hidden rounded-3xl border border-white/70 bg-white/95 p-3.5 shadow-[0_14px_40px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04] sm:p-6">
+              <div key={f.title} className="card-lift relative overflow-hidden rounded-2xl border border-white/70 bg-white/95 p-3.5 shadow-[0_12px_32px_-20px_rgba(8,47,73,0.35)] ring-1 ring-slate-900/[0.04] sm:p-5">
                 <span aria-hidden className={`pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full ${f.glow} blur-2xl`} />
                 <span className={`relative mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${f.tile} text-white shadow-lg sm:mb-4 sm:h-14 sm:w-14 sm:rounded-2xl [&_svg]:h-[21px] [&_svg]:w-[21px] sm:[&_svg]:h-[27px] sm:[&_svg]:w-[27px]`}>
                   <f.icon size={27} />
@@ -2754,12 +2743,11 @@ export default function Page() {
             </div>
           </section>
         </main>
-        <footer className="no-print bg-gradient-to-r from-[#07263d] via-[#0a4152] to-[#0c6e5f] py-6 pb-28 text-center text-white sm:py-8 sm:pb-8">
+        <footer className="no-print bg-gradient-to-r from-[#07263d] via-[#0a4152] to-[#0c6e5f] py-5 pb-24 text-center text-white sm:py-6 sm:pb-6">
           <p className="flex items-center justify-center gap-2 text-lg font-bold">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 shadow"><Building2 size={17} /></span>
             স্মার্ট ব্যাচেলর হোম
           </p>
-          <p className="mt-1 text-sm text-teal-100/85">পরিচালিত ব্যাচেলর আবাসন · থাকা · ডাইনিং · ওয়াইফাই</p>
         </footer>
         {(pubSettings.phone || pubSettings.whatsapp) && (
           <div className="no-print fixed inset-x-0 bottom-0 z-40 flex gap-2.5 border-t border-white/60 bg-white/90 p-3 shadow-[0_-10px_30px_-14px_rgba(8,47,73,0.4)] backdrop-blur sm:hidden">
@@ -2838,7 +2826,7 @@ export default function Page() {
             <ArrowLeft size={17} /> বর্ডার পোর্টালে ফিরুন
           </button>
           {regDoneName ? (
-            <div className={`${cardCls} animate-rise py-8 text-center sm:py-12`}>
+            <div className={`${cardCls} animate-rise py-6 text-center sm:py-8`}>
               <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-[18px] bg-gradient-to-br from-emerald-500 to-green-600 text-white shadow-xl shadow-emerald-600/30 sm:h-[72px] sm:w-[72px] sm:rounded-[22px]">
                 <CheckCircle2 size={34} />
               </span>
@@ -2863,7 +2851,7 @@ export default function Page() {
             <>
               <div className="mb-4">
                 <PageTitle icon={ClipboardList} title="স্মার্ট হোমে যোগ দিন" chip="from-teal-600 to-emerald-600"
-                  sub="নতুন বর্ডার হিসেবে নিজের তথ্য দিয়ে যোগ দিন। অফিস approve করলে WhatsApp-এ আপনার User ID ও login PIN পাঠানো হবে।" />
+                  sub="তথ্য দিয়ে যোগ দিন — approve হলে WhatsApp-এ User ID ও PIN যাবে।" />
               </div>
               <BoarderForm
                 initial={null}
@@ -3406,7 +3394,7 @@ export default function Page() {
         </div>
       </nav>
 
-      <main className="mx-auto max-w-6xl px-3 py-4 pb-28 md:px-4 md:py-6 md:pb-16">
+      <main className="mx-auto max-w-6xl px-3 py-3.5 pb-28 md:px-4 md:py-5 md:pb-12">
         {CLOUD_MODE && syncError && (
           <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 px-4 py-3 font-medium text-red-800 ring-1 ring-red-200">
             <span className="min-w-0 flex-1">{syncError}</span>
@@ -3600,10 +3588,10 @@ export default function Page() {
             ? state.audit
             : state.audit.filter((a) => calMonthKey(a.at) === auditMonth);
           return (
-          <div className="animate-rise space-y-3.5 sm:space-y-5">
+          <div className="animate-rise space-y-3 sm:space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <PageTitle icon={ScrollText} title="Admin Log" chip="from-violet-500 to-purple-600"
-                sub="কে কখন কী বদলালেন — নামসহ। মাস বেছে বিগত মাসের log-ও দেখা যাবে।" />
+                sub="কে কখন কী বদলালেন।" />
               <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
               <MonthSelect value={auditMonth} onChange={setAuditMonth}
                 options={calendarMonthOptions(state.audit.map((a) => a.at))} />
@@ -4338,10 +4326,10 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
   };
 
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Users} title="বর্ডার তালিকা"
-          sub={<>{selMonthLabel}-এর হিসাব · মাস বদলে বিগত মাসের হিসাবও দেখা যাবে।</>} />
+          sub={<>{selMonthLabel}-এর হিসাব</>} />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={selMonthId || month?.id || `cal:${selMonthKey}`}
             onChange={setSelMonthId}
@@ -4607,7 +4595,6 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                   </button>
                 ))}
               </div>
-              <p className="mt-3 text-sm text-slate-500">কারো ওপর চাপ দিলে তাঁর বিস্তারিত হিসাব খুলবে।</p>
             </>
           )}
         </Modal>
@@ -4643,7 +4630,6 @@ function MainBoarderList({ state, actor, month: globalMonth, paidOf, diningOf, d
                   </button>
                 ))}
               </div>
-              <p className="mt-3 text-sm text-slate-500">কারো ওপর চাপ দিলে তাঁর বিস্তারিত হিসাব খুলবে।</p>
             </>
           )}
         </Modal>
@@ -5070,10 +5056,10 @@ function FlatsView({ state, arrangement, onAddBoarder, onEditBoarder, goLedgerFl
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
   return (
-    <div className="animate-rise space-y-4 sm:space-y-7">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Building2} title="ফ্ল্যাট/রুম অনুযায়ী" chip="from-sky-500 to-blue-600"
-          sub={<>তলা → ফ্ল্যাট → রুম অনুযায়ী সাজানো। আদায়/বকেয়া {selMonthLabel}-এর।</>} />
+          sub={<>আদায়/বকেয়া {selMonthLabel}-এর</>} />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={selMonthId || month?.id || `cal:${selMonthKey}`}
             onChange={setSelMonthId}
@@ -5342,7 +5328,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
   );
 
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={ClipboardList} title="মাসিক হিসাব" chip="from-amber-500 to-orange-600"
           sub={<>
@@ -5919,7 +5905,7 @@ function BoarderForm({ initial, state, onClose, onSave, title, submitLabel, inli
             <Avatar name={name || "?"} photo={photo} size="lg" />
             <div className="min-w-0 flex-1">
               <p className="font-bold text-slate-800">বর্ডারের ছবি <span className="text-sm font-semibold text-slate-500">(ঐচ্ছিক)</span></p>
-              <p className="text-sm text-slate-500">ছবি নিজে থেকে ছোট করে রাখা হবে, হিসাব ভারী হবে না। ছবি না থাকলে নামের প্রথম অক্ষর দেখাবে।</p>
+              <p className="text-sm text-slate-500">ছবি না থাকলে নামের প্রথম অক্ষর দেখাবে।</p>
               {photoError && <p className="mt-1 text-sm font-bold text-red-700">{photoError}</p>}
             </div>
             <div className="flex gap-2">
@@ -6474,7 +6460,7 @@ function MealListView({ state, showToast, onSaveMealRate, onStartMonth }: any) {
   };
 
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <MonthSelect value={monthKey}
           onChange={(v: string) => { setMonthKey(v); setRateInput(null); setConfirmRate(false); }}
@@ -6774,10 +6760,10 @@ function ExpensesView({ state, actorName, onSave, onDelete, showToast }: any) {
   };
 
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={ShoppingBasket} title="খরচের হিসাব" chip="from-rose-500 to-red-600"
-          sub="বাজার, গ্যাস, মেরামতসহ বাসার সব খরচ। মাস বেছে বিগত মাসের খরচও দেখা যাবে।" />
+          sub="বাসার সব খরচ।" />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={monthKey}
             onChange={(v: string) => { setMonthKey(v); resetForm(v); }}
@@ -6983,10 +6969,10 @@ function NoticesView({ state, actor, onAdd, onDelete, showToast }: any) {
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Bell} title="নোটিশ বোর্ড" chip="from-amber-500 to-orange-600"
-          sub="বর্ডাররা পোর্টালে দেখতে পাবেন। মাস বেছে বিগত মাসের নোটিশও দেখা যাবে।" />
+          sub="বর্ডাররা পোর্টালে দেখতে পাবেন।" />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={monthFilter} onChange={setMonthFilter}
             options={calendarMonthOptions(state.notices.map((n: any) => n.createdAt))} />
@@ -7126,10 +7112,10 @@ function TicketsView({ state, boarderById, onUpdate, onApproveMoney, onRejectMon
     } catch { showToast("PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।"); }
   };
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle icon={Mailbox} title="চিঠি বক্স" chip="from-rose-500 to-red-600"
-          sub="বর্ডারদের অভিযোগ, Send Money Request আর নতুন registration request — সব চিঠি এখানে আসবে। মাস বেছে বিগত মাসেরগুলোও দেখা যাবে।" />
+          sub="সব চিঠি এখানে আসবে।" />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <MonthSelect value={monthFilter} onChange={setMonthFilter}
             options={calendarMonthOptions([...state.tickets.map((t: Ticket) => t.createdAt), ...(state.moneyRequests || []).map((r: MoneyRequest) => r.createdAt), ...(state.registrationRequests || []).map((r: RegistrationRequest) => r.createdAt)])} />
@@ -7669,9 +7655,9 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
   };
 
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <PageTitle icon={SettingsIcon} title="সেটিংস" chip="from-violet-500 to-purple-600"
-        sub="যোগাযোগের তথ্য, বর্ডার পোর্টালের PIN আর ব্যাকআপ।" />
+        sub="যোগাযোগ, PIN, ব্যাকআপ।" />
 
       <div className={cardCls}>
         <h2 className="mb-4 flex items-center gap-2.5 text-lg font-bold text-slate-900">
@@ -7761,7 +7747,7 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
         )
       )}
 
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-5 text-white shadow-[0_20px_48px_-22px_rgba(6,60,60,0.65)] sm:p-6">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-4 text-white shadow-[0_20px_48px_-22px_rgba(6,60,60,0.65)] sm:p-5">
         <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
         <span aria-hidden className="pointer-events-none absolute -right-14 -top-16 h-48 w-48 rounded-full bg-amber-400/25 blur-3xl" />
         <div className="relative">
@@ -7771,8 +7757,8 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
         </h2>
         <p className="mb-4 max-w-2xl text-sm leading-relaxed text-teal-50/95">
           {cloudMode
-            ? "সপ্তাহে বা মাসে একবার ব্যাকআপ রাখুন। ফিরিয়ে আনলে অনলাইনের হিসাব বদলে যাবে, তবে বর্ডার পোর্টালের PIN বদলাবে না — PIN database-এ আলাদা থাকে, বদলাতে হলে ওপরের PIN ঘর থেকে বদলান।"
-            : "তথ্য এই ব্রাউজারেই থাকে। সপ্তাহে একবার ব্যাকআপ রাখুন (ফাইলে PIN-সহ সব তথ্য থাকে)।"}
+            ? "সপ্তাহে বা মাসে একবার ব্যাকআপ রাখুন। ফিরিয়ে আনলে হিসাব বদলাবে, PIN বদলাবে না।"
+            : "সপ্তাহে একবার ব্যাকআপ রাখুন।"}
         </p>
         <div className="flex flex-wrap gap-2.5">
           <button className={btnAccent} onClick={exportBackup}>
@@ -8023,7 +8009,7 @@ function GuideBookView({ title, subtitle, categories, footer }: {
   footer?: ReactNode;
 }) {
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] px-4 py-4 text-white shadow-[0_24px_52px_-22px_rgba(6,60,60,0.65)] sm:rounded-[28px] sm:px-7 sm:py-6">
         <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
         <div className="relative flex flex-wrap items-center justify-between gap-4">
@@ -8052,7 +8038,7 @@ function GuideBookView({ title, subtitle, categories, footer }: {
             {c.title}
           </h2>
           {c.intro && <p className="mt-2 leading-relaxed text-slate-600">{c.intro}</p>}
-          <div className="mt-3 space-y-4 sm:mt-4 sm:space-y-5">
+          <div className="mt-3 space-y-3 sm:mt-4 sm:space-y-4">
             {c.items.map((item) => (
               <div key={item.heading}>
                 <h3 className="mb-2 font-bold text-teal-900">{item.heading}</h3>
@@ -8798,7 +8784,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const accountMealTotal = mealEntry ? mealEntry.mealCount : null;
 
   return (
-    <div className="animate-rise space-y-3.5 sm:space-y-5">
+    <div className="animate-rise space-y-3 sm:space-y-4">
       <div className="relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#07263d] via-[#0a4a56] to-[#0e7c6b] p-4 text-white shadow-[0_24px_52px_-22px_rgba(6,60,60,0.65)] sm:rounded-[28px] sm:p-7">
         <span aria-hidden className="hero-pattern pointer-events-none absolute inset-0 opacity-40" />
         <span aria-hidden className="animate-float pointer-events-none absolute -right-14 -top-20 h-56 w-56 rounded-full bg-amber-400/25 blur-3xl" />
