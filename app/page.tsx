@@ -1261,7 +1261,10 @@ export default function Page() {
       }
     };
     // Reset/invite links land here with type=recovery|invite in the hash.
-    if (/type=(recovery|invite)/.test(window.location.hash)) {
+    // Expired/used links land with error params instead — still show the
+    // set-password screen so the person can request a fresh link.
+    if (/type=(recovery|invite)/.test(window.location.hash) ||
+        /[#?&]error(_code|_description)?=/.test(window.location.hash + window.location.search)) {
       setPasswordRecovery(true);
     }
     supabase().auth.getSession().then(({ data }) => handleSession(Boolean(data.session)));
@@ -2479,6 +2482,26 @@ export default function Page() {
     </div>
   ) : null;
 
+  // ---------- Password reset / invite link: set a new password ----------
+  if (CLOUD_MODE && passwordRecovery) {
+    return (
+      <div className="min-h-screen">
+        {header}{storageBanner}
+        <main className="mx-auto max-w-md px-3 py-3 sm:px-4 sm:py-6">
+          <SetPasswordForm
+            showToast={showToast}
+            onDone={() => {
+              setPasswordRecovery(false);
+              window.history.replaceState(null, "", window.location.pathname);
+              setView("editor");
+            }}
+          />
+        </main>
+        {toastEl}
+      </div>
+    );
+  }
+
   // ---------- Public landing ----------
   if (view === "home") {
     const facilities = [
@@ -3004,25 +3027,6 @@ export default function Page() {
             }}
             showToast={showToast}
             onRegister={() => { setRegDoneName(null); setView("register"); }}
-          />
-        </main>
-        {toastEl}
-      </div>
-    );
-  }
-
-  // ---------- Password reset / invite link: set a new password ----------
-  if (CLOUD_MODE && passwordRecovery) {
-    return (
-      <div className="min-h-screen">
-        {header}{storageBanner}
-        <main className="mx-auto max-w-md px-3 py-3 sm:px-4 sm:py-6">
-          <SetPasswordForm
-            showToast={showToast}
-            onDone={() => {
-              setPasswordRecovery(false);
-              window.history.replaceState(null, "", window.location.pathname);
-            }}
           />
         </main>
         {toastEl}
@@ -7318,7 +7322,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       showToast("তাঁর জন্য কমপক্ষে ৬ অক্ষরের password বসান।"); return;
     }
     if ((editors || []).some((r) => r.email.toLowerCase() === email)) {
-      showToast("এই email আগেই তালিকায় আছে — উপরের তালিকা থেকে ভূমিকা বদল বা চালু/বন্ধ করুন। Password বদলাতে তিনি login পেজে “Password ভুলে গেছেন?” ব্যবহার করবেন।");
+      showToast("এই email আগেই তালিকায় আছে — উপরের তালিকা থেকে ভূমিকা বদল বা চালু/বন্ধ করুন। Password বদলাতে তিনি login পেজে “Password ভুলে গেছেন? Reset করুন” ব্যবহার করবেন।");
       return;
     }
     if (!confirm(`${email}-কে ${newRole} হিসেবে যোগ করবেন?\n\nআপনার বসানো password দিয়েই তাঁর account তৈরি হবে — email আর password-টা তাঁকে বুঝিয়ে দিতে হবে।`)) return;
@@ -7346,7 +7350,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
       return;
     }
     if (account === "already-registered") {
-      showToast("এই email-এ আগেই account আছে — নিরাপত্তার জন্য নিয়োগ থামানো হলো। Account-টা সত্যিই তাঁর নিজের কিনা নিশ্চিত হয়ে, তিনি login পেজে “Password ভুলে গেছেন?” দিয়ে নিজের password বসানোর পর আবার চেষ্টা করুন।");
+      showToast("এই email-এ আগেই account আছে — নিরাপত্তার জন্য নিয়োগ থামানো হলো। Account-টা সত্যিই তাঁর নিজের কিনা নিশ্চিত হয়ে, তিনি login পেজে “Password ভুলে গেছেন? Reset করুন” দিয়ে নিজের password বসানোর পর আবার চেষ্টা করুন।");
       setNewPassword("");
       setBusy(false);
       return;
@@ -7365,7 +7369,7 @@ function AdminManagement({ myEmail, showToast, onAudit }: any) {
         ? `${newRole} নিয়োগ সম্পন্ন। এই email আর আপনার বসানো password দিয়ে তিনি এখনই login করতে পারবেন — দুটোই তাঁকে বুঝিয়ে দিন।`
         : account === "confirmation-needed"
           ? `${newRole} নিয়োগ সম্পন্ন। তাঁর email-এ confirmation link পাঠানো হয়েছে — link-এ চাপলেই আপনার বসানো password দিয়ে login করতে পারবেন। Email আর password তাঁকে বুঝিয়ে দিন।`
-          : `${newRole} নিয়োগ সম্পন্ন। এই email-এ আগেই account ছিল, তাই password বদলায়নি — আগের password দিয়েই login হবে (ভুলে গেলে login পেজে “Password ভুলে গেছেন?”)।`
+          : `${newRole} নিয়োগ সম্পন্ন। এই email-এ আগেই account ছিল, তাই password বদলায়নি — আগের password দিয়েই login হবে (ভুলে গেলে login পেজে “Password ভুলে গেছেন? Reset করুন”)।`
     );
     setNewName(""); setNewEmail(""); setNewPassword("");
     await reload();
@@ -7673,6 +7677,8 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
 
   const signIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -7686,14 +7692,23 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
     }
   };
 
-  const resetPassword = async () => {
-    if (!email.trim()) { showToast("আগে আপনার email লিখুন।"); return; }
-    const { error } = await supabase().auth.resetPasswordForEmail(email.trim(), {
+  const resetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = email.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean)) {
+      showToast("ঠিক email লিখুন।"); return;
+    }
+    setBusy(true);
+    const { error } = await supabase().auth.resetPasswordForEmail(clean, {
       redirectTo: window.location.origin + window.location.pathname,
     });
-    showToast(error
-      ? "Reset email পাঠানো যায়নি। আবার চেষ্টা করুন।"
-      : "Password বদলানোর link আপনার email-এ পাঠানো হয়েছে।");
+    setBusy(false);
+    if (error && /rate|limit|too many/i.test(error.message)) {
+      showToast("অনেকবার চেষ্টা হয়েছে — কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।");
+      return;
+    }
+    // নিরাপদ বার্তা: email তালিকায় আছে কিনা জানানো হয় না।
+    setResetSent(true);
   };
 
   return (
@@ -7706,13 +7721,43 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
             <KeyRound size={24} />
           </span>
           <div className="min-w-0">
-            <h1 className="text-xl font-bold leading-tight">অ্যাডমিন লগইন</h1>
+            <h1 className="text-xl font-bold leading-tight">{resetMode ? "Password reset করুন" : "অ্যাডমিন লগইন"}</h1>
             <p className="mt-0.5 text-[13px] leading-snug text-teal-50/95">
-              Email ও password দিয়ে ঢুকুন।
+              {resetMode ? "আপনার email-এ নতুন password বসানোর link যাবে।" : "Email ও password দিয়ে ঢুকুন।"}
             </p>
           </div>
         </div>
       </div>
+      {resetMode ? (
+        <form className="space-y-3 p-5" onSubmit={resetPassword}>
+          {resetSent ? (
+            <p className="rounded-2xl bg-emerald-50 px-4 py-3 font-medium leading-relaxed text-emerald-900 ring-1 ring-emerald-100">
+              এই email-এ account থাকলে password বদলানোর link পাঠানো হয়েছে।
+              Email-এর inbox দেখুন, না পেলে Spam/Junk folder-ও দেখুন।
+              Link-এ চাপ দিলে এই website-এই নতুন password বসানোর screen আসবে।
+            </p>
+          ) : (
+            <p className="text-sm leading-relaxed text-slate-600">
+              যে email দিয়ে login করেন সেটা লিখুন — ওই email-এ নতুন
+              password বসানোর link পাঠানো হবে।
+            </p>
+          )}
+          <label className="block">
+            <span className={labelClsCompact}>Email</span>
+            <input className={inputClsCompact} type="email" autoComplete="email" required
+              value={email} onChange={(e) => { setEmail(e.target.value); setResetSent(false); }}
+              placeholder="আপনার email" />
+          </label>
+          <button type="submit" disabled={busy}
+            className={`${btnPrimary} min-h-[48px] w-full text-[15px]`}>
+            {busy ? "পাঠানো হচ্ছে…" : resetSent ? "আবার link পাঠান" : "Reset link পাঠান"} <ArrowRight size={17} />
+          </button>
+          <button type="button" onClick={() => { setResetMode(false); setResetSent(false); }}
+            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-4 py-2 font-bold text-slate-700 transition hover:bg-slate-50 active:scale-[0.98]">
+            লগইনে ফিরুন
+          </button>
+        </form>
+      ) : (
       <form className="space-y-3 p-5" onSubmit={signIn}>
         {cloudError && (
           <p className="rounded-2xl bg-red-50 px-4 py-3 font-medium text-red-800 ring-1 ring-red-100">
@@ -7731,20 +7776,19 @@ function EditorLoginForm({ authChecked, cloudError, showToast }: any) {
             value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="আপনার password" />
         </label>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5">
-          <button type="submit" disabled={busy || !authChecked}
-            className={`${btnPrimary} min-h-[46px] flex-1 text-[15px]`}>
-            {busy ? "অপেক্ষা করুন…" : "লগইন করুন"} <ArrowRight size={17} />
-          </button>
-          <button type="button" onClick={resetPassword}
-            className="shrink-0 text-sm font-bold text-teal-800 underline-offset-2 hover:underline">
-            Password ভুলে গেছেন?
-          </button>
-        </div>
+        <button type="submit" disabled={busy || !authChecked}
+          className={`${btnPrimary} min-h-[48px] w-full text-[15px]`}>
+          {busy ? "অপেক্ষা করুন…" : "লগইন করুন"} <ArrowRight size={17} />
+        </button>
+        <button type="button" onClick={() => setResetMode(true)}
+          className="min-h-[48px] w-full rounded-xl border-2 border-teal-700/30 bg-teal-50 px-4 py-2.5 text-[15px] font-bold text-teal-900 transition hover:bg-teal-100 active:scale-[0.98]">
+          Password ভুলে গেছেন? Reset করুন
+        </button>
         <p className="text-center text-[13px] leading-relaxed text-slate-500">
           শুধু Admin-এর দেওয়া email ও password দিয়েই ঢোকা যাবে।
         </p>
       </form>
+      )}
     </div>
   );
 }
@@ -7756,6 +7800,10 @@ function SetPasswordForm({ showToast, onDone }: any) {
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
   const [busy, setBusy] = useState(false);
+  const [linkOk, setLinkOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    supabase().auth.getSession().then(({ data }) => setLinkOk(Boolean(data.session)));
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -7769,7 +7817,7 @@ function SetPasswordForm({ showToast, onDone }: any) {
     const { error } = await supabase().auth.updateUser({ password });
     setBusy(false);
     if (error) {
-      showToast("Password বসানো যায়নি — link-এর মেয়াদ শেষ হয়ে থাকতে পারে। Login পেজে “Password ভুলে গেছেন?” থেকে নতুন link নিন।");
+      showToast("Password বসানো যায়নি — link-এর মেয়াদ শেষ হয়ে থাকতে পারে। Login পেজে “Password ভুলে গেছেন? Reset করুন” থেকে নতুন link নিন।");
       return;
     }
     showToast("নতুন password বসানো হয়েছে। এখন থেকে এই password দিয়েই login করবেন।");
@@ -7793,6 +7841,19 @@ function SetPasswordForm({ showToast, onDone }: any) {
           </div>
         </div>
       </div>
+      {linkOk === false ? (
+        <div className="space-y-3 p-5">
+          <p className="rounded-2xl bg-red-50 px-4 py-3 font-medium leading-relaxed text-red-800 ring-1 ring-red-100">
+            এই link-এর মেয়াদ শেষ হয়ে গেছে বা link-টা আগেই ব্যবহার হয়েছে।
+            নতুন link নিতে login page-এ “Password ভুলে গেছেন? Reset করুন”
+            থেকে আবার email দিন।
+          </p>
+          <button type="button" onClick={onDone}
+            className={`${btnPrimary} min-h-[48px] w-full text-[15px]`}>
+            Login page-এ যান <ArrowRight size={17} />
+          </button>
+        </div>
+      ) : (
       <form className="space-y-3 p-5" onSubmit={submit}>
         <label className="block">
           <span className={labelClsCompact}>নতুন Password (কমপক্ষে ৬ অক্ষর)</span>
@@ -7811,6 +7872,7 @@ function SetPasswordForm({ showToast, onDone }: any) {
           {busy ? "অপেক্ষা করুন…" : "Password বসান"} <ArrowRight size={17} />
         </button>
       </form>
+      )}
     </div>
   );
 }
@@ -8059,7 +8121,7 @@ function AdminGuideline() {
           steps: [
             "প্রথম পেজ থেকে “অ্যাডমিন লগইন”-এ যান।",
             "Admin-এর দেওয়া email ও password বসিয়ে ঢুকুন। Login page থেকে নতুন account খোলা যায় না — যাঁকে email ও password দেওয়া হয়েছে, শুধু তিনিই ঢুকতে পারবেন।",
-            "Password ভুলে গেলে login page-এর “Password ভুলে গেছেন?” থেকে email-এ পাঠানো link দিয়ে নতুন password বসান।",
+            "Password ভুলে গেলে login page-এর বড় “Password ভুলে গেছেন? Reset করুন” বাটনে চাপ দিয়ে email লিখে “Reset link পাঠান” করুন। Email-এ (না পেলে Spam/Junk folder-এ) আসা link-এ চাপ দিলে এই website-এই নতুন password বসানোর screen আসবে — সেখানে নতুন password বসালেই হবে। Link-এর মেয়াদ শেষ হলে একইভাবে নতুন link নিন।",
             "ঢোকার পর ওপরে নিজের নাম ও ভূমিকা দেখা যাবে। কাজ শেষে “লগআউট” করে বেরিয়ে যান — logout করলেই এই browser থেকে হিসাব মুছে যাবে, অন্যের device-এ হিসাব রয়ে যাবে না। আসল হিসাব online-এই থাকে, পরের login-এ সেখান থেকে আসবে।",
           ],
         },
@@ -8392,7 +8454,7 @@ function AdminGuideline() {
             "সেটিংস → অ্যাডমিন ব্যবস্থাপনা → “Admin যোগ করুন” box-এ যান।",
             "Name, Email, Login Password আর Role (Admin বা Moderator) বসিয়ে “Add” চাপুন। Password কমপক্ষে ৬ অক্ষর, আপনিই বসিয়ে দেবেন।",
             "তারপর email আর password তাঁকে বুঝিয়ে দিন — তিনি শুধু login করবেন, নিজে account খুলতে হবে না।",
-            "ওই email-এ আগেই account থাকলে নিরাপত্তার জন্য নিয়োগ থেমে যাবে — ভূমিকাও যোগ হবে না, password-ও বদলাবে না, screen-এ তা জানিয়ে দেওয়া হবে। তখন account-টা সত্যিই তাঁর নিজের কিনা নিশ্চিত হয়ে, তিনি login page-এ “Password ভুলে গেছেন?” দিয়ে নিজের password বসানোর পর আবার নিয়োগের চেষ্টা করুন।",
+            "ওই email-এ আগেই account থাকলে নিরাপত্তার জন্য নিয়োগ থেমে যাবে — ভূমিকাও যোগ হবে না, password-ও বদলাবে না, screen-এ তা জানিয়ে দেওয়া হবে। তখন account-টা সত্যিই তাঁর নিজের কিনা নিশ্চিত হয়ে, তিনি login page-এ “Password ভুলে গেছেন? Reset করুন” দিয়ে নিজের password বসানোর পর আবার নিয়োগের চেষ্টা করুন।",
           ],
         },
         {
