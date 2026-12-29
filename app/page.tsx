@@ -1797,6 +1797,34 @@ export default function Page() {
     showToast(`সেটিংস সংরক্ষিত হয়েছে — মিল রেট ${money(patch.mealRate ?? month.mealRate)}, ওয়াইফাই ${money(patch.wifiAmount ?? month.wifiAmount)}। সবার হিসাবে এখনই যোগ হয়েছে।`);
   };
 
+  /** মিল লিস্ট page থেকে ওই মাসের মিল রেট বসানো/বদলানো
+   *  (মালিকের নির্দেশ 2026-12-30)। Admin/Moderator দুজনেই
+   *  পারবেন — মাসিক হিসাবের রেট বদল যারা পারেন তারাই, এটা
+   *  regular কাজ। রেট বদলালেই ডাইনিং চার্জ (মিল × রেট) সব
+   *  জায়গায় নতুন রেটে হিসাব হবে, কারণ চার্জ সংরক্ষিত নয়,
+   *  প্রতিবার গুণ করে বের হয়। লক মাসে বদলানো যাবে না। */
+  const saveMealRateForMonth = (target: BillingMonth, rate: number) => {
+    if (target.locked) {
+      showToast(`${monthLabel(target.year, target.month)} মাস লক করা আছে — মিল রেট বদলানো যাবে না। আগে মাসিক হিসাব থেকে আনলক করুন।`);
+      return;
+    }
+    const clean = Math.max(0, Math.round(rate) || 0);
+    if (clean === target.mealRate) {
+      showToast(`মিল রেট আগেই ${money(clean)} আছে।`);
+      return;
+    }
+    commit((s) => {
+      s.months = s.months.map((m) =>
+        m.id === target.id ? { ...m, mealRate: clean } : m);
+      return s;
+    }, {
+      summary: `${monthLabel(target.year, target.month)} মিল রেট বদল: ${money(target.mealRate)} → ${money(clean)}`,
+      oldValue: `মিল রেট ${money(target.mealRate)}`,
+      newValue: `মিল রেট ${money(clean)}`,
+    });
+    showToast(`${monthLabel(target.year, target.month)}-এর মিল রেট ${money(clean)} বসানো হয়েছে — ডাইনিং চার্জ এখন নতুন রেটে হিসাব হচ্ছে।`);
+  };
+
   /** One-tap Wi-Fi/dining on/off for a boarder from the ledger row, so a
    *  ০ charge is never a mystery: the badge says it is off and turns it on. */
   const toggleBoarderService = (entry: BillingEntry, service: "wifi" | "dining") => {
@@ -3494,7 +3522,9 @@ export default function Page() {
           />
         )}
         {tab === "meals" && (
-          <MealListView state={state} showToast={showToast} />
+          <MealListView state={state} showToast={showToast}
+            onSaveMealRate={saveMealRateForMonth}
+            onStartMonth={addMonthManual} />
         )}
         {tab === "expenses" && (
           <ExpensesView state={state} actorName={actorName} showToast={showToast}
@@ -6284,8 +6314,10 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
  *  করা দিন mealEntries থেকে আসে; হিসাবের মিল সংখ্যার (হাতে বসানোসহ)
  *  সঙ্গে অমিল থাকলে সারিতেই সতর্ক করে দেখানো হয়, যাতে মাস
  *  শেষে মিলিয়ে নেওয়া যায়। Print (landscape) ও PDF দুটোই আছে। */
-function MealListView({ state, showToast }: any) {
+function MealListView({ state, showToast, onSaveMealRate, onStartMonth }: any) {
   const [monthKey, setMonthKey] = useState(currentMonthKey());
+  const [rateInput, setRateInput] = useState<string | null>(null);
+  const [confirmRate, setConfirmRate] = useState(false);
   const year = Number(monthKey.slice(0, 4));
   const monthNum = Number(monthKey.slice(5, 7));
   const daysInMonth = new Date(year, monthNum, 0).getDate();
@@ -6482,7 +6514,8 @@ function MealListView({ state, showToast }: any) {
         <PageTitle icon={UtensilsCrossed} title="মিল লিস্ট" chip="from-amber-500 to-orange-600"
           sub="কার কোন দিন কয়টা মিল — তারিখ ১ থেকে মাসের শেষ তারিখ পর্যন্ত। মাস বেছে বিগত মাসের লিস্টও দেখা যাবে।" />
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
-          <MonthSelect value={monthKey} onChange={setMonthKey}
+          <MonthSelect value={monthKey}
+            onChange={(v: string) => { setMonthKey(v); setRateInput(null); setConfirmRate(false); }}
             options={calendarMonthOptions([
               ...(state.mealEntries || []).map((x: MealEntry) => x.date),
               ...state.months.map((m: BillingMonth) => `${monthKeyOf(m.year, m.month)}-01`),
@@ -6517,11 +6550,64 @@ function MealListView({ state, showToast }: any) {
           glow={mismatchCount ? "bg-rose-300/30" : "bg-emerald-300/30"} />
       </div>
 
-      {!billingMonth && (
+      {billingMonth ? (
+        <div className="no-print rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
+          <div className="flex flex-wrap items-end gap-2.5">
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-bold text-slate-700">
+                মিল রেট (টাকা) — {monthLabel(year, monthNum)}
+              </span>
+              <input className={`${inputCls} w-32`} type="number" min="0"
+                inputMode="numeric"
+                value={rateInput ?? String(billingMonth.mealRate)}
+                disabled={billingMonth.locked}
+                onChange={(ev) => { setRateInput(ev.target.value); setConfirmRate(false); }} />
+            </label>
+            <button className={btnPrimary} disabled={billingMonth.locked}
+              onClick={() => {
+                const next = Math.max(0, Math.round(Number(rateInput ?? billingMonth.mealRate)) || 0);
+                if (next === billingMonth.mealRate) {
+                  showToast(`মিল রেট আগেই ${money(next)} আছে।`);
+                  return;
+                }
+                // হিসাব থাকলে সবার চার্জ বদলাবে — মাসিক হিসাবের
+                // মতো এখানেও নিশ্চিত করে তবেই সংরক্ষণ।
+                if (entryByBoarder.size > 0 && !confirmRate) {
+                  setConfirmRate(true);
+                  return;
+                }
+                onSaveMealRate(billingMonth, next);
+                setRateInput(null);
+                setConfirmRate(false);
+              }}>
+              রেট সংরক্ষণ করুন
+            </button>
+            <p className="w-full text-[13px] font-medium text-slate-500 sm:w-auto sm:pb-2.5">
+              {billingMonth.locked
+                ? "এই মাস লক করা আছে — রেট বদলাতে আগে মাসিক হিসাব থেকে আনলক করুন।"
+                : "Admin/Moderator সবাই বদলাতে পারবেন। রেট বদলালেই ডাইনিং চার্জ নতুন রেটে হিসাব হবে।"}
+            </p>
+          </div>
+          {confirmRate && !billingMonth.locked && (
+            <div className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-900 ring-1 ring-amber-200">
+              মিল রেট {money(billingMonth.mealRate)} →{" "}
+              {money(Math.max(0, Math.round(Number(rateInput)) || 0))} করলে{" "}
+              {monthLabel(year, monthNum)}-এর <b>সবার ডাইনিং চার্জ এখনই বদলে যাবে</b>{" "}
+              (মিল সংখ্যা × নতুন রেট)। নিশ্চিত হলে আবার “রেট সংরক্ষণ করুন” চাপুন।
+            </div>
+          )}
+        </div>
+      ) : (
         <div className="rounded-2xl bg-amber-50 px-4 py-3 font-medium text-amber-900 ring-1 ring-amber-300">
           {monthLabel(year, monthNum)} মাসের হিসাব এখনো শুরু হয়নি — মিল জমা থাকলে এখানে দেখা যাবে,
           ডাইনিং চার্জ সর্বশেষ মাসের মিল রেট ({money(mealRate)}) ধরে আনুমানিক দেখানো হচ্ছে।
-          মাসের হিসাব শুরু করলে মিলের মোট হিসাবের মিল সংখ্যায় বসে যাবে।
+          এই মাসের মিল রেট বসাতে আগে মাসের হিসাব শুরু করুন — শুরু হলেই এখানে রেট বসানোর ঘর আসবে,
+          আর মিলের মোট হিসাবের মিল সংখ্যায় বসে যাবে।
+          <span className="mt-2.5 block">
+            <button className={btnPrimary} onClick={() => onStartMonth(year, monthNum)}>
+              {monthLabel(year, monthNum)}-এর হিসাব শুরু করুন
+            </button>
+          </span>
         </div>
       )}
 
@@ -8299,6 +8385,7 @@ function AdminGuideline() {
             "ওপরে মাস বেছে বিগত বা সামনের মাসের লিস্টও দেখা যাবে — প্রতি মাসের লিস্ট আলাদা করে তৈরি হয়, মাস বদলালেই তারিখের column ওই মাসের দিন সংখ্যা অনুযায়ী সাজবে। চলতি মাসে আজকের তারিখের column-টা আলাদা রঙে দেখাবে।",
             "মিল auto চালু বলে ঘরে সাধারণত ২ মিল থাকবে। লাল করে “দুপুর বন্ধ”/“রাত বন্ধ” থাকলে ওই বেলার মিল বর্ডার বন্ধ করেছেন, “০” মানে দুটোই বন্ধ। “—” মানে ওই দিন মিলের হিসাব নেই (auto চালুর আগের দিন বা ডাইনিং বন্ধ)। আজকের পরের দিনের ঘর ফাঁকা (—) থাকবে, শুধু আগাম বন্ধ করা থাকলে বন্ধের চিহ্ন দেখাবে। মোট মিল ও ডাইনিং চার্জ আজ পর্যন্তের হিসাব। বিদায়ী বর্ডারের ওই মাসে মিল/হিসাব থাকলে তিনিও লিস্টে থাকবেন, নামের নিচে “বিদায়ী” লেখা থাকবে।",
             "মোট মিলের নিচে লাল করে “হিসাবে X মিল” থাকলে বুঝবেন মাসিক হিসাবের মিল সংখ্যা (হাতে বসানো/ঠিক করাসহ) পোর্টালের মোটের সঙ্গে মিলছে না — ওপরে কয়জনের অমিল আছে তাও দেখাবে। মাস শেষে মাসিক হিসাব page থেকে মিল সংখ্যা মিলিয়ে নিন।",
+            "মিল রেট এই page থেকেই বসানো/বদলানো যাবে — ওপরে “মিল রেট (টাকা)” ঘরে ওই মাসের রেট লিখে “রেট সংরক্ষণ করুন” চাপুন। Admin/Moderator সবাই পারবেন। হিসাব থাকলে সবার ডাইনিং চার্জ বদলাবে বলে একবার নিশ্চিত করতে হবে; রেট বদলালেই ডাইনিং চার্জ সঙ্গে সঙ্গে নতুন রেটে হিসাব হবে আর Admin Log-এ নামসহ যাবে। মাস লক থাকলে রেট বদলানো যাবে না — আগে মাসিক হিসাব থেকে আনলক করুন। ওই মাসের হিসাব শুরু না হয়ে থাকলে রেটের ঘর আসবে না, আগে ওইখানকার বাটন দিয়ে মাসের হিসাব শুরু করে নিন।",
             "“প্রিন্ট” বাটনে landscape আকারে পুরো লিস্ট print হবে, “PDF ডাউনলোড” বাটনে একই লিস্টের PDF নামবে — মাসের নাম শিরোনামে, তারিখের সব column আর মোট সারিসহ।",
           ],
         },
