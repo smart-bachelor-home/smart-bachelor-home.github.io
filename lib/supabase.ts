@@ -182,19 +182,23 @@ export async function portalSubmitMoneyRequest(
   return String(data || "");
 }
 
-/** Portal থেকে আজকের মিল: বর্ডার নিজে ০–৩ মিল বেছে জমা দেন,
- *  একই দিনে বদলানো যায়। PIN database-এ যাচাই হয়, মিল সরাসরি
- *  online হিসাবের mealEntries তালিকায় জমা হয় আর বদলের
- *  পরিমাণটুকু (delta) ওই মাসের মিল সংখ্যায় যোগ/বিয়োগ হয়।
+/** Portal থেকে মিল বন্ধ/চালু (মালিকের নির্দেশ 2026-12-30): মিল
+ *  auto চালু থাকে (দুপুর+রাত), বর্ডার শুধু দুপুর/রাত আলাদা করে
+ *  বন্ধ বা আবার চালু করেন — আজকের বা সামনের তারিখের জন্য।
+ *  PIN database-এ যাচাই হয়, অবস্থা online হিসাবের mealEntries
+ *  তালিকায় জমা হয় আর বদলের পরিমাণটুকু (delta) ওই মাসের মিল
+ *  সংখ্যায় যোগ/বিয়োগ হয়।
  *  ফেরত: "ok" | "locked" (মাস লক) | "dining_off" | "invalid" | "auth"। */
 export async function portalSubmitMeal(
-  username: string, pin: string, date: string, count: number
+  username: string, pin: string, date: string,
+  lunch: boolean, dinner: boolean
 ): Promise<string> {
   const { data, error } = await supabase().rpc("portal_submit_meal", {
     p_username: username,
     p_pin: pin,
     p_date: date,
-    p_count: count,
+    p_lunch: lunch,
+    p_dinner: dinner,
   });
   if (error) throw error;
   return String(data || "");

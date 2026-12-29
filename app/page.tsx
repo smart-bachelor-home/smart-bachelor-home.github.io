@@ -231,15 +231,85 @@ const diningBreakdown = (e: BillingEntry, mealRate: number): string =>
     ? "ডাইনিং বন্ধ"
     : `${bnNum(e.mealCount)} মিল × ${money(mealRate)}`;
 
-/** পোর্টাল থেকে দেওয়া মিলের মাসিক মোট (মালিকের নির্দেশ 2026-12-26)।
- *  মাসের হিসাব শুরু হওয়ার আগেই মিল জমা পড়লে, হিসাব তৈরির সময়
- *  এই মোটটাই মিল সংখ্যায় বসে। */
+/** পোর্টালের মিলের মাসিক মোট — আজ পর্যন্তের দিনগুলোই ধরা হয়,
+ *  সামনের তারিখের আগাম বন্ধ (count কম) এখনই হিসাবে ঢুকবে না,
+ *  ওই দিন এলে auto জমার সঙ্গে যোগ হবে। মাসের হিসাব শুরু হওয়ার
+ *  আগেই মিল জমা পড়লে, হিসাব তৈরির সময় এই মোটটাই বসে। */
 const portalMealTotal = (
   st: AppState, boarderId: string, year: number, month: number
 ): number => (st.mealEntries || [])
-  .filter((x) => x.boarderId === boarderId &&
+  .filter((x) => x.boarderId === boarderId && x.date <= todayISO() &&
     x.date.startsWith(`${year}-${String(month).padStart(2, "0")}-`))
   .reduce((sum, x) => sum + x.count, 0);
+
+/** Auto মিল চালু হওয়ার তারিখ (মালিকের নির্দেশ 2026-12-30):
+ *  এই তারিখ থেকে প্রতিদিন দুপুর+রাত (২ মিল) নিজে থেকে হিসাবে
+ *  জমে, বর্ডার পোর্টালে শুধু দুপুর/রাত আলাদা বন্ধ করতে পারেন।
+ *  আগের দিনগুলোতে auto মিল বসবে না — পুরনো হিসাব বদলাবে না। */
+const AUTO_MEAL_START = "2026-12-30";
+const addDaysISO = (iso: string, days: number): string => {
+  const d = new Date(iso + "T00:00:00");
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+/** কোন মিল বন্ধ তার ছোট লেখা — পুরনো entry-তে জানা নেই, খালি। */
+const mealOffLabel = (x: MealEntry): string =>
+  x.lunch === false && x.dinner === false ? "দুপুর+রাত বন্ধ"
+  : x.lunch === false ? "দুপুর বন্ধ"
+  : x.dinner === false ? "রাত বন্ধ" : "";
+
+/** Auto মিল জমা: আজ পর্যন্ত প্রতিদিনের দুপুর+রাত মিল হিসাবে
+ *  যোগ করা (মালিকের নির্দেশ 2026-12-30)। দিনের entry না থাকলে
+ *  দুটোই চালু (২ মিল) ধরে entry তৈরি হয়; আগাম বন্ধ করা দিনের
+ *  entry থাকলে ওই দিন এলে তার count-ই যোগ হয়। শুধু বদলটুকু
+ *  (delta) মিল সংখ্যায় যোগ হয়, তাই Admin হাতে বসানো মিল সংখ্যা
+ *  (অতিরিক্ত/guest মিলসহ) মুছে যায় না। ডাইনিং বন্ধ বর্ডার,
+ *  বিদায়ী বর্ডার, লক মাস আর যোগদানের আগের দিন বাদ। মাস/হিসাব
+ *  তৈরি না থাকলে entry জমা থাকে (accrued নয়) — হিসাব তৈরির
+ *  সময় মোটটা বসে যায়। কিছু বদলালে true। */
+const accrueAutoMeals = (
+  st: AppState, today: string, onlyBoarderId?: string
+): boolean => {
+  if (today < AUTO_MEAL_START) return false;
+  let changed = false;
+  const now = new Date().toISOString();
+  st.mealEntries = st.mealEntries || [];
+  for (const b of st.boarders) {
+    if (onlyBoarderId && b.id !== onlyBoarderId) continue;
+    if (b.status !== "active" || !b.dining) continue;
+    const join = /^\d{4}-\d{2}-\d{2}$/.test(b.joinDate || "")
+      ? b.joinDate : "";
+    const autoFrom = /^\d{4}-\d{2}-\d{2}$/.test(b.mealAutoFrom || "")
+      ? b.mealAutoFrom! : "";
+    const from = [AUTO_MEAL_START, join, autoFrom].sort().pop()!;
+    for (let date = from; date <= today; date = addDaysISO(date, 1)) {
+      const [y, mo] = date.split("-").map(Number);
+      const month = st.months.find((m) => m.year === y && m.month === mo);
+      if (month?.locked) continue;
+      const entry = month
+        ? st.entries.find((e) => e.monthId === month.id && e.boarderId === b.id)
+        : undefined;
+      if (entry && entry.diningEnabled === false) continue;
+      const existing = st.mealEntries.find(
+        (x) => x.boarderId === b.id && x.date === date);
+      if (!existing) {
+        st.mealEntries.unshift({
+          id: uid(), boarderId: b.id, date, count: 2,
+          lunch: true, dinner: true, accrued: Boolean(entry),
+          createdAt: now, updatedAt: now,
+        });
+        if (entry) entry.mealCount = Math.max(0, entry.mealCount + 2);
+        changed = true;
+      } else if (existing.accrued === false && entry) {
+        entry.mealCount = Math.max(0, entry.mealCount + existing.count);
+        existing.accrued = true;
+        existing.updatedAt = now;
+        changed = true;
+      }
+    }
+  }
+  return changed;
+};
 
 function initialState(): AppState {
   const now = new Date();
@@ -334,6 +404,11 @@ function migrateState(raw: unknown): AppState | null {
     .map((x: any) => ({
       id: x.id || uid(), boarderId: x.boarderId, date: x.date,
       count: Math.min(3, Math.max(0, Math.round(Number(x.count) || 0))),
+      // দুপুর/রাত বন্ধের অবস্থা (2026-12-30) — পুরনো entry-তে নেই,
+      // তখন undefined থাকে, পুরনো হিসাব ভাঙে না।
+      lunch: typeof x.lunch === "boolean" ? x.lunch : undefined,
+      dinner: typeof x.dinner === "boolean" ? x.dinner : undefined,
+      accrued: typeof x.accrued === "boolean" ? x.accrued : undefined,
       createdAt: x.createdAt || "", updatedAt: x.updatedAt || x.createdAt || "",
     }));
   // Registration request পরে যোগ হয়েছে (2026-12-26) — পুরনো
@@ -969,6 +1044,8 @@ export default function Page() {
   const localClearedRef = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
+  // Auto মিল জমা দিনে একবার (Admin খুললেই আজ পর্যন্ত জমে যাবে)
+  const autoMealAccruedRef = useRef("");
 
   // রশিদে "গ্রহণ করেছেন" আর Admin Log-এ ভূমিকার নাম নয়, login করা
   // ব্যক্তির আসল নাম আসবে — allowlist-এ বসানো নাম, না থাকলে
@@ -1052,6 +1129,27 @@ export default function Page() {
     });
   };
 
+
+  // Auto মিল (মালিকের নির্দেশ 2026-12-30): Admin/Moderator খুললেই
+  // আজ পর্যন্ত প্রতিদিনের দুপুর+রাত মিল হিসাবে জমে যাবে — বর্ডারকে
+  // প্রতিদিন মিল দিতে হবে না, শুধু বন্ধ করলেই হবে। দিনে একবারই
+  // চলে; জমা নিজেই idempotent, দুইবার চললেও দ্বিগুণ যোগ হবে না।
+  useEffect(() => {
+    if (!actor || !loaded) return;
+    if (CLOUD_MODE && cloudStatus !== "ready") return;
+    const today = todayISO();
+    if (autoMealAccruedRef.current === today) return;
+    const probe = structuredClone(stateRef.current);
+    if (!accrueAutoMeals(probe, today)) {
+      autoMealAccruedRef.current = today;
+      return;
+    }
+    autoMealAccruedRef.current = today;
+    commit((st) => { accrueAutoMeals(st, today); return st; }, {
+      summary: `Auto মিল জমা হয়েছে — ${fmtDate(today)} পর্যন্ত দুপুর+রাত মিল হিসাবে যোগ`,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actor, loaded, cloudStatus, state]);
 
   // ---------- Cloud sync (Supabase) ----------
   const localHasData = () => {
@@ -1378,7 +1476,18 @@ export default function Page() {
         remarks: "",
         signature: "", signerRole: "", signedAt: "",
       });
+      // মোটে ধরা দিনগুলো হিসাবে যোগ হয়ে গেল — পরে auto জমায়
+      // আবার যোগ হবে না।
+      for (const x of s.mealEntries || []) {
+        if (x.boarderId === b.id && x.date <= todayISO() &&
+            x.date.startsWith(`${m.year}-${String(m.month).padStart(2, "0")}-`)) {
+          x.accrued = true;
+        }
+      }
     }
+    // Auto মিল (দুপুর+রাত) আজ পর্যন্ত হিসাবে জমা — নতুন বর্ডার/
+    // নতুন মাসের ক্ষেত্রেও সঙ্গে সঙ্গে মিলে যাবে।
+    accrueAutoMeals(s, todayISO());
     return s;
   };
 
@@ -1394,6 +1503,13 @@ export default function Page() {
     // মাস থেকে আসবে।
     const latestOpenMonth = currentOpenMonth(state.months);
     const rentChanged = Boolean(existing && existing.rent !== b.rent);
+    // Auto মিল যোগ/ডাইনিং চালুর দিন থেকে জমবে — আগের দিনের
+    // মিল হঠাৎ হিসাবে ঢুকবে না।
+    if (!existing || (!existing.dining && b.dining)) {
+      b.mealAutoFrom = todayISO();
+    } else if (!b.mealAutoFrom) {
+      b.mealAutoFrom = existing.mealAutoFrom;
+    }
     commit((s) => {
       if (!existing) {
         s.boarderCounter += 1;
@@ -1653,13 +1769,19 @@ export default function Page() {
     const turningOn = service === "wifi" ? !b.wifi : !b.dining;
     commit((s) => {
       s.boarders = s.boarders.map((x) =>
-        x.id === b.id ? { ...x, [service]: turningOn } : x);
+        x.id === b.id
+          ? { ...x, [service]: turningOn,
+              ...(service === "dining" && turningOn
+                ? { mealAutoFrom: todayISO() } : {}) }
+          : x);
       s.entries = s.entries.map((e) =>
         e.id === entry.id
           ? service === "wifi"
             ? { ...e, wifiBill: turningOn ? month.wifiAmount : 0 }
             : { ...e, diningEnabled: turningOn }
           : e);
+      // ডাইনিং চালু হলে auto মিল আজ পর্যন্ত হিসাবে জমে যাবে।
+      if (service === "dining" && turningOn) accrueAutoMeals(s, todayISO(), b.id);
       return s;
     }, {
       summary: `${b.name} — ${service === "wifi" ? "ওয়াইফাই" : "ডাইনিং"} ${turningOn ? "চালু" : "বন্ধ"} করা হয়েছে (${monthLabel(month.year, month.month)})`,
@@ -1804,6 +1926,12 @@ export default function Page() {
           diningEnabled: b.dining,
           remarks: "", signature: "", signerRole: "", signedAt: "",
         });
+        for (const x of st.mealEntries || []) {
+          if (x.boarderId === b.id && x.date <= todayISO() &&
+              x.date.startsWith(`${m.year}-${String(m.month).padStart(2, "0")}-`)) {
+            x.accrued = true;
+          }
+        }
       }
       st.receiptCounter += 1;
       created = {
@@ -1883,6 +2011,7 @@ export default function Page() {
       flatNumber: req.flatNumber, roomName: req.roomName,
       rent: req.rent, wifi: req.wifi, dining: req.dining,
       deposit: req.deposit, status: "active", remarks: req.remarks,
+      mealAutoFrom: todayISO(),
     };
     const latestOpenMonth = currentOpenMonth(state.months);
     let approved = false;
@@ -2785,25 +2914,29 @@ export default function Page() {
               showToast("Send Money Request পাঠানো হয়েছে — Admin যাচাই করে approve করলেই হিসাবে যোগ হবে।");
               return true;
             }}
-            onMeal={async (date: string, count: number) => {
+            onMeal={async (date: string, lunch: boolean, dinner: boolean) => {
+              const count = (lunch ? 1 : 0) + (dinner ? 1 : 0);
+              const offText = !lunch && !dinner ? "দুপুর+রাত দুটোই বন্ধ"
+                : !lunch ? "দুপুর বন্ধ, রাত চালু"
+                : !dinner ? "রাত বন্ধ, দুপুর চালু" : "দুপুর+রাত দুটোই চালু";
               if (CLOUD_MODE) {
                 const creds = portalCredsRef.current;
                 if (!creds) return false;
                 try {
-                  const res = await portalSubmitMeal(creds.username, creds.pin, date, count);
+                  const res = await portalSubmitMeal(creds.username, creds.pin, date, lunch, dinner);
                   if (res === "locked") {
-                    showToast("এই মাসের হিসাব লক করা আছে — মিল দেওয়া যাবে না। দরকার হলে অফিসে জানান।");
+                    showToast("এই মাসের হিসাব লক করা আছে — মিল বন্ধ/চালু করা যাবে না। দরকার হলে অফিসে জানান।");
                     return false;
                   }
                   if (res === "dining_off") {
-                    showToast("আপনার ডাইনিং বন্ধ আছে — মিল দেওয়া যাবে না। অফিসে যোগাযোগ করুন।");
+                    showToast("আপনার ডাইনিং বন্ধ আছে — মিল বন্ধ/চালু করা যাবে না। অফিসে যোগাযোগ করুন।");
                     return false;
                   }
                   if (res !== "ok") {
-                    showToast("মিল জমা দেওয়া যায়নি — আবার চেষ্টা করুন।");
+                    showToast("মিলের অবস্থা জমা দেওয়া যায়নি — আবার চেষ্টা করুন। বিগত তারিখের মিল বদলানো যায় না।");
                     return false;
                   }
-                  showToast(`আজকের মিল জমা হয়েছে — ${bnNum(count)} মিল। একই দিনে বদলাতে চাইলে আবার বেছে জমা দিন।`);
+                  showToast(`${fmtDate(date)} — ${offText} (${bnNum(count)} মিল) জমা হয়েছে।`);
                   await cloudPortalLogin(creds.username, creds.pin);
                   return true;
                 } catch {
@@ -2814,31 +2947,47 @@ export default function Page() {
               const b = boarderById(portalBoarderId);
               if (!b) return false;
               if (!b.dining) {
-                showToast("আপনার ডাইনিং বন্ধ আছে — মিল দেওয়া যাবে না। অফিসে যোগাযোগ করুন।");
+                showToast("আপনার ডাইনিং বন্ধ আছে — মিল বন্ধ/চালু করা যাবে না। অফিসে যোগাযোগ করুন।");
+                return false;
+              }
+              if (date < todayISO()) {
+                showToast("বিগত তারিখের মিল বদলানো যায় না — ভুল থাকলে অফিসে জানান।");
                 return false;
               }
               const [y, mo] = date.split("-").map(Number);
               const targetMonth = state.months.find((m) => m.year === y && m.month === mo);
+              const targetEntry = targetMonth
+                ? state.entries.find((e) => e.monthId === targetMonth.id && e.boarderId === b.id)
+                : undefined;
+              if (targetEntry && targetEntry.diningEnabled === false) {
+                showToast("এই মাসে আপনার ডাইনিং বন্ধ আছে — মিল বন্ধ/চালু করা যাবে না। অফিসে যোগাযোগ করুন।");
+                return false;
+              }
               if (targetMonth?.locked) {
-                showToast("এই মাসের হিসাব লক করা আছে — মিল দেওয়া যাবে না। দরকার হলে অফিসে জানান।");
+                showToast("এই মাসের হিসাব লক করা আছে — মিল বন্ধ/চালু করা যাবে না। দরকার হলে অফিসে জানান।");
                 return false;
               }
               const now = new Date().toISOString();
               commit((st) => {
+                // আগে আজ পর্যন্ত auto মিল জমা, তারপর বন্ধ/চালুর
+                // বদলটুকু (delta) — Admin হাতে বসানো মিল সংখ্যা
+                // (অতিরিক্ত/guest মিলসহ) মুছবে না।
+                accrueAutoMeals(st, todayISO(), b.id);
                 const existing = (st.mealEntries || []).find(
                   (x) => x.boarderId === b.id && x.date === date);
-                const delta = count - (existing ? existing.count : 0);
+                const isToday = date === todayISO();
+                const delta = isToday && existing?.accrued
+                  ? count - existing.count : 0;
                 if (existing) {
                   st.mealEntries = st.mealEntries.map((x) =>
-                    x.id === existing.id ? { ...x, count, updatedAt: now } : x);
+                    x.id === existing.id
+                      ? { ...x, lunch, dinner, count, updatedAt: now } : x);
                 } else {
                   st.mealEntries = [{
-                    id: uid(), boarderId: b.id, date, count,
-                    createdAt: now, updatedAt: now,
+                    id: uid(), boarderId: b.id, date, count, lunch, dinner,
+                    accrued: false, createdAt: now, updatedAt: now,
                   }, ...(st.mealEntries || [])];
                 }
-                // বদলের পরিমাণটুকুই (delta) মাসের মিল সংখ্যায়
-                // যোগ/বিয়োগ — Admin হাতে ঠিক করে দিলেও তা থাকবে।
                 if (targetMonth && delta !== 0) {
                   st.entries = st.entries.map((e) =>
                     e.monthId === targetMonth.id && e.boarderId === b.id
@@ -2847,10 +2996,10 @@ export default function Page() {
                 }
                 return st;
               }, {
-                summary: `পোর্টাল থেকে মিল: ${b.name} — ${fmtDate(date)} ${bnNum(count)} মিল`,
+                summary: `পোর্টাল থেকে মিল: ${b.name} — ${fmtDate(date)} ${offText} (${bnNum(count)} মিল)`,
                 actorName: b.name,
               });
-              showToast(`আজকের মিল জমা হয়েছে — ${bnNum(count)} মিল। একই দিনে বদলাতে চাইলে আবার বেছে জমা দিন।`);
+              showToast(`${fmtDate(date)} — ${offText} (${bnNum(count)} মিল) জমা হয়েছে।`);
               return true;
             }}
             showToast={showToast}
@@ -5011,7 +5160,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
     setPendingSettings(null);
     onSaveSettings(patch, true);
   };
-  /** পোর্টাল থেকে এই মাসে কয় মিল এসেছে — মিল সংখ্যার নিচে ছোট
+  /** Auto/পোর্টাল থেকে এই মাসে আজ পর্যন্ত কয় মিল — মিল সংখ্যার নিচে ছোট
    *  করে দেখানো হয়, যাতে Admin বুঝতে পারেন অঙ্কটা কোথা থেকে এলো।
    *  মিল সংখ্যা হাতে বদলানোও যাবে আগের মতোই। */
   const portalMealsOf = (e: BillingEntry): number =>
@@ -5253,7 +5402,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                   <Field label="মিল সংখ্যা">{numCell(e, "mealCount")}</Field>
                 </div>
                 <p className="mt-3 flex flex-wrap gap-2 text-[15px]">
-                  <span className="rounded-xl bg-orange-50 px-3 py-1.5 font-semibold text-orange-900 ring-1 ring-orange-100">ডাইনিং চার্জ <b>{money(diningOf(e))}</b> <span className="font-medium text-orange-700">({diningBreakdown(e, month.mealRate)}{portalMealsOf(e) > 0 ? ` · পোর্টাল থেকে ${bnNum(portalMealsOf(e))} মিল` : ""})</span></span>
+                  <span className="rounded-xl bg-orange-50 px-3 py-1.5 font-semibold text-orange-900 ring-1 ring-orange-100">ডাইনিং চার্জ <b>{money(diningOf(e))}</b> <span className="font-medium text-orange-700">({diningBreakdown(e, month.mealRate)}{portalMealsOf(e) > 0 ? ` · auto/পোর্টাল ${bnNum(portalMealsOf(e))} মিল` : ""})</span></span>
                   <span className="rounded-xl bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-900 ring-1 ring-emerald-100">আদায় <b>{money(paidOf(e))}</b></span>
                 </p>
                 {pays.map((pay: Payment) => (
@@ -5325,7 +5474,7 @@ function LedgerView({ state, actor, month, rows, totals, floors, flatNumbers, le
                     <td className="px-3 py-2.5">{numCell(e, "runningRent")}</td>
                     <td className="px-3 py-2.5">{numCell(e, "wifiBill")}</td>
                     <td className="px-3 py-2.5">{numCell(e, "mealCount")}</td>
-                    <td className="px-3 py-2.5 font-medium">{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, month.mealRate)}{portalMealsOf(e) > 0 && <span className="block text-teal-700">পোর্টাল থেকে {bnNum(portalMealsOf(e))} মিল</span>}</span></td>
+                    <td className="px-3 py-2.5 font-medium">{money(diningOf(e))}<span className="block text-xs font-medium text-slate-500">{diningBreakdown(e, month.mealRate)}{portalMealsOf(e) > 0 && <span className="block text-teal-700">auto/পোর্টাল {bnNum(portalMealsOf(e))} মিল</span>}</span></td>
                     <td className="px-3 py-2.5">
                       <b className="text-slate-900">{money(paidOf(e))}</b>
                       {pays.map((p: Payment) => (
@@ -6050,8 +6199,8 @@ function ReceiptView({ payment, state, actor, boarder, month, onClose, onDelete,
 /** মাসিক মিল লিস্ট (মালিকের নির্দেশ 2026-12-26): সারিতে বর্ডার
  *  (ক্রমিক, নাম, user ID, ফ্ল্যাট/রুম), column-এ মাসের তারিখ
  *  ১ থেকে শেষ তারিখ — কার কোন দিন কয়টা মিল, শেষে মোট মিল আর
- *  ডাইনিং চার্জ (মোট × রেট)। তথ্য পোর্টাল থেকে দেওয়া মিল
- *  (mealEntries) থেকে আসে; হিসাবের মিল সংখ্যার (হাতে বসানোসহ)
+ *  ডাইনিং চার্জ (মোট × রেট)। মিল auto চালু (দুপুর+রাত), বন্ধ
+ *  করা দিন mealEntries থেকে আসে; হিসাবের মিল সংখ্যার (হাতে বসানোসহ)
  *  সঙ্গে অমিল থাকলে সারিতেই সতর্ক করে দেখানো হয়, যাতে মাস
  *  শেষে মিলিয়ে নেওয়া যায়। Print (landscape) ও PDF দুটোই আছে। */
 function MealListView({ state, showToast }: any) {
@@ -6076,18 +6225,20 @@ function MealListView({ state, showToast }: any) {
       : []
     ).map((e: BillingEntry) => [e.boarderId, e]));
 
-  // বর্ডার অনুযায়ী দিন ধরে মিল: null = ওই দিন মিল দেওয়া হয়নি,
-  // ০ = মিল দিয়েছেন শূন্য — দুটো আলাদা করে দেখানো হয়।
-  const mealsByBoarder = new Map<string, (number | null)[]>();
+  // বর্ডার অনুযায়ী দিন ধরে মিল entry। Auto মিল চালুর পর
+  // (2026-12-30 থেকে) entry না থাকলেও দিনে দুপুর+রাত = ২ মিল
+  // ধরা হয়; বন্ধ করা দিনে কোনটা বন্ধ তাও দেখানো হয়।
+  const mealsByBoarder = new Map<string, (MealEntry | null)[]>();
   for (const x of (state.mealEntries || []) as MealEntry[]) {
     if (!x.date.startsWith(`${monthKey}-`)) continue;
     const day = Number(x.date.slice(8, 10));
     if (!(day >= 1 && day <= daysInMonth)) continue;
     const arr = mealsByBoarder.get(x.boarderId) ||
       Array.from({ length: daysInMonth }, () => null);
-    arr[day - 1] = x.count;
+    arr[day - 1] = x;
     mealsByBoarder.set(x.boarderId, arr);
   }
+  const today = todayISO();
 
   const rows = (state.boarders as Boarder[])
     .filter((b) => b.status === "active" ||
@@ -6096,11 +6247,33 @@ function MealListView({ state, showToast }: any) {
       (a.status === b.status ? 0 : a.status === "active" ? -1 : 1) ||
       compareBoarderSerial(a, b))
     .map((b, i) => {
-      const days = mealsByBoarder.get(b.id) ||
-        Array.from({ length: daysInMonth }, () => null);
-      const portalTotal = days.reduce<number>((s, c) => s + (c || 0), 0);
       const entry = entryByBoarder.get(b.id);
       const diningOff = entry ? entry.diningEnabled === false : !b.dining;
+      const rawDays = mealsByBoarder.get(b.id) ||
+        Array.from({ length: daysInMonth }, () => null);
+      // ঘরে দেখানো মিল: entry থাকলে তার count, না থাকলে auto
+      // চালুর দিন থেকে (ডাইনিং চালু, যোগদানের পর) ২ মিল, নইলে —।
+      const days = rawDays.map((x, di) => {
+        if (x) return { count: x.count, off: mealOffLabel(x), auto: false };
+        const date = `${monthKey}-${String(di + 1).padStart(2, "0")}`;
+        const join = /^\d{4}-\d{2}-\d{2}$/.test(b.joinDate || "")
+          ? b.joinDate : "";
+        const autoFrom = /^\d{4}-\d{2}-\d{2}$/.test(b.mealAutoFrom || "")
+          ? b.mealAutoFrom! : "";
+        if (!diningOff && b.status === "active" &&
+            date >= AUTO_MEAL_START && (!join || date >= join) &&
+            (!autoFrom || date >= autoFrom) &&
+            !billingMonth?.locked) {
+          return { count: 2, off: "", auto: true };
+        }
+        return null;
+      });
+      // মোট মিল আজ পর্যন্তের — সামনের দিনের auto/বন্ধ এখনো
+      // হিসাবে যোগ হয়নি, মোটে ধরা হবে না।
+      const portalTotal = days.reduce<number>((sum, c, di) => {
+        const date = `${monthKey}-${String(di + 1).padStart(2, "0")}`;
+        return sum + (c && date <= today ? c.count : 0);
+      }, 0);
       const charge = diningCharge(entry ? entry.mealCount : portalTotal, mealRate, !diningOff);
       // হিসাবের মিল সংখ্যার সঙ্গে পোর্টালের মোটের অমিল — হাতে
       // বসানো/ঠিক করা থাকলে এমন হয়, মাস শেষে মিলিয়ে নিতে হবে।
@@ -6114,7 +6287,7 @@ function MealListView({ state, showToast }: any) {
     });
 
   const dayTotals = dayList.map((d) =>
-    rows.reduce((s, r) => s + (r.days[d - 1] || 0), 0));
+    rows.reduce((s, r) => s + (r.days[d - 1]?.count || 0), 0));
   const grandMeals = rows.reduce((s, r) => s + r.portalTotal, 0);
   const grandCharge = rows.reduce((s, r) => s + r.charge, 0);
   const mismatchCount = rows.filter((r) => r.mismatch !== null).length;
@@ -6146,7 +6319,10 @@ function MealListView({ state, showToast }: any) {
           { text: `${r.boarder.flatNumber}/${r.boarder.roomName}` },
           ...r.days.map((c) => c === null
             ? { text: "—", tone: "muted" as const }
-            : { text: bnNum(c), tone: c > 0 ? "strong" as const : "muted" as const }),
+            : { text: bnNum(c.count),
+                tone: c.count > 0 ? "strong" as const : "muted" as const,
+                sub: c.off ? c.off.replace(" বন্ধ", "✕") : undefined,
+                subTone: "due" as const }),
           {
             text: bnNum(r.portalTotal), tone: "strong" as const,
             sub: r.mismatch !== null
@@ -6177,7 +6353,7 @@ function MealListView({ state, showToast }: any) {
       <td>${bnNum(r.serial)}</td>
       <td class="name">${esc(r.boarder.name)}<br><small>${esc(r.username)}${r.boarder.status === "left" ? " · বিদায়ী" : ""}${r.diningOff ? " · ডাইনিং বন্ধ" : ""}</small></td>
       <td>${esc(r.boarder.flatNumber)}/${esc(r.boarder.roomName)}</td>
-      ${r.days.map((c) => `<td>${c === null ? "—" : bnNum(c)}</td>`).join("")}
+      ${r.days.map((c) => `<td>${c === null ? "—" : bnNum(c.count) + (c.off ? `<br><small class="warn">${esc(c.off)}</small>` : "")}</td>`).join("")}
       <td><b>${bnNum(r.portalTotal)}</b>${r.mismatch !== null ? `<br><small class="warn">হিসাবে ${bnNum(r.mismatch)} মিল</small>` : ""}</td>
       <td class="amt">${money(r.charge)}</td></tr>`).join("");
     const foot = dayTotals.map((t) => `<td>${bnNum(t)}</td>`).join("");
@@ -6229,7 +6405,7 @@ function MealListView({ state, showToast }: any) {
         <StatCard icon={UtensilsCrossed}
           label={`মোট মিল · ${monthLabel(year, monthNum)}`}
           value={`${bnNum(grandMeals)}টি`}
-          sub={`${bnNum(rows.length)} জন বর্ডার · পোর্টাল থেকে দেওয়া মিল`}
+          sub={`${bnNum(rows.length)} জন বর্ডার · আজ পর্যন্ত auto মিলসহ`}
           tile="from-amber-500 to-orange-600 shadow-orange-500/35" glow="bg-orange-300/30" />
         <StatCard icon={Wallet} label="মোট ডাইনিং চার্জ"
           value={money(grandCharge)}
@@ -6301,8 +6477,14 @@ function MealListView({ state, showToast }: any) {
                       className={`px-1 py-2.5 text-center ${
                         isCurrentMonth && di + 1 === todayDay ? "bg-amber-50" : ""
                       } ${c === null ? "text-slate-300"
-                        : c > 0 ? "font-bold text-teal-800" : "text-slate-400"}`}>
-                      {c === null ? "—" : bnNum(c)}
+                        : c.count > 0 ? "font-bold text-teal-800" : "text-slate-400"}`}
+                      title={c?.off || undefined}>
+                      {c === null ? "—" : bnNum(c.count)}
+                      {c?.off && (
+                        <span className="block whitespace-nowrap text-[10px] font-bold leading-tight text-red-600">
+                          {c.off}
+                        </span>
+                      )}
                     </td>
                   ))}
                   <td className="px-2 py-2.5 text-center">
@@ -6343,7 +6525,10 @@ function MealListView({ state, showToast }: any) {
       )}
 
       <p className="text-sm leading-relaxed text-slate-500">
-        “—” মানে ওই দিন পোর্টাল থেকে মিল দেওয়া হয়নি, “০” মানে মিল শূন্য দেওয়া হয়েছে।
+        মিল auto চালু থাকে — প্রতিদিন দুপুর+রাত = ২ মিল নিজে থেকে জমে।
+        ঘরে লাল করে “দুপুর বন্ধ”/“রাত বন্ধ” থাকলে ওই বেলার মিল বর্ডার বন্ধ করেছেন।
+        “—” মানে ওই দিন মিলের হিসাব নেই (auto চালুর আগের দিন বা ডাইনিং বন্ধ),
+        “০” মানে দুপুর+রাত দুটোই বন্ধ। মোট মিল আজ পর্যন্তের হিসাব।
         মোট মিলের নিচে লাল করে “হিসাবে X মিল” থাকলে বুঝবেন মাসিক হিসাবের মিল সংখ্যা
         (হাতে বসানো/ঠিক করাসহ) পোর্টালের মোটের সঙ্গে মিলছে না — মাস শেষে মাসিক হিসাব
         page থেকে মিল সংখ্যা মিলিয়ে নিন। ডাইনিং চার্জ = মোট মিল × মিল রেট ({money(mealRate)})।
@@ -7780,13 +7965,13 @@ function GuidelineBook({ onPortal, onEditor }: { onPortal: () => void; onEditor:
           ],
         },
         {
-          heading: "আজকের মিল দেওয়া",
+          heading: "মিল বন্ধ / চালু (দুপুর / রাত)",
           steps: [
-            "পোর্টালে ঢুকে “আজকের মিল” অংশে যান।",
-            "আজ কয়টা মিল খাবেন বেছে নিন — ০, ১, ২ বা ৩ মিল — তারপর “মিল জমা দিন” চাপুন।",
-            "ভুল হলে আজকের মধ্যেই আবার বেছে “মিল বদলে দিন” চাপলেই ঠিক হয়ে যাবে। পরের দিন আগের দিনের মিল বদলানো যাবে না — ভুল থাকলে অফিসে জানান।",
-            "মিল মাসের হিসাবে নিজে থেকে যোগ হবে — ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট। ওই অংশেই চলতি মাসে হিসাবে মোট কয় মিল আর পোর্টাল থেকে কয় মিল দিয়েছেন, দুটোই দেখা যাবে, সঙ্গে দিন অনুযায়ী তালিকা। হিসাবের মোট অফিস থেকে হাতে ঠিক করা থাকলে পোর্টালের মোটের সঙ্গে অমিল হতে পারে — চার্জ হিসাবের মোট দিয়েই হবে, অমিল থাকলে অফিসে জানান।",
-            "ডাইনিং বন্ধ থাকলে বা মাসের হিসাব লক হয়ে গেলে মিল দেওয়া যাবে না — তখন অফিসে যোগাযোগ করুন।",
+            "মিল auto চালু থাকে — প্রতিদিন দুপুর + রাত নিজে থেকে হিসাবে জমে, প্রতিদিন মিল দিতে হবে না।",
+            "যেদিন খাবেন না, পোর্টালে ঢুকে “মিল — দুপুর / রাত” অংশে সেই তারিখ বেছে নিন — আজকের তারিখই প্রথমে থাকবে, সামনের তারিখে আগাম বন্ধও করা যাবে।",
+            "“দুপুরের মিল” বা “রাতের মিল” বাটনে চাপ দিলেই ওই বেলার মিল বন্ধ হয়ে যাবে; দুপুর single, রাত single, বা দুটোই বন্ধ করা যাবে। আবার চালু করতে একই বাটনে আবার চাপুন। সামনে যেসব মিল বন্ধ করা আছে তার তালিকাও ওই অংশেই দেখা যাবে।",
+            "বিগত তারিখের মিল বদলানো যায় না — ভুল থাকলে অফিসে জানান। ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট। ওই অংশেই চলতি মাসে হিসাবে মোট কয় মিল আর পোর্টাল থেকে কয় মিল, দুটোই দেখা যাবে, সঙ্গে দিন অনুযায়ী তালিকা। হিসাবের মোট অফিস থেকে হাতে ঠিক করা থাকলে পোর্টালের মোটের সঙ্গে অমিল হতে পারে — চার্জ হিসাবের মোট দিয়েই হবে, অমিল থাকলে অফিসে জানান।",
+            "ডাইনিং বন্ধ থাকলে বা ওই মাসের হিসাব লক হয়ে গেলে মিল বন্ধ/চালু করা যাবে না — কারণটা ওই অংশেই লেখা থাকবে, তখন অফিসে যোগাযোগ করুন।",
           ],
         },
         {
@@ -7942,14 +8127,14 @@ function AdminGuideline() {
           ],
         },
         {
-          heading: "পোর্টাল থেকে মিল (বর্ডার নিজে দেন)",
+          heading: "Auto মিল ও পোর্টাল থেকে মিল বন্ধ (দুপুর / রাত)",
           steps: [
-            "বর্ডার পোর্টালে ঢুকে “আজকের মিল” অংশে ০–৩ মিল বেছে জমা দেন। একই দিনে বদলানো যায়, পরের দিন আগের দিনের মিল বদলানো যায় না।",
-            "জমা/বদলের পরিমাণটুকু ওই মাসের হিসাবের মিল সংখ্যায় নিজে থেকে যোগ/বিয়োগ হয় — approve লাগে না। ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট আগের মতোই।",
-            "মাসিক হিসাবের ডাইনিং চার্জের নিচে “পোর্টাল থেকে X মিল” লেখা থাকবে, যাতে বোঝা যায় কয় মিল পোর্টাল থেকে এসেছে। Admin Log-এও প্রতিটি মিল বর্ডারের নামসহ যাবে।",
-            "মিল সংখ্যা হাতে বদলানোও যাবে আগের মতোই — হাতে ঠিক করে দিলে পরের দিনের মিলে শুধু ওই দিনের বদলটুকু যোগ/বিয়োগ হবে, হাতে বসানো অঙ্ক মুছে যাবে না।",
-            "মাসের হিসাব শুরু হওয়ার আগেই মিল জমা পড়লে মিল জমা থাকবে — নতুন মাস শুরু করলেই মোটটা মিল সংখ্যায় বসে যাবে।",
-            "মাস লক থাকলে বা বর্ডারের ডাইনিং বন্ধ থাকলে পোর্টাল থেকে মিল দেওয়া যাবে না। কেউ মিল দিতে ভুলে গেলে বা ভুল দিলে মিল সংখ্যা হাতে ঠিক করে দিন।",
+            "মিল auto চালু থাকে — ডাইনিং চালু থাকা প্রত্যেক বর্ডারের প্রতিদিন দুপুর + রাত (২ মিল) নিজে থেকে হিসাবে জমে। Admin/Moderator site খুললেই আজ পর্যন্তের auto মিল জমে যায়; বর্ডার পোর্টালে ঢুকলেও তাঁরটা জমে। বর্ডারকে প্রতিদিন মিল দিতে হয় না।",
+            "বর্ডার পোর্টালে “মিল — দুপুর / রাত” অংশে তারিখ বেছে শুধু বন্ধ করতে পারেন — দুপুর single, রাত single, বা দুটোই; আবার চালুও করতে পারেন। আজকের আর সামনের তারিখে আগাম বন্ধ করা যায়, বিগত তারিখ বদলানো যায় না।",
+            "বন্ধ/চালুর বদলটুকুই (delta) ওই মাসের হিসাবের মিল সংখ্যায় যোগ/বিয়োগ হয় — approve লাগে না। ডাইনিং চার্জ = মিল সংখ্যা × মিল রেট আগের মতোই। Admin Log-এ প্রতিটি বন্ধ/চালু বর্ডারের নাম, তারিখ আর কোন বেলা বন্ধ তা যাবে।",
+            "মিল সংখ্যা হাতে বদলানোও যাবে আগের মতোই — অতিরিক্ত/guest মিল হাতে বসালে পরের auto মিল বা বন্ধ/চালুতে শুধু ওই বদলটুকু যোগ/বিয়োগ হবে, হাতে বসানো অঙ্ক মুছে যাবে না।",
+            "সামনের তারিখে আগাম বন্ধ করে রাখলে ওই দিন এলে কম মিলটাই হিসাবে জমবে। মাসের হিসাব শুরু হওয়ার আগেই বন্ধ জমা থাকলে নতুন মাস শুরু করলেই আজ পর্যন্তের মোট মিল সংখ্যায় বসে যাবে।",
+            "মাস লক থাকলে বা বর্ডারের ডাইনিং বন্ধ থাকলে পোর্টাল থেকে মিল বন্ধ/চালু করা যাবে না — কারণটা পোর্টালেই দেখাবে। ভুল বন্ধ হলে মিল সংখ্যা হাতে ঠিক করে দিন।",
           ],
         },
         {
@@ -7957,7 +8142,7 @@ function AdminGuideline() {
           steps: [
             "“মিল লিস্ট” tab-এ গেলে এক মাসের পুরো মিলের ছবি একসঙ্গে দেখা যাবে — সারিতে প্রত্যেক বর্ডার (ক্রমিক, নাম, User ID, ফ্ল্যাট/রুম), column-এ তারিখ ১ থেকে মাসের শেষ তারিখ, ঘরে ঘরে ওই দিনের মিল সংখ্যা। সবার শেষে মোট মিল আর ডাইনিং চার্জ (মোট মিল × মিল রেট), নিচে প্রতিদিনের মোটসহ মোট সারি।",
             "ওপরে মাস বেছে বিগত বা সামনের মাসের লিস্টও দেখা যাবে — প্রতি মাসের লিস্ট আলাদা করে তৈরি হয়, মাস বদলালেই তারিখের column ওই মাসের দিন সংখ্যা অনুযায়ী সাজবে। চলতি মাসে আজকের তারিখের column-টা আলাদা রঙে দেখাবে।",
-            "“—” মানে ওই দিন পোর্টাল থেকে মিল দেওয়া হয়নি, “০” মানে মিল শূন্য দেওয়া হয়েছে। বিদায়ী বর্ডারের ওই মাসে মিল/হিসাব থাকলে তিনিও লিস্টে থাকবেন, নামের নিচে “বিদায়ী” লেখা থাকবে।",
+            "মিল auto চালু বলে ঘরে সাধারণত ২ মিল থাকবে। লাল করে “দুপুর বন্ধ”/“রাত বন্ধ” থাকলে ওই বেলার মিল বর্ডার বন্ধ করেছেন, “০” মানে দুটোই বন্ধ। “—” মানে ওই দিন মিলের হিসাব নেই (auto চালুর আগের দিন বা ডাইনিং বন্ধ)। মোট মিল আজ পর্যন্তের হিসাব — সামনের দিনের auto/বন্ধ ঘরে দেখালেও মোটে ধরা হয় না। বিদায়ী বর্ডারের ওই মাসে মিল/হিসাব থাকলে তিনিও লিস্টে থাকবেন, নামের নিচে “বিদায়ী” লেখা থাকবে।",
             "মোট মিলের নিচে লাল করে “হিসাবে X মিল” থাকলে বুঝবেন মাসিক হিসাবের মিল সংখ্যা (হাতে বসানো/ঠিক করাসহ) পোর্টালের মোটের সঙ্গে মিলছে না — ওপরে কয়জনের অমিল আছে তাও দেখাবে। মাস শেষে মাসিক হিসাব page থেকে মিল সংখ্যা মিলিয়ে নিন।",
             "“প্রিন্ট” বাটনে landscape আকারে পুরো লিস্ট print হবে, “PDF ডাউনলোড” বাটনে একই লিস্টের PDF নামবে — মাসের নাম শিরোনামে, তারিখের সব column আর মোট সারিসহ।",
           ],
@@ -7975,7 +8160,7 @@ function AdminGuideline() {
         {
           heading: "প্রত্যেক বর্ডারের হিসাব ঠিক করা",
           steps: [
-            "তালিকার প্রতিটি সারিতে ওই বর্ডারের মিল সংখ্যা বসান — ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে। বর্ডাররা পোর্টাল থেকে নিজে প্রতিদিনের মিল দিলে তা মিল সংখ্যায় নিজে থেকে যোগ হবে (পোর্টাল থেকে মিলের ধাপ দেখুন), তখন হাতে বসাতে হবে না।",
+            "মিল auto চালু থাকে (দুপুর+রাত) বলে মিল সংখ্যা নিজে থেকেই জমে — হাতে বসাতে হবে না। অতিরিক্ত/guest মিল বা ভুল ঠিক করতে তালিকার সারিতে মিল সংখ্যা হাতে বদলে দিন, ডাইনিং চার্জ নিজে হিসাব হয়ে যাবে; পরের auto মিলে হাতে বসানো অঙ্ক মুছবে না।",
             "কারো ডাইনিং বা ওয়াইফাই বন্ধ থাকলে সেই সারি থেকেই বন্ধ করে দিন, তাহলে ওই খাতে টাকা যোগ হবে না।",
             "পূর্বের বকেয়া আগের মাসের হিসাব থেকে নিজে আসে — হাতে বদলানো যায় না। মাঝে মাস বাদ গেলেও বা পুরনো মাস পরে যোগ হলেও শৃঙ্খল নিজে মিলে যাবে। শুধু প্রথম মাসের শুরুর বকেয়া হাতে বসানো যাবে। মন্তব্য বদলানো যাবে।",
             "তলা বা ফ্ল্যাট অনুযায়ী ছেঁকে শুধু সেই অংশের হিসাবও দেখা যাবে।",
@@ -8256,7 +8441,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const [mrSender, setMrSender] = useState("");
   const [mrNote, setMrNote] = useState("");
   const [mrBusy, setMrBusy] = useState(false);
-  const [mealChoice, setMealChoice] = useState<number | null>(null);
+  const [mealDate, setMealDate] = useState(todayISO());
   const [mealBusy, setMealBusy] = useState(false);
   const [ticketBusy, setTicketBusy] = useState(false);
   const me: Boarder | undefined = state.boarders.find((b: Boarder) => b.id === boarderId);
@@ -8351,22 +8536,54 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
   const myMoneyRequests = ((state.moneyRequests || []) as MoneyRequest[])
     .filter((r) => r.boarderId === me.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  // পোর্টাল থেকে মিল (মালিকের নির্দেশ 2026-12-26): আজকের মিল
-  // ০–৩ বাটনে বেছে জমা, একই দিনে বদলানো যায়। চলতি মাসের মোট
-  // আর দিন অনুযায়ী তালিকা এখানেই দেখা যাবে।
+  // মিল auto চালু (মালিকের নির্দেশ 2026-12-30): প্রতিদিন দুপুর+রাত
+  // নিজে থেকে হিসাবে জমে, বর্ডার শুধু তারিখ বেছে দুপুর/রাত আলাদা
+  // বন্ধ বা আবার চালু করেন। বিগত তারিখ বদলানো যায় না।
   const today = todayISO();
   const [todayY, todayM] = today.split("-").map(Number);
   const myMeals = ((state.mealEntries || []) as MealEntry[])
     .filter((x) => x.boarderId === me.id)
     .sort((a, b) => b.date.localeCompare(a.date));
-  const todayMeal = myMeals.find((x) => x.date === today);
+  const selMealDate = mealDate >= today ? mealDate : today;
+  const selMeal = myMeals.find((x) => x.date === selMealDate);
+  const selLunch = selMeal?.lunch !== false;
+  const selDinner = selMeal?.dinner !== false;
+  const [selY, selM] = selMealDate.split("-").map(Number);
+  const selMonth = state.months.find(
+    (m: BillingMonth) => m.year === selY && m.month === selM);
+  const selEntry = selMonth
+    ? state.entries.find((e: BillingEntry) =>
+        e.monthId === selMonth.id && e.boarderId === me.id)
+    : undefined;
+  const selLocked = Boolean(selMonth?.locked);
+  const selDiningOff = !me.dining || selEntry?.diningEnabled === false;
   const thisMonthMeals = myMeals.filter((x) =>
     x.date.startsWith(`${todayY}-${String(todayM).padStart(2, "0")}-`));
-  const thisMonthMealTotal = thisMonthMeals.reduce((sum, x) => sum + x.count, 0);
+  // চলতি মাসে আজ পর্যন্ত পোর্টালের মোট: জমা entry + auto দিন
+  // যেগুলোর entry এখনো তৈরি হয়নি (প্রতিদিন ২ মিল)।
+  const thisMonthMealTotal = (() => {
+    let total = thisMonthMeals
+      .filter((x) => x.date <= today)
+      .reduce((sum, x) => sum + x.count, 0);
+    if (me.dining && today >= AUTO_MEAL_START) {
+      const join = /^\d{4}-\d{2}-\d{2}$/.test(me.joinDate || "")
+        ? me.joinDate : "";
+      const autoFrom = /^\d{4}-\d{2}-\d{2}$/.test(me.mealAutoFrom || "")
+        ? me.mealAutoFrom! : "";
+      const from = [AUTO_MEAL_START, join, autoFrom,
+        `${todayY}-${String(todayM).padStart(2, "0")}-01`]
+        .sort().pop()!;
+      for (let d = from; d <= today; d = addDaysISO(d, 1)) {
+        if (!thisMonthMeals.some((x) => x.date === d)) total += 2;
+      }
+    }
+    return total;
+  })();
+  const upcomingOffMeals = myMeals
+    .filter((x) => x.date >= today && mealOffLabel(x))
+    .sort((a, b) => a.date.localeCompare(b.date));
   const mealMonth = state.months.find(
     (m: BillingMonth) => m.year === todayY && m.month === todayM);
-  const mealLocked = Boolean(mealMonth?.locked);
-  const chosenMeal = mealChoice ?? (todayMeal ? todayMeal.count : null);
   // হিসাবে মোট মিল (entry-র mealCount — হাতে বসানো/ঠিক করাসহ):
   // ডাইনিং চার্জ এই সংখ্যা দিয়েই হয়, তাই কার্ডে পোর্টালের
   // মোটের পাশাপাশি এটাও দেখাতে হবে, নইলে হিসাবে ২৪ মিলের
@@ -8403,7 +8620,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             setCategory("রক্ষণাবেক্ষণ"); setDescription("");
             setMrAmount(""); setMrMethod("bkash"); setMrTrxId("");
             setMrSender(""); setMrNote(""); setMrBusy(false);
-            setMealChoice(null); setMealBusy(false);
+            setMealDate(todayISO()); setMealBusy(false);
             onLogout();
           }}>
             <LogOut size={16} /> লগআউট
@@ -8472,50 +8689,93 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
       <div className={cardCls}>
         <h2 className="mb-1 flex items-center gap-2.5 text-lg font-bold text-slate-900">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-600 text-white shadow"><UtensilsCrossed size={18} /></span>
-          আজকের মিল
+          মিল — দুপুর / রাত
         </h2>
         {!me.dining ? (
           <p className="text-[15px] leading-relaxed text-slate-600">
-            আপনার ডাইনিং বন্ধ আছে, তাই মিল দেওয়া যাবে না। ডাইনিং চালু করতে অফিসে যোগাযোগ করুন।
-          </p>
-        ) : mealLocked ? (
-          <p className="text-[15px] leading-relaxed text-slate-600">
-            {monthLabel(todayY, todayM)} মাসের হিসাব লক করা আছে, তাই এখন মিল দেওয়া যাবে না।
-            পোর্টাল থেকে এই মাসে মোট <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b> দিয়েছেন।
+            আপনার ডাইনিং বন্ধ আছে, তাই মিল বন্ধ/চালু করা যাবে না। ডাইনিং চালু করতে অফিসে যোগাযোগ করুন।
           </p>
         ) : (
           <>
             <p className="mb-4 text-[15px] leading-relaxed text-slate-600">
-              আজ ({fmtDate(today)}) কয়টা মিল খাবেন বেছে জমা দিন। ভুল হলে আজকের মধ্যেই
-              আবার বেছে বদলে দিতে পারবেন। মিল মাসের হিসাবে নিজে থেকে যোগ হবে
-              {mealMonth ? <> — ডাইনিং চার্জ = মিল × {money(mealMonth.mealRate)}</> : ""}।
+              মিল <b className="text-slate-900">auto চালু</b> থাকে — প্রতিদিন দুপুর + রাত
+              নিজে থেকে হিসাবে জমে, প্রতিদিন মিল দিতে হবে না। যেদিন খাবেন না,
+              তারিখ বেছে শুধু সেই দিনের দুপুর বা রাত বন্ধ করে দিন; আবার চালুও
+              করতে পারবেন। বিগত তারিখের মিল বদলানো যায় না — ভুল থাকলে অফিসে জানান
+              {mealMonth ? <>। ডাইনিং চার্জ = মিল × {money(mealMonth.mealRate)}</> : ""}।
             </p>
-            <div className="flex flex-wrap items-center gap-2.5">
-              {[0, 1, 2, 3].map((n) => (
-                <button key={n} type="button" disabled={mealBusy}
-                  onClick={() => setMealChoice(n)}
-                  className={`min-h-[52px] min-w-[64px] rounded-2xl px-4 py-2.5 text-lg font-bold transition active:scale-[0.97] disabled:opacity-50 ${
-                    chosenMeal === n
-                      ? "bg-gradient-to-r from-orange-500 to-amber-600 text-white shadow-lg shadow-orange-500/30"
-                      : "border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-orange-300 hover:text-orange-800"}`}>
-                  {bnNum(n)} মিল
-                </button>
-              ))}
-              <button type="button" className={btnPrimary} disabled={mealBusy || chosenMeal === null}
-                onClick={async () => {
-                  if (chosenMeal === null) return;
-                  setMealBusy(true);
-                  const ok = await onMeal(today, chosenMeal);
-                  setMealBusy(false);
-                  if (ok) setMealChoice(null);
-                }}>
-                {mealBusy ? "জমা হচ্ছে…" : todayMeal ? "মিল বদলে দিন" : "মিল জমা দিন"}
-              </button>
-            </div>
-            {todayMeal && (
-              <p className="mt-3 text-[15px] font-medium text-emerald-800">
-                আজকের মিল জমা আছে — {bnNum(todayMeal.count)} মিল।
+            <label className="mb-3 block max-w-xs">
+              <span className={labelClsCompact}>কোন তারিখের মিল?</span>
+              <input className={inputClsCompact} type="date" value={selMealDate}
+                min={today} max={addDaysISO(today, 62)}
+                onChange={(e) => setMealDate(e.target.value || today)} />
+            </label>
+            {selLocked ? (
+              <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-[15px] font-medium text-amber-900 ring-1 ring-amber-200">
+                {monthLabel(selY, selM)} মাসের হিসাব লক করা আছে, তাই এই তারিখের মিল
+                বন্ধ/চালু করা যাবে না। দরকার হলে অফিসে জানান।
               </p>
+            ) : selDiningOff ? (
+              <p className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-[15px] font-medium text-amber-900 ring-1 ring-amber-200">
+                এই মাসে আপনার ডাইনিং বন্ধ আছে, তাই মিল বন্ধ/চালু করা যাবে না।
+                অফিসে যোগাযোগ করুন।
+              </p>
+            ) : (
+              <>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {([
+                    { label: "দুপুরের মিল", on: selLunch,
+                      toggle: () => onMeal(selMealDate, !selLunch, selDinner) },
+                    { label: "রাতের মিল", on: selDinner,
+                      toggle: () => onMeal(selMealDate, selLunch, !selDinner) },
+                  ]).map((t) => (
+                    <button key={t.label} type="button" disabled={mealBusy}
+                      onClick={async () => {
+                        setMealBusy(true);
+                        await t.toggle();
+                        setMealBusy(false);
+                      }}
+                      className={`min-h-[56px] rounded-2xl px-4 py-3 text-left transition active:scale-[0.98] disabled:opacity-50 ${
+                        t.on
+                          ? "bg-gradient-to-r from-orange-500 to-amber-600 text-white shadow-lg shadow-orange-500/30"
+                          : "border border-slate-300 bg-slate-50 text-slate-500 shadow-sm"}`}>
+                      <span className="block text-[17px] font-bold">{t.label}</span>
+                      <span className="block text-sm font-medium opacity-90">
+                        {t.on ? "চালু আছে — বন্ধ করতে চাপুন" : "বন্ধ আছে — চালু করতে চাপুন"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 text-[15px] font-medium text-emerald-800">
+                  {fmtDate(selMealDate)}{selMealDate === today ? " (আজ)" : ""} —{" "}
+                  {!selLunch && !selDinner ? "দুপুর+রাত দুটোই বন্ধ"
+                    : !selLunch ? "দুপুর বন্ধ, রাত চালু"
+                    : !selDinner ? "রাত বন্ধ, দুপুর চালু"
+                    : "দুপুর+রাত দুটোই চালু"}{" "}
+                  ({bnNum((selLunch ? 1 : 0) + (selDinner ? 1 : 0))} মিল)
+                  {mealBusy ? " · জমা হচ্ছে…" : ""}
+                </p>
+              </>
+            )}
+            {upcomingOffMeals.length > 0 && (
+              <div className="mt-4">
+                <p className="mb-1.5 text-sm font-bold text-slate-700">
+                  সামনে যেসব মিল বন্ধ করা আছে
+                </p>
+                <ul className="grid gap-1.5 sm:grid-cols-2">
+                  {upcomingOffMeals.map((x) => (
+                    <li key={x.id}>
+                      <button type="button" onClick={() => setMealDate(x.date)}
+                        className="flex w-full items-center justify-between rounded-xl bg-rose-50 px-3.5 py-2 text-[15px] ring-1 ring-rose-100 transition hover:bg-rose-100 active:scale-[0.98]">
+                        <span className="text-slate-700">
+                          {fmtDate(x.date)}{x.date === today ? " (আজ)" : ""}
+                        </span>
+                        <b className="text-rose-800">{mealOffLabel(x)}</b>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </>
         )}
@@ -8524,7 +8784,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             <>
               {monthLabel(todayY, todayM)} মাসে হিসাবে মোট{" "}
               <b className="text-slate-900">{bnNum(accountMealTotal)} মিল</b>
-              {" "}· পোর্টাল থেকে <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b>
+              {" "}· auto/পোর্টাল <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b>
               {mealMonth && (mealEntry?.diningEnabled === false
                 ? <> · ডাইনিং বন্ধ, তাই ডাইনিং চার্জ নেই</>
                 : <> · ডাইনিং চার্জ <b className="text-slate-900">{money(accountMealTotal * mealMonth.mealRate)}</b> ({bnNum(accountMealTotal)} মিল × {money(mealMonth.mealRate)})</>)}
@@ -8536,13 +8796,13 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
             </>
           ) : (
             <>
-              {monthLabel(todayY, todayM)} মাসে পোর্টাল থেকে মোট{" "}
+              {monthLabel(todayY, todayM)} মাসে auto/পোর্টাল মোট{" "}
               <b className="text-slate-900">{bnNum(thisMonthMealTotal)} মিল</b>
               {mealMonth && thisMonthMealTotal > 0 &&
                 <> · ডাইনিং চার্জ প্রায় <b className="text-slate-900">{money(thisMonthMealTotal * mealMonth.mealRate)}</b> ({bnNum(thisMonthMealTotal)} মিল × {money(mealMonth.mealRate)})</>}
               <span className="block text-sm text-slate-500">
                 এই মাসের হিসাবে মিল এখনো বসেনি — হিসাব শুরু হলে
-                পোর্টালের মোট মিল হিসাবেই বসে যাবে।
+                auto/পোর্টালের মোট মিল হিসাবেই বসে যাবে।
               </span>
             </>
           )}
@@ -8551,7 +8811,7 @@ function PortalView({ state, boarderId, onLogin, onLogout, paidOf, diningOf, due
           <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
             {thisMonthMeals.map((x) => (
               <li key={x.id} className="flex items-center justify-between rounded-xl bg-orange-50/80 px-3.5 py-2 text-[15px] ring-1 ring-orange-100">
-                <span className="text-slate-700">{fmtDate(x.date)}{x.date === today ? " (আজ)" : ""}</span>
+                <span className="text-slate-700">{fmtDate(x.date)}{x.date === today ? " (আজ)" : ""}{mealOffLabel(x) ? ` · ${mealOffLabel(x)}` : ""}</span>
                 <b className="text-orange-900">{bnNum(x.count)} মিল</b>
               </li>
             ))}

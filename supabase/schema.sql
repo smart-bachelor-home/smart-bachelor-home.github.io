@@ -376,6 +376,129 @@ end;
 $$;
 revoke all on function public.verify_portal_pin(text, text) from public, anon, authenticated;
 
+-- Auto মিল জমা (মালিকের নির্দেশ 2026-12-30): 2026-12-30 থেকে
+-- ডাইনিং চালু বর্ডারের প্রতিদিন দুপুর+রাত (২ মিল) নিজে থেকে
+-- হিসাবে জমে; বর্ডার পোর্টালে শুধু দুপুর/রাত আলাদা বন্ধ করেন।
+-- আগাম বন্ধ করা দিনের entry থাকলে ওই দিন এলে তার count-ই যোগ
+-- হয়। শুধু বদলটুকু (delta) মিল সংখ্যায় যোগ হয়, তাই Admin
+-- হাতে বসানো মিল সংখ্যা (অতিরিক্ত/guest মিলসহ) মুছে যায় না।
+-- ডাইনিং বন্ধ/বিদায়ী বর্ডার, লক মাস, যোগদানের আগের দিন বাদ।
+-- মাস/হিসাব তৈরি না থাকলে entry জমা থাকে (accrued নয়) — হিসাব
+-- তৈরির সময় website মোটটা বসিয়ে দেয়। শুধু ভিতরের কাজে,
+-- বাইরে থেকে চালানো যায় না।
+create or replace function public.accrue_auto_meals(
+  p_state jsonb, p_boarder_id text
+)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  state jsonb := p_state;
+  me jsonb;
+  v_month jsonb;
+  v_entry jsonb;
+  v_existing jsonb;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_from date;
+  d date;
+  v_now text := to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+begin
+  if v_today < date '2026-12-30' then
+    return state;
+  end if;
+  select b into me
+  from jsonb_array_elements(coalesce(state -> 'boarders', '[]'::jsonb)) b
+  where b ->> 'id' = p_boarder_id
+  limit 1;
+  if me is null
+     or coalesce(me ->> 'status', 'active') = 'left'
+     or not coalesce((me ->> 'dining')::boolean, false) then
+    return state;
+  end if;
+  v_from := date '2026-12-30';
+  if coalesce(me ->> 'joinDate', '') ~ '^\d{4}-\d{2}-\d{2}$' then
+    v_from := greatest(v_from, (me ->> 'joinDate')::date);
+  end if;
+  if coalesce(me ->> 'mealAutoFrom', '') ~ '^\d{4}-\d{2}-\d{2}$' then
+    v_from := greatest(v_from, (me ->> 'mealAutoFrom')::date);
+  end if;
+
+  d := v_from;
+  while d <= v_today loop
+    select m into v_month
+    from jsonb_array_elements(coalesce(state -> 'months', '[]'::jsonb)) m
+    where (m ->> 'year')::int = extract(year from d)::int
+      and (m ->> 'month')::int = extract(month from d)::int
+    limit 1;
+    if v_month is null
+       or not coalesce((v_month ->> 'locked')::boolean, false) then
+      v_entry := null;
+      if v_month is not null then
+        select e into v_entry
+        from jsonb_array_elements(coalesce(state -> 'entries', '[]'::jsonb)) e
+        where e ->> 'monthId' = v_month ->> 'id'
+          and e ->> 'boarderId' = p_boarder_id
+        limit 1;
+      end if;
+      if v_entry is null
+         or coalesce((v_entry ->> 'diningEnabled')::boolean, true) then
+        select x into v_existing
+        from jsonb_array_elements(coalesce(state -> 'mealEntries', '[]'::jsonb)) x
+        where x ->> 'boarderId' = p_boarder_id
+          and x ->> 'date' = to_char(d, 'YYYY-MM-DD')
+        limit 1;
+        if v_existing is null then
+          state := jsonb_set(state, '{mealEntries}',
+            jsonb_build_array(jsonb_build_object(
+              'id', gen_random_uuid()::text,
+              'boarderId', p_boarder_id,
+              'date', to_char(d, 'YYYY-MM-DD'),
+              'count', 2,
+              'lunch', true,
+              'dinner', true,
+              'accrued', v_entry is not null,
+              'createdAt', v_now,
+              'updatedAt', v_now
+            )) || coalesce(state -> 'mealEntries', '[]'::jsonb));
+          if v_entry is not null then
+            state := jsonb_set(state, '{entries}', coalesce((
+              select jsonb_agg(
+                case when e ->> 'id' = v_entry ->> 'id'
+                  then jsonb_set(e, '{mealCount}',
+                    to_jsonb(greatest(0, coalesce((e ->> 'mealCount')::int, 0) + 2)))
+                  else e end)
+              from jsonb_array_elements(coalesce(state -> 'entries', '[]'::jsonb)) e
+            ), '[]'::jsonb));
+          end if;
+        elsif (v_existing ->> 'accrued') = 'false' and v_entry is not null then
+          state := jsonb_set(state, '{entries}', coalesce((
+            select jsonb_agg(
+              case when e ->> 'id' = v_entry ->> 'id'
+                then jsonb_set(e, '{mealCount}',
+                  to_jsonb(greatest(0,
+                    coalesce((e ->> 'mealCount')::int, 0)
+                    + coalesce((v_existing ->> 'count')::int, 0))))
+                else e end)
+            from jsonb_array_elements(coalesce(state -> 'entries', '[]'::jsonb)) e
+          ), '[]'::jsonb));
+          state := jsonb_set(state, '{mealEntries}', coalesce((
+            select jsonb_agg(
+              case when x ->> 'id' = v_existing ->> 'id'
+                then x || jsonb_build_object('accrued', true, 'updatedAt', v_now)
+                else x end)
+            from jsonb_array_elements(state -> 'mealEntries') x
+          ), '[]'::jsonb));
+        end if;
+      end if;
+    end if;
+    d := d + 1;
+  end loop;
+  return state;
+end;
+$$;
+revoke all on function public.accrue_auto_meals(jsonb, text)
+  from public, anon, authenticated;
+
 -- বর্ডারের নিজের হিসাব (username + PIN ঠিক হলেই; অন্য কারো তথ্য আসে না।
 -- ভুল username আর ভুল PIN-এর ফল একই — কোনটা ভুল তা জানা যায় না)
 create or replace function public.portal_login(p_username text, p_pin text)
@@ -384,6 +507,7 @@ language plpgsql security definer set search_path = public
 as $$
 declare
   state jsonb;
+  v_new_state jsonb;
   me jsonb;
   v_boarder_id text := public.portal_boarder_id(p_username);
 begin
@@ -396,7 +520,7 @@ begin
   if not public.verify_portal_pin(v_boarder_id, p_pin) then
     return null;
   end if;
-  select data into state from public.app_state where id = 1;
+  select data into state from public.app_state where id = 1 for update;
   if state is null then
     return null;
   end if;
@@ -407,6 +531,17 @@ begin
   limit 1;
   if me is null then
     return null;
+  end if;
+
+  -- Auto মিল (দুপুর+রাত) আজ পর্যন্ত হিসাবে জমা — পোর্টালে
+  -- ঢুকলেই বর্ডার নিজের হালনাগাদ মিল/চার্জ দেখবেন।
+  v_new_state := public.accrue_auto_meals(state, v_boarder_id);
+  if v_new_state is distinct from state then
+    update public.app_state
+       set data = v_new_state, version = version + 1, updated_at = now(),
+           updated_by = 'বর্ডার পোর্টাল'
+     where id = 1;
+    state := v_new_state;
   end if;
 
   return jsonb_build_object(
@@ -427,6 +562,8 @@ begin
       'rent', coalesce((me ->> 'rent')::numeric, 0),
       'wifi', coalesce((me ->> 'wifi')::boolean, false),
       'dining', coalesce((me ->> 'dining')::boolean, false),
+      'joinDate', coalesce(me ->> 'joinDate', ''),
+      'mealAutoFrom', coalesce(me ->> 'mealAutoFrom', ''),
       'status', coalesce(me ->> 'status', 'active'),
       'photo', coalesce(me ->> 'photo', '')
     )),
@@ -648,17 +785,21 @@ end;
 $$;
 
 
--- Portal থেকে আজকের মিল (মালিকের নির্দেশ 2026-12-26): বর্ডার নিজে
--- পোর্টালে আজকের মিল সংখ্যা (০–৩) দেন, একই দিনে বদলানো যায়।
--- PIN যাচাইসহ মিল online হিসাবের mealEntries তালিকায় জমা হয়
--- (version বাড়ে) আর বদলের পরিমাণটুকু (delta) ওই মাসের হিসাবের
--- মিল সংখ্যায় যোগ/বিয়োগ হয় — Admin হাতে মিল সংখ্যা ঠিক করে
--- দিলেও পরের মিলে তা মুছে যায় না। মাসের হিসাব তখনো শুরু না হলে
--- মিল জমা থাকে, হিসাব তৈরির সময় website মোটটা বসিয়ে দেয়।
--- মাস লক থাকলে বা ডাইনিং বন্ধ থাকলে মিল দেওয়া যাবে না।
+-- Portal থেকে মিল বন্ধ/চালু (মালিকের নির্দেশ 2026-12-30): মিল
+-- auto চালু থাকে (প্রতিদিন দুপুর+রাত), বর্ডার শুধু তারিখ বেছে
+-- দুপুর আলাদা, রাত আলাদা বন্ধ বা আবার চালু করেন — আজকের বা
+-- সামনের তারিখে (সর্বোচ্চ ৬২ দিন আগাম), বিগত তারিখ বদলানো
+-- যায় না। PIN যাচাইসহ অবস্থা mealEntries-এ জমা হয় (lunch/
+-- dinner কোনটা বন্ধ তা থাকে), আজকের বদলটুকু (delta) মাসের মিল
+-- সংখ্যায় যোগ/বিয়োগ হয় — Admin হাতে বসানো মিল সংখ্যা
+-- (অতিরিক্ত/guest মিলসহ) মুছে যায় না। সামনের তারিখের বন্ধ
+-- আগাম জমা থাকে, ওই দিন এলে auto জমায় কম মিলটাই যোগ হয়।
+-- মাস লক বা ডাইনিং বন্ধ থাকলে বন্ধ/চালু করা যাবে না।
 -- ফেরত: 'ok' | 'locked' | 'dining_off' | 'invalid' | 'auth'।
+drop function if exists public.portal_submit_meal(text, text, date, int);
 create or replace function public.portal_submit_meal(
-  p_username text, p_pin text, p_date date, p_count int
+  p_username text, p_pin text, p_date date,
+  p_lunch boolean, p_dinner boolean
 )
 returns text
 language plpgsql security definer set search_path = public
@@ -667,15 +808,20 @@ declare
   state jsonb;
   me jsonb;
   v_month jsonb;
+  v_entry jsonb;
   v_existing jsonb;
   audit_entry jsonb;
   v_boarder_id text := public.portal_boarder_id(p_username);
-  v_delta int;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_count int;
+  v_delta int := 0;
+  v_off_text text;
   v_now text := to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 begin
-  if p_count is null or p_count < 0 or p_count > 3
+  if p_lunch is null or p_dinner is null
      or p_date is null
-     or p_date <> (now() at time zone 'Asia/Dhaka')::date then
+     or p_date < v_today
+     or p_date > v_today + 62 then
     return 'invalid';
   end if;
   if v_boarder_id is null then
@@ -710,13 +856,37 @@ begin
   if v_month is not null and coalesce((v_month ->> 'locked')::boolean, false) then
     return 'locked';
   end if;
+  if v_month is not null then
+    select e into v_entry
+    from jsonb_array_elements(coalesce(state -> 'entries', '[]'::jsonb)) e
+    where e ->> 'monthId' = v_month ->> 'id'
+      and e ->> 'boarderId' = v_boarder_id
+    limit 1;
+    if v_entry is not null
+       and not coalesce((v_entry ->> 'diningEnabled')::boolean, true) then
+      return 'dining_off';
+    end if;
+  end if;
+
+  -- আগে আজ পর্যন্ত auto মিল জমা, তারপর বন্ধ/চালুর delta
+  state := public.accrue_auto_meals(state, v_boarder_id);
+
+  v_count := (case when p_lunch then 1 else 0 end)
+           + (case when p_dinner then 1 else 0 end);
+  v_off_text := case
+    when not p_lunch and not p_dinner then 'দুপুর+রাত দুটোই বন্ধ'
+    when not p_lunch then 'দুপুর বন্ধ, রাত চালু'
+    when not p_dinner then 'রাত বন্ধ, দুপুর চালু'
+    else 'দুপুর+রাত দুটোই চালু' end;
 
   select x into v_existing
   from jsonb_array_elements(coalesce(state -> 'mealEntries', '[]'::jsonb)) x
   where x ->> 'boarderId' = v_boarder_id
     and x ->> 'date' = to_char(p_date, 'YYYY-MM-DD')
   limit 1;
-  v_delta := p_count - coalesce((v_existing ->> 'count')::int, 0);
+  if p_date = v_today and (v_existing ->> 'accrued') = 'true' then
+    v_delta := v_count - coalesce((v_existing ->> 'count')::int, 0);
+  end if;
 
   if v_existing is null then
     state := jsonb_set(state, '{mealEntries}',
@@ -724,7 +894,10 @@ begin
         'id', gen_random_uuid()::text,
         'boarderId', v_boarder_id,
         'date', to_char(p_date, 'YYYY-MM-DD'),
-        'count', p_count,
+        'count', v_count,
+        'lunch', p_lunch,
+        'dinner', p_dinner,
+        'accrued', false,
         'createdAt', v_now,
         'updatedAt', v_now
       )) || coalesce(state -> 'mealEntries', '[]'::jsonb));
@@ -732,13 +905,14 @@ begin
     state := jsonb_set(state, '{mealEntries}', coalesce((
       select jsonb_agg(
         case when x ->> 'id' = v_existing ->> 'id'
-          then x || jsonb_build_object('count', p_count, 'updatedAt', v_now)
+          then x || jsonb_build_object(
+            'count', v_count, 'lunch', p_lunch, 'dinner', p_dinner,
+            'updatedAt', v_now)
           else x end)
       from jsonb_array_elements(state -> 'mealEntries') x
     ), '[]'::jsonb));
   end if;
 
-  -- বদলের পরিমাণটুকুই (delta) ওই মাসের মিল সংখ্যায় যোগ/বিয়োগ
   if v_month is not null and v_delta <> 0 then
     state := jsonb_set(state, '{entries}', coalesce((
       select jsonb_agg(
@@ -756,7 +930,8 @@ begin
     'at', v_now,
     'actor', coalesce(me ->> 'name', 'বর্ডার'),
     'summary', 'পোর্টাল থেকে মিল: ' || coalesce(me ->> 'name', '')
-      || ' — ' || to_char(p_date, 'DD/MM/YYYY') || ' ' || p_count || ' মিল',
+      || ' — ' || to_char(p_date, 'DD/MM/YYYY') || ' ' || v_off_text
+      || ' (' || v_count || ' মিল)',
     'oldValue', '',
     'newValue', ''
   );
@@ -1115,7 +1290,7 @@ grant execute on function public.public_settings() to anon, authenticated;
 grant execute on function public.portal_login(text, text) to anon, authenticated;
 grant execute on function public.portal_submit_ticket(text, text, text, text) to anon, authenticated;
 grant execute on function public.portal_submit_money_request(text, text, numeric, text, text, text, text) to anon, authenticated;
-grant execute on function public.portal_submit_meal(text, text, date, int) to anon, authenticated;
+grant execute on function public.portal_submit_meal(text, text, date, boolean, boolean) to anon, authenticated;
 grant execute on function public.portal_submit_registration(jsonb) to anon, authenticated;
 
 -- ---------------------------------------------------------------------
