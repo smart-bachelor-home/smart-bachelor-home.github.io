@@ -54,7 +54,9 @@ export interface CloudStateRow {
 }
 
 /** Strip secrets before a state object leaves this browser. The boarder PIN
- *  lives only as a bcrypt hash in the database (set_portal_pin RPC). */
+ *  never travels inside app_state (so never in backup/PDF/log either);
+ *  it lives in the database portal_pin row (set_portal_pin RPC) and is
+ *  read back only through the editor-only get_portal_pin RPC. */
 export function stateForCloud(state: AppState): AppState {
   return {
     ...state,
@@ -221,10 +223,24 @@ export async function submitRegistrationRequest(
   return String(data || "");
 }
 
-/** Any active Admin/Moderator (enforced in the database). PIN is bcrypt-hashed there. */
+/** Any active Admin/Moderator (enforced in the database). Verification
+ *  uses the bcrypt hash; the digits are also kept in the database so
+ *  Settings can show the current PIN to a signed-in Admin/Moderator
+ *  (owner instruction 2026-12-30). */
 export async function setPortalPin(pin: string): Promise<void> {
   const { error } = await supabase().rpc("set_portal_pin", { p_pin: pin });
   if (error) throw error;
+}
+
+/** বর্তমান PIN-এর অঙ্ক — শুধু login করা Admin/Moderator পাবেন
+ *  (database-এ যাচাই হয়), Settings-এর PIN ঘরে watermark আকারে
+ *  দেখানোর জন্য। পুরনো নিয়মে set করা PIN-এর অঙ্ক জানা নেই বলে
+ *  null আসবে; একবার নতুন করে set করলেই তারপর থেকে অঙ্ক আসবে।
+ *  এই মান app_state-এ রাখা হয় না — backup/PDF/Admin Log-এ যাবে না। */
+export async function fetchPortalPin(): Promise<string | null> {
+  const { data, error } = await supabase().rpc("get_portal_pin");
+  if (error) throw error;
+  return typeof data === "string" && data ? data : null;
 }
 
 export interface EditorRecord {

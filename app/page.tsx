@@ -15,7 +15,7 @@ import type {
 } from "@/lib/types";
 import {
   CLOUD_MODE, createEditorAccount, fetchCloudState, fetchEditorProfile,
-  fetchPublicSettings, listEditors, portalLogin, portalSubmitMeal,
+  fetchPortalPin, fetchPublicSettings, listEditors, portalLogin, portalSubmitMeal,
   portalSubmitMoneyRequest,
   portalSubmitTicket, submitRegistrationRequest,
   saveCloudState, setEditorActive, setPortalPin, stateForCloud, supabase,
@@ -7722,6 +7722,22 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
   const [whatsapp, setWhatsapp] = useState(state.settings.whatsapp);
   const [totalSeats, setTotalSeats] = useState(state.settings.totalSeats ? String(state.settings.totalSeats) : "");
   const [pin, setPin] = useState("");
+  // বর্তমান PIN-এর অঙ্ক PIN ঘরে watermark আকারে দেখানোর জন্য
+  // (মালিকের নির্দেশ 2026-12-30: "PIN set করা আছে না বরং PINটাই
+  // show করে")। Cloud-এ অঙ্ক editor-only RPC দিয়ে আলাদা আসে —
+  // app_state-এ থাকে না, তাই backup/PDF/Admin Log-এ যাবে না।
+  // পুরনো নিয়মে set করা PIN-এর অঙ্ক জানা নেই (null) — একবার
+  // নতুন করে set করলেই তারপর থেকে দেখাবে।
+  const [currentPin, setCurrentPin] = useState<string | null>(
+    cloudMode ? null : (state.settings.pin || null));
+  useEffect(() => {
+    if (!cloudMode) { setCurrentPin(state.settings.pin || null); return; }
+    let alive = true;
+    fetchPortalPin()
+      .then((v) => { if (alive) setCurrentPin(v); })
+      .catch(() => { /* অঙ্ক না এলে status লেখাই থাকবে */ });
+    return () => { alive = false; };
+  }, [cloudMode, state.settings.pin]);
   const fileRef = useRef<HTMLInputElement>(null);
   // Import/merge-এ settings বদলালে form-ও sync হবে — পুরোনো মান
   // দিয়ে save করে নতুন মান overwrite করা যাবে না। নিজে টাইপ
@@ -7822,17 +7838,21 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
         </h2>
         <p className="mb-4 text-sm text-slate-600">
           সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।
-          {(state.settings.pin || state.settings.pinSet)
-            ? " PIN আগেই set করা আছে — নতুন করে set করার দরকার নেই। বদলালে আগের PIN আর চলবে না।"
-            : " PIN set না করলে বর্ডাররা ঢুকতে পারবেন না।"}
+          {currentPin
+            ? " বর্তমান PIN ঘরেই দেখা যাচ্ছে — নতুন করে set করার দরকার নেই। বদলালে আগের PIN আর চলবে না।"
+            : (state.settings.pin || state.settings.pinSet)
+              ? " PIN আগেই set করা আছে — নতুন করে set করার দরকার নেই। বদলালে আগের PIN আর চলবে না।"
+              : " PIN set না করলে বর্ডাররা ঢুকতে পারবেন না।"}
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <Field label={(state.settings.pin || state.settings.pinSet) ? "PIN বদলাতে চাইলে নতুন PIN" : "নতুন PIN"}>
             <input className={inputCls} type="password" inputMode="numeric" value={pin}
               onChange={(e) => setPin(e.target.value)}
-              placeholder={(state.settings.pin || state.settings.pinSet)
-                ? "PIN set করা আছে ✓"
-                : "PIN set করা নেই — ৪-৮ সংখ্যা বসান"} />
+              placeholder={currentPin
+                ? `বর্তমান PIN: ${currentPin}`
+                : (state.settings.pin || state.settings.pinSet)
+                  ? "PIN set করা আছে ✓"
+                  : "PIN set করা নেই — ৪-৮ সংখ্যা বসান"} />
           </Field>
           <button className={btnPrimary} onClick={async () => {
             const cleanPin = enDigits(pin.trim());
@@ -7844,11 +7864,16 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
               && !confirm("PIN আগেই set করা আছে। নতুন PIN বসালে আগের PIN বদলে যাবে, সব বর্ডারকে নতুন PIN জানাতে হবে। নিশ্চিত বদলাবেন?")) return;
             // Save ব্যর্থ হলে input-এর PIN মুছবে না — আবার চেষ্টা করা যাবে
             const ok = await onSave({ pin: cleanPin }, "বর্ডার পোর্টালের PIN বদলানো হয়েছে");
-            if (ok !== false) setPin("");
+            if (ok !== false) { setPin(""); setCurrentPin(cleanPin); }
           }}>
             {(state.settings.pin || state.settings.pinSet) ? "PIN বদলান" : "PIN সেট করুন"}
           </button>
         </div>
+        {cloudMode && !currentPin && (state.settings.pin || state.settings.pinSet) && (
+          <p className="mt-2 text-xs text-slate-500">
+            এখনকার PIN আগের নিয়মে set করা, তাই অঙ্ক দেখা যাচ্ছে না — একবার নতুন করে set করলেই তারপর থেকে PIN-এর অঙ্ক এই ঘরেই দেখাবে।
+          </p>
+        )}
       </div>
 
       {actor === "Admin" && (
@@ -8662,7 +8687,7 @@ function AdminGuideline() {
           heading: "PIN সেট ও বদল",
           steps: [
             "সেটিংস থেকে বর্ডার পোর্টালের common PIN বসান — ৪ থেকে ৮ সংখ্যা। সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।",
-            "PIN set থাকলে সেটিংসের PIN ঘরেই “PIN set করা আছে ✓” লেখা দেখা যাবে — তখন নতুন করে PIN set করার দরকার নেই। PIN set না থাকলে “PIN set করা নেই” দেখাবে, পোর্টাল চালু হবে না, বর্ডাররা ঢুকতে পারবেন না।",
+            "PIN set থাকলে সেটিংসের PIN ঘরেই বর্তমান PIN-এর অঙ্ক হালকা লেখায় (watermark) দেখা যাবে — তখন নতুন করে PIN set করার দরকার নেই, আরেকজন Admin এসেও দেখে বুঝতে পারবেন PIN কী set করা আছে। এই অঙ্ক শুধু login করা Admin/Moderator-ই দেখতে পাবেন; প্রথম পেজে, পোর্টালে, backup ফাইলে, PDF-এ বা Admin Log-এ PIN কখনো যাবে না। পুরনো নিয়মে set করা PIN-এর অঙ্ক দেখা যাবে না — একবার নতুন করে set করলেই তারপর থেকে অঙ্ক দেখাবে। PIN set না থাকলে “PIN set করা নেই” দেখাবে, পোর্টাল চালু হবে না, বর্ডাররা ঢুকতে পারবেন না।",
             "PIN বদলাতে গেলে আগে সতর্কবার্তা আসবে — আগের PIN বদলে যাবে, সব বর্ডারকে নতুন PIN জানাতে হবে। নিশ্চিত করলেই কেবল বদলাবে; আগের PIN আর চলবে না।",
             "বর্ডারকে তাঁর username আর PIN জানিয়ে দিলেই তিনি পোর্টালে নিজের হিসাব ও নোটিশ দেখতে, মিল দিতে, Send Money Request ও অভিযোগ পাঠাতে পারবেন।",
           ],

@@ -16,7 +16,7 @@
 --     allowlist-এ না থাকলে login হলেও কোনো তথ্য পাওয়া যাবে না।
 --   * বর্ডার portal: username (নামের শেষ অংশ + ফ্ল্যাট + রুম) + common PIN,
 --     যাচাই database-এর ভিতরে (RPC),
---     শুধু ওই বর্ডারের হিসাবই ফেরত আসে। PIN bcrypt hash-এ থাকে।
+--     শুধু ওই বর্ডারের হিসাবই ফেরত আসে। PIN যাচাই bcrypt hash-এ হয়।
 --   * anon (login ছাড়া) শুধু public_settings / portal_login /
 --     portal_submit_ticket / portal_submit_money_request /
 --     portal_submit_meal RPC
@@ -73,13 +73,23 @@ create table if not exists public.app_state (
 );
 insert into public.app_state (id) values (1) on conflict (id) do nothing;
 
--- বর্ডার portal-এর common PIN (শুধু bcrypt hash, plain text কখনো নয়)
+-- বর্ডার portal-এর common PIN। যাচাই bcrypt hash দিয়ে হয়; পাশাপাশি
+-- pin_plain-এ অঙ্কটাও থাকে শুধু login করা Admin/Moderator-কে
+-- Settings-এর PIN ঘরে দেখানোর জন্য (মালিকের নির্দেশ 2026-12-30:
+-- "PIN set করা আছে না বরং PINটাই show করে", যাতে আরেকজন Admin
+-- এসে নতুন PIN set না করেন)। pin_plain কখনো public/portal RPC,
+-- app_state, backup বা log-এ যায় না — শুধু get_portal_pin RPC
+-- (editor-only) দিয়ে আসে। পুরনো PIN-এর pin_plain খালি থাকবে
+-- (hash থেকে অঙ্ক বের করা যায় না) — একবার নতুন করে set করলেই
+-- তারপর থেকে অঙ্ক দেখাবে।
 create table if not exists public.portal_pin (
   id int primary key check (id = 1),
   pin_hash text,
+  pin_plain text,
   updated_at timestamptz,
   updated_by text
 );
+alter table public.portal_pin add column if not exists pin_plain text;
 insert into public.portal_pin (id) values (1) on conflict (id) do nothing;
 
 -- PIN ভুল চেষ্টার হিসাব (বারবার চেষ্টা আটকাতে)
@@ -179,7 +189,7 @@ begin
     raise exception 'bad_state' using errcode = '22023';
   end if;
 
-  -- settings.pin সবসময় মুছে রাখা হয় (PIN থাকে portal_pin hash-এ)
+  -- settings.pin সবসময় মুছে রাখা হয় (PIN থাকে portal_pin-এ, state-এ নয়)
   clean_data := jsonb_set(p_data, '{settings,pin}', '""'::jsonb, true);
 
   update public.app_state
@@ -198,7 +208,8 @@ begin
 end;
 $$;
 
--- Portal PIN বসানো/বদলানো (Admin ও Moderator দুজনেই, bcrypt hash)
+-- Portal PIN বসানো/বদলানো (Admin ও Moderator দুজনেই; যাচাইয়ের
+-- জন্য bcrypt hash, Settings-এ দেখানোর জন্য pin_plain-ও রাখা হয়)
 create or replace function public.set_portal_pin(p_pin text)
 returns void
 language plpgsql security definer set search_path = public, extensions
@@ -212,10 +223,30 @@ begin
   end if;
   update public.portal_pin
      set pin_hash = crypt(p_pin, gen_salt('bf')),
+         pin_plain = p_pin,
          updated_at = now(),
          updated_by = coalesce(auth.jwt() ->> 'email', '')
    where id = 1;
   delete from public.portal_attempts where true;
+end;
+$$;
+
+-- বর্তমান PIN-এর অঙ্ক (শুধু login করা Admin/Moderator; Settings-এর
+-- PIN ঘরে watermark আকারে দেখানোর জন্য)। পুরনো নিয়মে set করা
+-- PIN-এর অঙ্ক জানা নেই বলে null ফেরত আসবে — একবার নতুন করে
+-- set করলেই তারপর থেকে অঙ্ক আসবে।
+create or replace function public.get_portal_pin()
+returns text
+language plpgsql stable security definer set search_path = public
+as $$
+declare
+  v_pin text;
+begin
+  if not public.is_editor() then
+    raise exception 'not_an_editor' using errcode = '42501';
+  end if;
+  select pin_plain into v_pin from public.portal_pin where id = 1;
+  return v_pin;
 end;
 $$;
 
@@ -1282,6 +1313,9 @@ grant execute on function public.save_app_state(jsonb, bigint) to authenticated;
 
 revoke all on function public.set_portal_pin(text) from public, anon;
 grant execute on function public.set_portal_pin(text) to authenticated;
+
+revoke all on function public.get_portal_pin() from public, anon;
+grant execute on function public.get_portal_pin() to authenticated;
 
 revoke all on function public.list_editors() from public, anon;
 grant execute on function public.list_editors() to authenticated;

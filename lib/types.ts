@@ -8,8 +8,10 @@ export interface Settings {
   phone: string;
   whatsapp: string;
   pin: string; // common boarder PIN, set by Admin/Moderator (empty = not set yet).
-  // In cloud mode the PIN itself never leaves the database (bcrypt hash);
-  // pinSet only records that one exists so the UI can show its status.
+  // In cloud mode the PIN never travels inside app_state (so never in
+  // backup/PDF/log); pinSet only records that one exists. The digits
+  // themselves are read separately via the editor-only get_portal_pin
+  // RPC for the Settings PIN box watermark.
   pinSet?: boolean;
   // পুরো বাসার মোট সিট (Admin/Moderator একবার বসান)। খালি সিট =
   // মোট সিট − সক্রিয় বর্ডার, সবসময় auto হিসাব। 0 = এখনো বসানো হয়নি,
