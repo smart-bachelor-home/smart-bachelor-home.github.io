@@ -7817,26 +7817,36 @@ function SettingsView({ state, actor, onSave, onImport, onBackupDone, showToast,
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow"><KeyRound size={18} /></span>
           বর্ডার পোর্টালের PIN
           {(state.settings.pin || state.settings.pinSet)
-            ? <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">চালু আছে</span>
-            : <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">সেট করা হয়নি</span>}
+            ? <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">PIN set করা আছে ✓</span>
+            : <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200">PIN set করা নেই</span>}
         </h2>
         <p className="mb-4 text-sm text-slate-600">
           সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।
-          {(state.settings.pin || state.settings.pinSet) ? "" : " PIN সেট না করলে বর্ডাররা ঢুকতে পারবেন না।"}
+          {(state.settings.pin || state.settings.pinSet)
+            ? " PIN আগেই set করা আছে — নতুন করে set করার দরকার নেই। বদলালে আগের PIN আর চলবে না।"
+            : " PIN set না করলে বর্ডাররা ঢুকতে পারবেন না।"}
         </p>
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="নতুন PIN">
+          <Field label={(state.settings.pin || state.settings.pinSet) ? "PIN বদলাতে চাইলে নতুন PIN" : "নতুন PIN"}>
             <input className={inputCls} type="password" inputMode="numeric" value={pin}
-              onChange={(e) => setPin(e.target.value)} placeholder="কমপক্ষে ৪ সংখ্যা" />
+              onChange={(e) => setPin(e.target.value)}
+              placeholder={(state.settings.pin || state.settings.pinSet)
+                ? "PIN set করা আছে ✓"
+                : "PIN set করা নেই — ৪-৮ সংখ্যা বসান"} />
           </Field>
           <button className={btnPrimary} onClick={async () => {
             const cleanPin = enDigits(pin.trim());
             if (!/^\d{4,8}$/.test(cleanPin)) { showToast("PIN ৪ থেকে ৮টি সংখ্যার হতে হবে।"); return; }
+            // PIN আগেই set থাকলে confirm ছাড়া বদলাবে না — আরেকজন
+            // Admin এসে ভুল করে নতুন PIN বসিয়ে দিলে সব বর্ডারের
+            // পুরোনো PIN অচল হয়ে যাবে (মালিকের নির্দেশ 2026-12-30)।
+            if ((state.settings.pin || state.settings.pinSet)
+              && !confirm("PIN আগেই set করা আছে। নতুন PIN বসালে আগের PIN বদলে যাবে, সব বর্ডারকে নতুন PIN জানাতে হবে। নিশ্চিত বদলাবেন?")) return;
             // Save ব্যর্থ হলে input-এর PIN মুছবে না — আবার চেষ্টা করা যাবে
             const ok = await onSave({ pin: cleanPin }, "বর্ডার পোর্টালের PIN বদলানো হয়েছে");
             if (ok !== false) setPin("");
           }}>
-            PIN সেট করুন
+            {(state.settings.pin || state.settings.pinSet) ? "PIN বদলান" : "PIN সেট করুন"}
           </button>
         </div>
       </div>
@@ -8652,8 +8662,8 @@ function AdminGuideline() {
           heading: "PIN সেট ও বদল",
           steps: [
             "সেটিংস থেকে বর্ডার পোর্টালের common PIN বসান — ৪ থেকে ৮ সংখ্যা। সব বর্ডার একই PIN দিয়ে নিজের হিসাব দেখবেন।",
-            "PIN বসানো না থাকলে পোর্টাল চালু হবে না, বর্ডাররা ঢুকতে পারবেন না।",
-            "PIN বদলালে আগের PIN আর চলবে না — নতুন PIN সব বর্ডারকে জানিয়ে দিন।",
+            "PIN set থাকলে সেটিংসের PIN ঘরেই “PIN set করা আছে ✓” লেখা দেখা যাবে — তখন নতুন করে PIN set করার দরকার নেই। PIN set না থাকলে “PIN set করা নেই” দেখাবে, পোর্টাল চালু হবে না, বর্ডাররা ঢুকতে পারবেন না।",
+            "PIN বদলাতে গেলে আগে সতর্কবার্তা আসবে — আগের PIN বদলে যাবে, সব বর্ডারকে নতুন PIN জানাতে হবে। নিশ্চিত করলেই কেবল বদলাবে; আগের PIN আর চলবে না।",
             "বর্ডারকে তাঁর username আর PIN জানিয়ে দিলেই তিনি পোর্টালে নিজের হিসাব ও নোটিশ দেখতে, মিল দিতে, Send Money Request ও অভিযোগ পাঠাতে পারবেন।",
           ],
         },
