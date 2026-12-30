@@ -1920,17 +1920,21 @@ export default function Page() {
     if (!confirm(
       `${monthLabel(nextYear, nextMonthNum)} শুরু করবেন?\n` +
       `পূর্বের বকেয়া/অগ্রিম নিজে থেকে আসবে। মিল রেট (${money(month.mealRate)}) ও ওয়াইফাই (${money(month.wifiAmount)}) আগের মাসেরটাই বসবে — নতুন মাসে বদলে নিতে পারবেন।\n` +
-      `${monthLabel(month.year, month.month)} লক করা না থাকলে হিসাব শেষে লক করে দিতে ভুলবেন না।`)) return;
+      `${monthLabel(month.year, month.month)} auto লক হয়ে যাবে — ওই মাসের হিসাব আর বদলানো যাবে না; দরকার হলে পরে আনলক করা যাবে।`)) return;
     const nm: BillingMonth = {
       id: uid(), year: nextYear, month: nextMonthNum,
       mealRate: month.mealRate, wifiAmount: month.wifiAmount, dueDate: "", locked: false,
     };
     commit((s) => {
       s.months.push(nm);
-      return ensureEntries(s, nm);
-    }, { summary: `নতুন মাস শুরু: ${monthLabel(nextYear, nextMonthNum)}` });
+      const withEntries = ensureEntries(s, nm);
+      // নতুন মাস শুরু হলেই আগের মাস auto লক (মালিকের নির্দেশ 2026-12-30)
+      withEntries.months = withEntries.months.map((m) =>
+        m.id === month.id ? { ...m, locked: true } : m);
+      return withEntries;
+    }, { summary: `নতুন মাস শুরু: ${monthLabel(nextYear, nextMonthNum)}; ${monthLabel(month.year, month.month)} auto লক` });
     setMonthId(nm.id);
-    showToast(`${monthLabel(nextYear, nextMonthNum)} শুরু হয়েছে। পূর্বের বকেয়া আনা হয়েছে।`);
+    showToast(`${monthLabel(nextYear, nextMonthNum)} শুরু হয়েছে, ${monthLabel(month.year, month.month)} লক হয়েছে। পূর্বের বকেয়া আনা হয়েছে।`);
   };
 
   const addMonthManual = (year: number, monthNum: number) => {
@@ -8532,6 +8536,7 @@ function AdminGuideline() {
             "মাস শেষ হলে “মাসিক হিসাব” page থেকে নতুন মাস শুরু করুন। চলতি মাসের হিসাব শুরু না থাকলে ওপরে সতর্কবার্তা আসবে — ওখান থেকেই এক চাপে চলতি মাস শুরু করা যাবে।",
             "প্রত্যেক সক্রিয় বর্ডারের পূর্বের বকেয়া/অগ্রিম নতুন মাসে নিজে থেকে চলে আসবে — হাতে টানতে হবে না।",
             "মিল রেট আর ওয়াইফাই আগের মাসেরটাই বসবে; নতুন মাসে বদলাতে চাইলে মাসের সেটিংস থেকে বদলে নিন।",
+            "“নতুন মাস শুরু করুন” চাপলেই আগের মাস auto লক হয়ে যাবে — দরকার হলে পরে আনলক করা যাবে।",
             "মাঝখানের কোনো মাস হাতে যোগ করতে চাইলে সেটাও করা যাবে।",
           ],
         },
@@ -8540,7 +8545,7 @@ function AdminGuideline() {
           steps: [
             "মাসের হিসাব চূড়ান্ত হলে সেই মাস লক করে দিন — লক করা মাসের হিসাব, আদায় (রশিদ থেকে মোছাসহ) বা সেটিংস আর বদলানো যাবে না। লক মাসে পূর্বের বকেয়ার অমিল থাকলে ওপরে সতর্কতা আসবে; আনলক করলেই শৃঙ্খল নিজে মিলে যাবে।",
             "ভুল ধরা পড়লে আনলক করে ঠিক করে আবার লক করুন।",
-            "নতুন মাস শুরুর আগে আগের মাস লক করে রাখাই ভালো অভ্যাস।",
+            "নতুন মাস শুরু করলেই আগের মাস নিজে থেকে লক হয়ে যায়, আলাদা করে লক করতে হয় না।",
           ],
         },
       ],
